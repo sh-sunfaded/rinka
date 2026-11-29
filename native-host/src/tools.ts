@@ -56,7 +56,11 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "read_tab",
-    description: "指定タブの本文を innerText で読み取ります（1回全文・上限あり）。SPA対応。" + UNTRUSTED_NOTE,
+    description:
+      "指定タブの本文を innerText で読み取ります（1回全文・上限あり）。SPA対応。" +
+      "scriptingが拒否されたタブ（JSON/PDFビューア等）では、そのタブのURLを拡張fetch（cookie込み）で取得し、" +
+      "本文先頭に[fetch経由]の印を付けて返します（仕様会議第4回）。" +
+      UNTRUSTED_NOTE,
     inputSchema: {
       type: "object",
       properties: { tabId: { type: "integer", description: "list_tabs で得た tabId" } },
@@ -610,8 +614,10 @@ const execTool = async (v: ValidatedTool, deps: ToolDeps): Promise<Record<string
   if (v.tool === "read_tab") {
     deps.audit.record("read_tab", { tabId: v.tabId });
     const r = await deps.backend.readTab(v.tabId);
+    // 仕様会議第4回・会議決定1: scripting拒否時のfetchフォールバック経由の印（無印=scripting）
+    const prefix = r.via === "fetch" ? "[fetch経由: scriptingが拒否されたため拡張fetchで取得]\n" : "";
     // バイト上限の唯一の強制点（ページ内では固定100k字スライスの安全網のみ）
-    return { tab: r.tab, content: wrapUntrusted(truncateBytes(r.text, deps.config.readMaxBytes)) };
+    return { tab: r.tab, content: wrapUntrusted(truncateBytes(prefix + r.text, deps.config.readMaxBytes)) };
   }
 
   if (v.tool === "screenshot") {

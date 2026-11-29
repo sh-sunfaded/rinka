@@ -91,10 +91,12 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
       return { tabs };
     },
 
-    readTab: async (tabId: number): Promise<{ tab: TabInfo; text: string }> => {
+    readTab: async (tabId: number): Promise<{ tab: TabInfo; text: string; via?: "fetch" }> => {
       const r = await callRecord("tabs/read", { tabId }, "rinka: fail-closed（本文を取得できません）");
       if (!isTabInfo(r.tab)) throw new Error("rinka: fail-closed（タブ情報が不正です）");
       if (typeof r.text !== "string") throw new Error("rinka: fail-closed（本文が文字列ではありません）");
+      // 仕様会議第4回・会議決定1: fetchフォールバック経由の印のみ通す（無印=scripting）
+      if (r.via === "fetch") return { tab: r.tab, text: r.text, via: "fetch" };
       return { tab: r.tab, text: r.text };
     },
 
