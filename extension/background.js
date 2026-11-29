@@ -64,11 +64,12 @@ async function runInPage(tabId, func, args) {
   try {
     results = await browser.scripting.executeScript({ target: { tabId }, func, args });
   } catch (e) {
-    // Firefox MV3は host_permissions を optional 扱いにする。未許可のタブでは scripting が拒否される
+    // Firefox MV3は host_permissions を optional 扱いにする。未許可のタブでは scripting が拒否される。
+    // 仕様会議第4回・文言分岐修正: JSON/PDFビューアのタブも同文言になるため、失敗理由を生文言で出す
     throw new Error(
       "in-page実行が拒否されました（" +
         rinkaGuards.msg(e) +
-        "）。about:addons → rinka → 「権限」で「すべてのウェブサイトのデータへのアクセス」を許可してください"
+        "）。JSON/PDFビューアのタブ、権限不足、または読込未完了が考えられます。権限が未許可なら about:addons → rinka → 「権限」で「すべてのウェブサイトのデータへのアクセス」を許可してください"
     );
   }
   const r = results && results[0] && results[0].result;
@@ -314,6 +315,7 @@ async function handleReq(m) {
   if (cmd === "tabs/read") {
     const tab = await browser.tabs.get(args.tabId);
     let text;
+    let via;
     try {
       const results = await browser.scripting.executeScript({
         target: { tabId: args.tabId },
@@ -324,15 +326,36 @@ async function handleReq(m) {
         },
       });
       text = results && results[0] && typeof results[0].result === "string" ? results[0].result : "";
+      via = "scripting";
     } catch (e) {
-      // Firefox MV3は host_permissions を optional 扱いにする。未許可のタブでは scripting が拒否される
-      throw new Error(
-        "本文の取得が拒否されました（" +
-          rinkaGuards.msg(e) +
-          "）。about:addons → rinka → 「権限」で「すべてのウェブサイトのデータへのアクセス」を許可してください"
-      );
+      // 仕様会議第4回・会議決定1: scripting拒否時のみfetchフォールバック。JSON/PDFビューアのタブは
+      // 権限付与済みでもscriptingが注入できない（2026-11-29実測）。会議決定2: cookie込み・host権限内でブラウザ準拠。
+      let fetched = null;
+      let fetchErr = null;
+      try {
+        const resp = await fetch(tab.url, { credentials: "include" });
+        if (resp.ok) {
+          fetched = await resp.text();
+        } else {
+          fetchErr = "HTTP " + resp.status;
+        }
+      } catch (e2) {
+        fetchErr = rinkaGuards.msg(e2);
+      }
+      if (fetched !== null) {
+        via = "fetch";
+        text = fetched.length > 100000 ? fetched.slice(0, 100000) : fetched;
+      } else {
+        throw new Error(
+          "本文の取得が失敗しました（scripting: " +
+            rinkaGuards.msg(e) +
+            " / fetch: " +
+            fetchErr +
+            "）。JSON/PDFビューアのタブ、権限不足、または読込未完了が考えられます。権限が未許可なら about:addons → rinka → 「権限」で「すべてのウェブサイトのデータへのアクセス」を許可してください"
+        );
+      }
     }
-    return { tab: rinkaGuards.tabInfo(tab), text };
+    return { tab: rinkaGuards.tabInfo(tab), text, via };
   }
   if (cmd === "tabs/capture") {
     if (typeof browser.tabs.captureTab !== "function") {
@@ -406,10 +429,11 @@ async function handleReq(m) {
           });
           found = results && results[0] && results[0].result === true;
         } catch (e) {
+          // 仕様会議第4回・文言分岐修正: 権限案内の決め打ちをやめ、失敗理由を生文言で出す
           throw new Error(
-            "本文の取得が拒否されました（" +
+            "textContainsの本文照合が失敗しました（" +
               rinkaGuards.msg(e) +
-              "）。about:addons → rinka → 「権限」で「すべてのウェブサイトのデータへのアクセス」を許可してください"
+              "）。JSON/PDFビューアのタブ、権限不足、または読込未完了が考えられます。権限が未許可なら about:addons → rinka → 「権限」で「すべてのウェブサイトのデータへのアクセス」を許可してください"
           );
         }
         if (found) {

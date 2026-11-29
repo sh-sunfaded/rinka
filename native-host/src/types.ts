@@ -94,8 +94,8 @@ export type FillFieldResult = {
 export type Backend = {
   /** タブ一覧。privateウィンドウは manifest の incognito:not_allowed により不可視。 */
   listTabs: () => Promise<{ tabs: TabInfo[] }>;
-  /** 指定タブの本文（innerText・maxCharsはbackend側で計算済み）。 */
-  readTab: (tabId: number) => Promise<{ tab: TabInfo; text: string }>;
+  /** 指定タブの本文（innerText・maxCharsはbackend側で計算済み）。via="fetch"はscripting拒否時のfetchフォールバック経由（仕様会議第4回・無印=scripting）。 */
+  readTab: (tabId: number) => Promise<{ tab: TabInfo; text: string; via?: "fetch" }>;
   /** 指定タブのPNG（base64・1メッセージで受ける）。 */
   screenshot: (tabId: number) => Promise<{ tab: TabInfo; base64: string }>;
   /** 履歴検索（browser.history API 経由のみ・新しい順）。 */
