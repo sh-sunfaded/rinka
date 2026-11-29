@@ -17,7 +17,7 @@ import type { ToolDeps } from "./tools.ts";
 import { isRecord } from "./types.ts";
 
 export const SUPPORTED_PROTOCOL = "2025-06-18";
-export const SERVER_INFO = { name: "rinka", version: "0.4.1" }; // v4.1: 拡張側ガードguards.js純関数化＋突入時タブorigin固定（tools/list 19本）
+export const SERVER_INFO = { name: "rinka", version: "0.4.2" }; // v0.4.2: read_tab scripting拒否時のfetchフォールバック＋誤誘導文言是正（仕様会議第4回・tools/list 19本）
 
 export type RpcOk = { jsonrpc: "2.0"; id: unknown; result: Record<string, unknown> };
 export type RpcErr = { jsonrpc: "2.0"; id: unknown; error: { code: number; message: string } };
