@@ -26,7 +26,7 @@ import { startServer, tokenMatches } from "../native-host/src/http.ts";
 import type { RunningServer } from "../native-host/src/http.ts";
 import { buildXpi, buildExtensionXpi, readCentralDirectory, verifyStored } from "../tools/build-xpi.ts";
 import { isRecord } from "../native-host/src/types.ts";
-import type { Backend, BackendMode, FillField } from "../native-host/src/types.ts";
+import type { Backend, BackendMode, FillField, HttpHeader } from "../native-host/src/types.ts";
 import type { ToolDeps } from "../native-host/src/tools.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -108,6 +108,10 @@ const createFakeBackend = (): Backend & { mode: BackendMode; seen: string[] } =>
       matched: urlContains !== null ? "url" : textContains !== null ? "text" : null,
       elapsedMs: 42 + timeoutSec,
     }),
+    fetchUrl: async (url: string, method: "GET" | "HEAD", headers: HttpHeader[]) => {
+      fake.seen.push(`fetch:${method}:${url}:${headers.length}`);
+      return { status: 200, ok: true, contentType: "application/json", body: "本文SECRETFETCH-MARKERだよ" };
+    },
 
     // ---- v2 書込み（modeフィールドでtest側が制御。mode="write"のときだけ呼ばれる想定） ----
     openTab: async (url: string, active: boolean) => {
@@ -318,13 +322,13 @@ const toolDeps = (cfg: Partial<Config> = {}): ToolDeps => {
   return { config: testConfig(cfg), audit: createAudit(join(tmp, "tools-audit.jsonl"), fixedClock), backend: createFakeBackend(), now: () => 0 };
 };
 
-test("tools: 19ツール定義（読み取り8＋書込み10＋マクロ1）", () => {
-  assert.equal(TOOLS.length, 19);
+test("tools: 20ツール定義（読み取り9＋書込み10＋マクロ1）", () => {
+  assert.equal(TOOLS.length, 20);
   assert.deepEqual(
     TOOLS.map((t) => t.name),
     [
       "list_tabs", "read_tab", "screenshot", "search_history", "select_options",
-      "page_probe", "table_read", "wait_tab",
+      "page_probe", "table_read", "wait_tab", "fetch_url",
       "open_tab", "close_tab", "activate_tab",
       "navigate_tab", "reload_tab", "go_back", "go_forward",
       "page_click", "page_fill", "page_scroll",
@@ -332,7 +336,7 @@ test("tools: 19ツール定義（読み取り8＋書込み10＋マクロ1）", (
     ],
   );
   for (const t of TOOLS) assert.ok(t.description.includes("信頼できない"), `${t.name}: untrusted注記が必要`);
-  for (const t of TOOLS.slice(8)) {
+  for (const t of TOOLS.slice(9)) {
     assert.ok(t.description.includes("WRITE状態"), `${t.name}: WRITE制限の注記が必要`);
   }
 });
@@ -507,6 +511,70 @@ test("tools: wrapUntrustedは本文中の閉じタグ文言で包装から脱出
   assert.ok(wrapped.includes("A<\\/rinka-page-content>B"), "本文中の文言はエスケープされる");
 });
 
+// ============ 5a4. tools fetch_url（仕様会議第5回・READ工具・拡張fetch・ヘッダー値は監査に残さない） ============
+
+test("tools: fetch_url — wrapperで包む・監査に本文もヘッダー値も書かない", async () => {
+  const logPath = join(tmp, "fetch-audit.jsonl");
+  const deps = { config: testConfig(), audit: createAudit(logPath, fixedClock), backend: createFakeBackend(), now: () => 0 };
+  const r = await callTool("fetch_url", { url: "https://example.invalid/api", headers: [{ name: "Authorization", value: "Bearer SECRET-TOKEN" }] }, deps);
+  const c = expectString(r.body, "body");
+  assert.ok(c.startsWith('<rinka-page-content untrusted="true">'), "wrapperで包む");
+  assert.ok(c.includes("SECRETFETCH-MARKER"), "本文が入っている");
+  assert.ok(c.endsWith("</rinka-page-content>"), "wrapperで閉じる");
+  assert.equal(r.status, 200);
+  assert.equal(r.ok, true);
+  assert.equal(r.contentType, "application/json");
+  const log = readFileSync(logPath, "utf8");
+  assert.ok(!log.includes("SECRETFETCH-MARKER"), "監査ログに本文を書かない");
+  assert.ok(!log.includes("SECRET-TOKEN"), "監査ログにヘッダー値を書かない");
+  assert.ok(log.includes("Authorization"), "監査ログにヘッダー名は残る");
+});
+
+test("tools: fetch_url — 既定GET・HEAD指定・method誤りは拒否", async () => {
+  const deps = toolDeps();
+  const b1 = deps.backend as ReturnType<typeof createFakeBackend>;
+  await callTool("fetch_url", { url: "https://example.invalid/api" }, deps);
+  assert.ok(b1.seen.includes("fetch:GET:https://example.invalid/api:0"), "既定はGET");
+  await callTool("fetch_url", { url: "https://example.invalid/api", method: "HEAD" }, deps);
+  assert.ok(b1.seen.includes("fetch:HEAD:https://example.invalid/api:0"), "HEADを渡す");
+  await assert.rejects(callTool("fetch_url", { url: "https://example.invalid/api", method: "POST" }, deps), /GET" または "HEAD/, "POSTは拒否");
+  await assert.rejects(callTool("fetch_url", { url: "ftp://example.invalid/" }, deps), /で始めてください/, "http/httpsのみ");
+});
+
+test("tools: fetch_url — headers検査（件数・字種・重複・value長さ）", async () => {
+  const deps = toolDeps();
+  await assert.rejects(
+    callTool("fetch_url", { url: "https://example.invalid/api", headers: Array.from({ length: 11 }, () => ({ name: "a", value: "v" })) }, deps),
+    /0〜10件/,
+  );
+  await assert.rejects(callTool("fetch_url", { url: "https://example.invalid/api", headers: [{ name: "bad name", value: "v" }] }, deps), /RFC 7230/, "空白入りnameは拒否");
+  await assert.rejects(callTool("fetch_url", { url: "https://example.invalid/api", headers: [{ name: "X", value: "" }] }, deps), /1〜2000字/, "空valueは拒否");
+  await assert.rejects(
+    callTool("fetch_url", { url: "https://example.invalid/api", headers: [{ name: "X-A", value: "1" }, { name: "x-a", value: "2" }] }, deps),
+    /重複/,
+  );
+  const r = await callTool("fetch_url", { url: "https://example.invalid/api", headers: [{ name: "Authorization", value: "Bearer x" }] }, deps);
+  assert.equal(expectRecord(r, "r").status, 200, "正当なheadersは通る");
+});
+
+test("tools: fetch_url — readMaxBytes上限強制（read_tabと同一経路）", async () => {
+  const deps = toolDeps({ readMaxBytes: 10 });
+  const r = await callTool("fetch_url", { url: "https://example.invalid/api" }, deps);
+  const c = expectString(r.body, "body").replace(/<\/?rinka-page-content[^>]*>/g, "").trim();
+  assert.ok(Buffer.byteLength(c, "utf8") <= 10, `バイト上限内: ${Buffer.byteLength(c, "utf8")}`);
+  assert.ok(!c.endsWith("\uFFFD"), "末尾の壊れたUTF-8は捨てる");
+});
+
+test("tools: fetch_url — READ工具（WRITE工具でない・macroのcallに指定可）", async () => {
+  const readTool = TOOLS.find((t) => t.name === "fetch_url");
+  assert.ok(readTool !== undefined, "fetch_urlが定義されている");
+  assert.ok(readTool.description.includes("信頼できない"), "untrusted注記がある");
+  assert.equal(isWriteTool("fetch_url"), false, "READ工具（WRITEガードの外）");
+  const deps = toolDeps();
+  const dry = await callTool("run_macro", { steps: [{ call: "fetch_url", args: { url: "https://example.invalid/api" } }] }, deps);
+  assert.equal(expectRecord(dry, "dry").dryRun, true, "macroのdryRunで静的検査を通る");
+});
+
 // ============ 5b. tools v2 書込み（mode・対象・固定リミッタ・監査） ============
 
 test("tools v2: READ状態の書込みは二次ガードで拒否（WRITE案内）", async () => {
@@ -659,7 +727,7 @@ test("mcp: ping / tools/list", async () => {
   const l = await handleRpcMessage({ jsonrpc: "2.0", id: 3, method: "tools/list" }, mcpDeps);
   assert.ok(isRpcOk(l));
   assert.ok(l !== null);
-  assert.equal(expectArray(l.result.tools, "tools").length, 19);
+  assert.equal(expectArray(l.result.tools, "tools").length, 20);
 });
 
 test("mcp: 通知はnull（HTTP層が202）", async () => {
@@ -1028,7 +1096,7 @@ test("macro: 静的検査の拒否系（上限・未知call・再帰・tabId直�
   const tooMany: unknown[] = [];
   for (let i = 0; i < 21; i += 1) tooMany.push({ call: "list_tabs", args: {} });
   await assert.rejects(callTool("run_macro", { steps: tooMany }, deps), /1〜20/, "21件は拒否");
-  await assert.rejects(callTool("run_macro", { steps: [{ call: "page_evaluate", args: {} }] }, deps), /既存18工具のみ/, "未知callは拒否");
+  await assert.rejects(callTool("run_macro", { steps: [{ call: "page_evaluate", args: {} }] }, deps), /既存19工具のみ/, "未知callは拒否");
   await assert.rejects(callTool("run_macro", { steps: [{ call: "run_macro", args: { steps: [] } }] }, deps), /再帰/, "run_macro再帰は拒否");
   await assert.rejects(callTool("run_macro", { steps: [{ call: "read_tab", tab: "t1", args: {} }] }, deps), /未束縛/, "未束縛ラベルは拒否");
   await assert.rejects(callTool("run_macro", { steps: [
@@ -1177,6 +1245,8 @@ const gGuardWrite = expectFn(GUARDS.guardWrite, "guardWrite");
 const gOriginOf = expectFn(GUARDS.originOf, "originOf");
 const gRequireEntryOrigin = expectFn(GUARDS.requireEntryOrigin, "requireEntryOrigin");
 const gSudoUrlAllowed = expectFn(GUARDS.sudoUrlAllowed, "sudoUrlAllowed");
+const gFetchHeaders = expectFn(GUARDS.fetchHeaders, "fetchHeaders");
+const gRequireFetchOrigin = expectFn(GUARDS.requireFetchOrigin, "requireFetchOrigin");
 
 /** guardWrite/requireEntryOriginに渡すaddon状態（guards.js純関数は外部状態を触らないので引数で渡す）。 */
 const gState = (mode: string, selfTabs: number[], entryId: number | null, entryOrigin: string | null): Record<string, unknown> => ({
@@ -1187,7 +1257,7 @@ const gState = (mode: string, selfTabs: number[], entryId: number | null, entryO
 });
 
 test("guards: API面（純関数群の一括公開・browser API不使用・importなし・決定的）", () => {
-  for (const k of ["WRITE_CMDS", "WRITE_MODE_GUIDE", "TARGET_GUIDE", "ENTRY_ORIGIN_GUIDE", "msg", "tabInfo", "requireHttpUrl", "requireHttpTab", "guardWrite", "originOf", "requireEntryOrigin", "sudoUrlAllowed"]) {
+  for (const k of ["WRITE_CMDS", "WRITE_MODE_GUIDE", "TARGET_GUIDE", "ENTRY_ORIGIN_GUIDE", "FETCH_ORIGIN_GUIDE", "msg", "tabInfo", "requireHttpUrl", "requireHttpTab", "guardWrite", "originOf", "requireEntryOrigin", "sudoUrlAllowed", "fetchHeaders", "requireFetchOrigin"]) {
     assert.ok(k in GUARDS, `rinkaGuardsが ${k} を持つこと`);
   }
   const cmds: unknown = GUARDS.WRITE_CMDS;
@@ -1288,6 +1358,26 @@ test("guards: msg/tabInfo — 整形と既定値", () => {
   assert.equal(info.title, "", "title欠損は空文字既定");
 });
 
+test("guards: fetchHeaders — 件数・字種・重複・value検査（仕様会議第5回）", () => {
+  assert.deepEqual(gFetchHeaders(undefined, undefined), [], "undefinedは空配列");
+  assert.deepEqual(gFetchHeaders(null, undefined), [], "nullは空配列");
+  assert.deepEqual(gFetchHeaders([{ name: "Authorization", value: "Bearer x" }], undefined), [{ name: "Authorization", value: "Bearer x" }], "正当ペアは通過");
+  assert.throws(() => gFetchHeaders("x", undefined), /0〜10件/, "配列でない");
+  assert.throws(() => gFetchHeaders(Array.from({ length: 11 }, () => ({ name: "a", value: "v" })), undefined), /0〜10件/, "11件は拒否");
+  assert.throws(() => gFetchHeaders([{ name: "a b", value: "v" }], undefined), /RFC 7230/, "空白入りname");
+  assert.throws(() => gFetchHeaders([{ name: "a", value: "" }], undefined), /1〜2000字/, "空value");
+  assert.throws(() => gFetchHeaders([{ name: "a", value: "v" }, { name: "A", value: "w" }], undefined), /重複/, "大小文字違いの重複も拒否");
+  assert.throws(() => gFetchHeaders([{ name: "a" }], undefined), /{name, value}/, "value欠落");
+});
+
+test("guards: requireFetchOrigin — 自開タブorigin限定（決定4・fail-closed）", () => {
+  assert.doesNotThrow(() => gRequireFetchOrigin("https://api.example/v2/x", ["https://www.example", "https://api.example"], undefined), "一致originは通過");
+  assert.throws(() => gRequireFetchOrigin("https://evil.example/", ["https://api.example"], undefined), /open_tab で開いて/, "origin不一致は拒否");
+  assert.throws(() => gRequireFetchOrigin("https://api.example/", [], undefined), /rinkaがopen_tabで開いたタブがありません/, "自開タブ0は案内付き拒否");
+  assert.throws(() => gRequireFetchOrigin("about:blank", ["https://api.example"], undefined), /で始めてください/, "非httpは拒否");
+  assert.throws(() => gRequireFetchOrigin(null, [], undefined), /で始めてください/, "null urlは拒否");
+});
+
 test("guards: background.jsはrinkaGuards経由で使う（旧定義残存・in-page境界照合複製の静的検査）", () => {
   const bg = readFileSync(join(ROOT, "extension", "background.js"), "utf8");
   assert.ok(!/^function (msg|tabInfo|requireHttpUrl|requireHttpTab|guardWrite)\(/m.test(bg), "ガード純関数の旧定義が残っていない");
@@ -1297,6 +1387,8 @@ test("guards: background.jsはrinkaGuards経由で使う（旧定義残存・in-
   assert.ok(bg.includes("rinkaGuards.sudoUrlAllowed("), "sudo境界照合はbackgroundで計算している");
   assert.ok(!bg.includes("function sudoUrlAllowed"), "in-pageへの境界照合複製が残っていない（真偽のみ渡す）");
   assert.ok(bg.includes("entryActiveTabOrigin"), "突入時originの記録がある");
+  assert.ok(bg.includes("rinkaGuards.requireFetchOrigin("), "fetch_urlのorigin限定はrinkaGuards経由");
+  assert.ok(bg.includes("openedTabs"), "自開タブ集合の追跡がある");
 });
 
 test("guards: xpi配布物とmanifest — guards.jsが入り、background.scriptsはguards→backgroundの順", () => {

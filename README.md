@@ -1,6 +1,6 @@
 # rinka（燐火）
 
-Firefox を [Vibe Work](https://vibe.mistral.ai) の Custom MCP Connector に繋ぐ橋。ツールバーアイコン1つで **OFF / READ / WRITE の3状態を循環切替**（OFF→READ→WRITE→OFF）し、AIから自分のブラウザへの読み取り・操作を状態で制御する。READ（バッジON・琥珀）の間は読み取り8ツール、WRITE（バッジW・赤）の間だけ書き込み10ツールが呼べる。書き込みは即時実行・取り消せず、WRITEは放置で自動的にREADへ落ちる。このほかに、既存18工具の呼び出し列を一括実行するマクロ `run_macro` がある（下記）。
+Firefox を [Vibe Work](https://vibe.mistral.ai) の Custom MCP Connector に繋ぐ橋。ツールバーアイコン1つで **OFF / READ / WRITE の3状態を循環切替**（OFF→READ→WRITE→OFF）し、AIから自分のブラウザへの読み取り・操作を状態で制御する。READ（バッジON・琥珀）の間は読み取り9ツール、WRITE（バッジW・赤）の間だけ書き込み10ツールが呼べる。書き込みは即時実行・取り消せず、WRITEは放置で自動的にREADへ落ちる。このほかに、既存19工具の呼び出し列を一括実行するマクロ `run_macro` がある（下記）。
 
 ## 特長
 
@@ -10,7 +10,7 @@ Firefox を [Vibe Work](https://vibe.mistral.ai) の Custom MCP Connector に繋
 - **書き込みは3層ガード**（fail-closed。下記「書込みのガード」）
 - **privateウィンドウは機械的不可視**: `incognito: "not_allowed"`
 - **履歴はhistory APIのみ**: 生の `places.sqlite` には触らない
-- **監査ログに本文なし**: 引数と書込み系の実行前URLのみ。fill値は長さのみ
+- **監査ログに本文なし**: 引数と書込み系の実行前URLのみ。fill値は長さのみ。`fetch_url` のヘッダー値（Bearer等）も名前とバイト長のみ
 
 ## 仕組み
 
@@ -26,7 +26,7 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 - READ→WRITEはプロセスを増やさない状態切替。アドオンが `{t:"mode", v:"write"}` をhostへ通知し、対象ガードを初期化（WRITE突入時のアクティブタブ1枚のみ書込み可に・突入時のoriginを記録して固定）して、タイマーを開始する。WRITE→READはタイマー（`RINKA_WRITE_TIMEOUT_SECONDS`、既定1800秒・書込みcmd毎にリセット）で自動落下。
 - ページ読み取りは innerText（依存ゼロ・SPA対応）。
 
-## ツール19本（読み取り8＋書き込み10＋マクロ1）
+## ツール20本（読み取り9＋書き込み10＋マクロ1）
 
 ### 読み取り（READ/WRITE両状態で可）
 
@@ -40,6 +40,7 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 | `page_probe` | セレクタに一致する要素を列挙（tag/id/class/text/href/value/矩形/中心座標/可視性の固定欄のみ。任意JSは実行しない。page_clickのx/yや実class・hrefの調査用） | 50要素・class上位5・各文言60字・64KB |
 | `table_read` | 表（table）の構造を列挙（headers/rows/行数。rowspan/colspanは平置きの既知限界） | 8表・各50行×30欄・64KB |
 | `wait_tab` | タブが条件を満たすまで待つ（urlContains/textContainsの先着。タイムアウトはmatched=nullでエラーにしない） | 500ms間隔・既定5秒・上限10秒 |
+| `fetch_url` | 指定URLを拡張fetchでGET/HEAD取得（cookie込み・CORS免除。送り先はrinkaがopen_tabで開いたタブと同一origin限定・対象外は拒否。headersでAuthorization等を渡せるが値は監査に残らない。HTTP 401/403等はエラーでなく本文付きで返る） | headers 10件・本文100k字スライス後64KB |
 
 ### 書き込み（WRITE状態のみ・即時実行）
 
@@ -59,7 +60,7 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 
 | ツール | 内容 |
 | --- | --- |
-| `run_macro` | 既存18工具の呼び出し列をhost内で連続実行（ステップ1〜20・`dryRun` 既定true） |
+| `run_macro` | 既存19工具の呼び出し列をhost内で連続実行（ステップ1〜20・`dryRun` 既定true） |
 
 - **データであってコードでない**: ステップの `call` は既知18工具名のみ（`run_macro` 自身の再帰は静的拒否）。マクロは新しい能力を足さない（`page_evaluate` 不作成の採決は不変）
 - **ラベル参照**: タブは `open_tab` ステップが束縛したラベル（`"tab": "t1"`）でのみ参照でき、`args` への `tabId` 直指定は受付拒否。書込み先は常にこのマクロで開いた自開タブに閉じる
@@ -88,6 +89,8 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 - `open_tab` / `navigate_tab` のURLもhttp/httpsのみ・2048字上限
 - **sudo fill**: password欄への `page_fill` は `RINKA_SUDO_FILL=1` が許可し、かつ `RINKA_SUDO_FILL_URLS`（カンマ区切り。`RINKA_SUDO_FILL=1` のとき空は**起動拒否**・fail-closed）の**境界照合**（origin完全一致＋パス境界。`startsWith` 不採用＝`bank.example.evil.com` 型バイパス対策・allowlistが空のまま届いても**全拒否**）に通るときだけ実行。照合はbackgroundのguards.js純関数で行い、in-pageへは結果の真偽のみ渡す
 
+READ工具 `fetch_url` にも対象ガードと同型のorigin限定がある: 送り先はrinkaが `open_tab` で開いたタブと同一originのみ（仕様会議第5回・決定4）。GET/HEADのみ（決定3・POST等は将来のWRITE工具採決待ち）。ヘッダー値は監査ログに残らない
+
 ## 既知の限界
 
 - `page_click` / `page_fill` は**合成イベント**（`isTrusted:false`）。bot検査するサイトは動かないことがある
@@ -95,6 +98,8 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 - ページ側ハンドラが入力途中でフォームを送信する場合、`page_fill` はそれを止められない
 - main frame以外のスクロール容器を持つSPAでは `page_scroll` の scrollY が動かないことがある
 - 描画されていないタブ（未読込のセッション復元タブ・最小化ウィンドウ内のタブ等）は `screenshot` が「Cannot capture invisible tab」で拒否され、`read_tab` / `page_probe` / `table_read` / `wait_tab`（textContains）のin-page系も実行拒否される（2026-11-28実機で確認。エラー文言は権限案内に出るが、権限許可済みでも未読込タブでは同じ文言になる。一度そのタブを開いて描画させてから実行する）
+- `fetch_url` の自開タブ記録（openedTabs）はアドオンの再読込で消える（fail-closed。`open_tab` から開き直せば復帰）
+- `fetch_url` はGET/HEADのみ。POST/PUT等の変更系検査には将来のWRITE工具としての採決が必要
 - `run_macro` の応答サイズに上限は無い。`screenshot` を含むステップを多数並べると応答が巨大になる（1枚が既定4MBまで。撮影は通常 単体工具で呼ぶ）。`read_tab` もステップ数 × 64KBまで積み上がる
 - `run_macro` は1リクエスト内で完走する。funnel経由の潜時（1呼び5〜15秒）がステップ数に効くため、大きいマクロはクライアント側の応答タイムアウトに掛かり得る（実行自体は済んでおり監査に記録が残る。届かないのは部分レポートの側）
 
@@ -218,7 +223,7 @@ hostとportは `RINKA_HOST` / `RINKA_PORT` に従う（既定 `127.0.0.1:8765`�
 ## 開発
 
 ```sh
-node --experimental-strip-types --no-warnings test/run-tests.ts   # 89テスト（node:test / node:assert）
+node --experimental-strip-types --no-warnings test/run-tests.ts   # 96テスト（node:test / node:assert）
 bash tools/ts-style-check.sh                                      # 構文規約のgrep機械検査。exit 0 = 規約どおり
 ```
 
