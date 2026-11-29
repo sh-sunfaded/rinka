@@ -78,6 +78,20 @@ export type TableInfo = {
   rowCount: number;
 };
 
+/** fetch_url のリクエストヘッダー1件（仕様会議第5回）。valueの監査記録はバイト長のみ（家規5）。 */
+export type HttpHeader = {
+  name: string;
+  value: string;
+};
+
+/** fetch_url の応答。401等のHTTPエラーも「エラー」でなく応答としてそのまま返す（ネットワーク失敗のみ例外）。 */
+export type FetchUrlResult = {
+  status: number;
+  ok: boolean;
+  contentType: string;
+  body: string;
+};
+
 export type BackendMode = "read" | "write";
 
 /** page_fill の入力欄（1..20）。valueの監査記録は長さのみ（家規5）。 */
@@ -108,6 +122,9 @@ export type Backend = {
   tableRead: (tabId: number, selector: string, limit: number) => Promise<{ tab: TabInfo; tables: TableInfo[] }>;
   /** 条件待ち（urlContains/textContains の先着・timeoutSecは1..10）。matched=null はタイムアウト（継続判断は呼び出し側）。 */
   waitTab: (tabId: number, urlContains: string | null, textContains: string | null, timeoutSec: number) => Promise<{ tab: TabInfo; matched: "url" | "text" | null; elapsedMs: number }>;
+  /** 拡張fetchでのURL取得（GET/HEAD・cookie込み・仕様会議第5回）。送り先originは自開タブ限定をaddon側で強制。
+   *  HTTP statusはそのまま返す（401等もエラーにしない）。bodyはaddon側で100k字スライス済み・バイト上限はhost側。 */
+  fetchUrl: (url: string, method: "GET" | "HEAD", headers: HttpHeader[]) => Promise<FetchUrlResult>;
 
   // ---- v2 書込み（ここから下は WRITE 状態のみ。mode追跡は {t:"mode"} フレーム） ----
   /** 現在のmode。初期値read。addonからの {t:"mode"} 通知で変わる。 */

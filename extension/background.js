@@ -30,6 +30,7 @@
  *               に通るときだけin-pageで入力する。照合はrinkaGuards.sudoUrlAllowed（純関数）を
  *               backgroundが計算し、in-pageへは結果の真偽のみ渡す
  *   二次mode  : host側（tools.ts の requireWriteMode、不整合への保険）
+ *   fetch_url: READ工具だが対象ガード同様に送り先originを限定（openedTabsのoriginのみ・仕様会議第5回決定4）
  *
  * page_click/page_fill/page_scroll は合成イベント（isTrusted:false）。
  * 検査するサイトは動かないことがある（既知限界として公開）。
@@ -48,6 +49,7 @@ let writeTimer = null; // WRITE自動落ちタイマー
 let selfTabs = new Set(); // WRITE区間中にrinkaがopen_tabした自開タブ
 let entryActiveTabId = null; // WRITE突入時のアクティブタブ（1枚だけ特別に書込み可）
 let entryActiveTabOrigin = null; // 突入時タブのorigin（null=http以外で突入＝そのタブへの書込みは不可）
+let openedTabs = new Set(); // rinkaがopen_tabで開いたタブ（fetch_urlの送り先origin限定の正本・仕様会議第5回決定4。READ/WRITE区間を跨いで追跡し、extension再読込で消える=fail-closed）
 
 // ガードの純関数群（WRITE_CMDS・案内文言・msg・tabInfo・requireHttpUrl・requireHttpTab・guardWrite・
 // originOf・requireEntryOrigin・sudoUrlAllowed）は guards.js の rinkaGuards にある。manifest の
@@ -302,7 +304,7 @@ function tablesFunc(selector, limit) {
   }
 }
 
-// ---- cmdハンドラ（READ系8 + WRITE系10） ----
+// ---- cmdハンドラ（READ系9 + WRITE系10） ----
 
 async function handleReq(m) {
   const { cmd, args } = m;
@@ -446,6 +448,45 @@ async function handleReq(m) {
     return { tab: rinkaGuards.tabInfo(tab), matched: null, elapsedMs: Date.now() - start };
   }
 
+  if (cmd === "net/fetch") {
+    // READ系（仕様会議第5回・決定3: GET/HEADのみ・決定4: 送り先originはrinka自開タブと同一origin限定）
+    rinkaGuards.requireHttpUrl(args.url);
+    const method = args.method === "HEAD" ? "HEAD" : "GET";
+    const headers = rinkaGuards.fetchHeaders(args.headers);
+    const tabs = await browser.tabs.query({});
+    const origins = [];
+    for (const t of tabs) {
+      if (openedTabs.has(t.id)) {
+        const o = rinkaGuards.originOf(t.url ?? "");
+        if (o !== null) origins.push(o);
+      }
+    }
+    rinkaGuards.requireFetchOrigin(args.url, origins);
+    const headerMap = {};
+    for (const h of headers) headerMap[h.name] = h.value;
+    let resp;
+    try {
+      resp = await fetch(args.url, { method, headers: headerMap, credentials: "include" });
+    } catch (e) {
+      throw new Error("fetchが失敗しました（" + rinkaGuards.msg(e) + "）。ネットワーク・DNS・オフライン・対象URLの到達性を確認してください");
+    }
+    let body = "";
+    if (method !== "HEAD") {
+      try {
+        body = await resp.text();
+      } catch {
+        body = ""; // 本文読込失敗でもstatus等は返す（本文なし）
+      }
+    }
+    return {
+      status: resp.status,
+      ok: resp.ok,
+      contentType: resp.headers.get("content-type") ?? "",
+      // host側でバイト上限（RINKA_READ_MAX_BYTES）を強制。ここではnative messaging枠の安全網として100k字で切る（read_tabと同一）
+      body: body.length > 100000 ? body.slice(0, 100000) : body,
+    };
+  }
+
   // ---- WRITE系（一次modeガード＋対象ガード＋固定リミッタ） ----
   if (cmd === "tabs/open") {
     rinkaGuards.guardWrite(cmd, args, writeState());
@@ -453,6 +494,7 @@ async function handleReq(m) {
     const active = args.active !== false; // 既定true
     const tab = await browser.tabs.create({ url: args.url, active });
     selfTabs.add(tab.id); // 開いた瞬間に自開タブ＝書込み対象になる
+    openedTabs.add(tab.id); // fetch_urlの送り先origin限定（仕様会議第5回・決定4）の正本にも加える
     const info = rinkaGuards.tabInfo(tab);
     // Firefox既知挙動（MDN記載・2026-11-22実機で確認）: tabs.create 直後の Tab.url は遷移コミット前なので
     // about:blankを返す。open_tabのresp/監査の正本は「開こうとしたURL」。実コミット状態はlist_tabsで観察する
@@ -465,6 +507,7 @@ async function handleReq(m) {
     rinkaGuards.requireEntryOrigin(args.tabId, tab.url, writeState()); // 突入時タブはorigin固定の対象
     await browser.tabs.remove(args.tabId);
     selfTabs.delete(args.tabId);
+    openedTabs.delete(args.tabId);
     return { tab: rinkaGuards.tabInfo(tab) };
   }
   if (cmd === "tabs/activate") {
@@ -646,6 +689,10 @@ function onDisconnect() {
   entryActiveTabOrigin = null;
   setBadge(false);
 }
+
+browser.tabs.onRemoved.addListener((tabId) => {
+  openedTabs.delete(tabId); // 自開タブがユーザー側で閉じられたらorigin正本からも外す
+});
 
 browser.action.onClicked.addListener(async () => {
   if (port) {

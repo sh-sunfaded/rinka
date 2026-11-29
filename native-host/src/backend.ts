@@ -12,7 +12,7 @@
  */
 
 import { isFillFieldResult, isHistoryRow, isProbeElement, isRecord, isSelectInfo, isTabInfo, isTableInfo } from "./types.ts";
-import type { Backend, BackendMode, FillField, FillFieldResult, HistoryRow, ProbeElement, SelectInfo, TabInfo, TableInfo } from "./types.ts";
+import type { Backend, BackendMode, FetchUrlResult, FillField, FillFieldResult, HistoryRow, HttpHeader, ProbeElement, SelectInfo, TabInfo, TableInfo } from "./types.ts";
 
 export const BACKEND_CALL_TIMEOUT_MS = 15000;
 
@@ -162,6 +162,14 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
       }
       if (typeof r.elapsedMs !== "number") throw new Error("rinka: fail-closed（条件待ちの応答形が不正です）");
       return { tab: r.tab, matched, elapsedMs: r.elapsedMs };
+    },
+
+    fetchUrl: async (url: string, method: "GET" | "HEAD", headers: HttpHeader[]): Promise<FetchUrlResult> => {
+      const r = await callRecord("net/fetch", { url, method, headers }, "rinka: fail-closed（URLを取得できません）");
+      if (typeof r.status !== "number" || typeof r.ok !== "boolean" || typeof r.body !== "string" || typeof r.contentType !== "string") {
+        throw new Error("rinka: fail-closed（fetch応答の形が不正です）");
+      }
+      return { status: r.status, ok: r.ok, contentType: r.contentType, body: r.body };
     },
 
     // ---- v2 書込み ----

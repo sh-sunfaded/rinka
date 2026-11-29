@@ -28,6 +28,8 @@ var TARGET_GUIDE =
   "対象タブは書込み許可集合の外です。WRITE開始時に開いていたユーザータブを書き換えるには、そのタブを開いた状態で WRITE に入り直すか、rinkaに open_tab から開かせてください";
 var ENTRY_ORIGIN_GUIDE =
   "このタブはWRITE突入時とは別のサイト（origin）へ移動しています。突入時タブはWRITEに入った時点のoriginに固定され、移動後の書込みは拒否されます（サイトをまたぐ遷移から入力欄を守るため）。このタブを書き込むにはWRITEに入り直すか、rinkaに open_tab から開かせてください";
+var FETCH_ORIGIN_GUIDE =
+  "送り先のoriginはrinkaがopen_tabで開いたタブと一致しません（fetch_urlは自開タブと同一origin限定・仕様会議第5回）。対象サイトをrinkaに open_tab で開いてから撃ってください";
 
 function msg(e) {
   return e instanceof Error ? e.message : String(e);
@@ -125,6 +127,43 @@ function sudoUrlAllowed(locHref, urls) {
   return false;
 }
 
+/** fetch_url の headers 検査（0〜10件・name はRFC 7230トークン字種で重複不可・value 1〜2000字）。 */
+function fetchHeaders(raw) {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.length > 10) throw new Error("headers は0〜10件の配列で指定してください");
+  const seen = new Set();
+  const out = [];
+  for (const h of raw) {
+    if (typeof h !== "object" || h === null || typeof h.name !== "string" || typeof h.value !== "string") {
+      throw new Error("headers の各要素は {name, value} です");
+    }
+    if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,100}$/.test(h.name)) {
+      throw new Error("header の name は1〜100字のRFC 7230トークン字種で指定してください");
+    }
+    if (h.value.length < 1 || h.value.length > 2000) {
+      throw new Error("header の value は1〜2000字で指定してください");
+    }
+    const lower = h.name.toLowerCase();
+    if (seen.has(lower)) throw new Error("header の name が重複しています: " + h.name);
+    seen.add(lower);
+    out.push({ name: h.name, value: h.value });
+  }
+  return out;
+}
+
+/** fetch_url の送り先origin限定（仕様会議第5回・決定4）。origins は自開タブのorigin列（空なら案内付き拒否）。 */
+function requireFetchOrigin(targetUrl, origins) {
+  const target = originOf(targetUrl);
+  if (target === null) throw new Error("url は http:// または https:// で始めてください（実測: " + targetUrl + "）");
+  if (!Array.isArray(origins) || origins.length === 0) {
+    throw new Error("rinkaがopen_tabで開いたタブがありません。" + FETCH_ORIGIN_GUIDE);
+  }
+  for (const o of origins) {
+    if (o === target) return;
+  }
+  throw new Error(FETCH_ORIGIN_GUIDE);
+}
+
 globalThis.rinkaGuards = {
   WRITE_CMDS,
   WRITE_MODE_GUIDE,
@@ -138,4 +177,7 @@ globalThis.rinkaGuards = {
   originOf,
   requireEntryOrigin,
   sudoUrlAllowed,
+  FETCH_ORIGIN_GUIDE,
+  fetchHeaders,
+  requireFetchOrigin,
 };
