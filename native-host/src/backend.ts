@@ -12,7 +12,7 @@
  */
 
 import { isFillFieldResult, isHistoryRow, isProbeElement, isRecord, isSelectInfo, isTabInfo, isTableInfo } from "./types.ts";
-import type { Backend, BackendMode, FetchUrlResult, FillField, FillFieldResult, HistoryRow, HttpHeader, ProbeElement, SelectInfo, TabInfo, TableInfo } from "./types.ts";
+import type { Backend, BackendMode, FetchUrlResult, FillField, FillFieldResult, HistoryRow, HttpHeader, ProbeElement, SelectInfo, StorageValue, TabInfo, TableInfo } from "./types.ts";
 
 export const BACKEND_CALL_TIMEOUT_MS = 15000;
 
@@ -170,6 +170,16 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
         throw new Error("rinka: fail-closed（fetch応答の形が不正です）");
       }
       return { status: r.status, ok: r.ok, contentType: r.contentType, body: r.body };
+    },
+
+    readStorage: async (tabId: number, key: string): Promise<StorageValue> => {
+      const r = await callRecord("storage/get", { tabId, key }, "rinka: fail-closed（localStorageを取得できません）");
+      if (!isTabInfo(r.tab)) throw new Error("rinka: fail-closed（タブ情報が不正です）");
+      if (typeof r.value !== "string" && r.value !== null) throw new Error("rinka: fail-closed（localStorage値の応答形が不正です）");
+      if (typeof r.exists !== "boolean" || typeof r.truncated !== "boolean") {
+        throw new Error("rinka: fail-closed（localStorage値の応答形が不正です）");
+      }
+      return { tab: r.tab, value: r.value, exists: r.exists, truncated: r.truncated };
     },
 
     // ---- v2 書込み ----

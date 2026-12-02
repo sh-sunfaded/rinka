@@ -55,7 +55,7 @@ export type ProbePoint = {
   y: number;
 };
 
-/** page_probe の1要素（in-page上限適用済み・固定欄のみで任意JSなし。href/valueは該当要素のみ非null）。 */
+/** page_probe の1要素（in-page上限適用済み・固定欄のみで任意JSなし。href/src/valueは該当要素のみ非null。srcはv0.4.4）。 */
 export type ProbeElement = {
   index: number;
   tag: string;
@@ -63,6 +63,7 @@ export type ProbeElement = {
   classes: string[];
   text: string;
   href: string | null;
+  src: string | null;
   value: string | null;
   rect: ProbeRect;
   center: ProbePoint;
@@ -90,6 +91,14 @@ export type FetchUrlResult = {
   ok: boolean;
   contentType: string;
   body: string;
+};
+
+/** read_storage の応答（v0.4.4）。exists=falseのときvalueはnull。包装は tools.ts の wrapUntrusted。 */
+export type StorageValue = {
+  tab: TabInfo;
+  value: string | null;
+  exists: boolean;
+  truncated: boolean;
 };
 
 export type BackendMode = "read" | "write";
@@ -125,6 +134,8 @@ export type Backend = {
   /** 拡張fetchでのURL取得（GET/HEAD・cookie込み・仕様会議第5回）。送り先originは自開タブ限定をaddon側で強制。
    *  HTTP statusはそのまま返す（401等もエラーにしない）。bodyはaddon側で100k字スライス済み・バイト上限はhost側。 */
   fetchUrl: (url: string, method: "GET" | "HEAD", headers: HttpHeader[]) => Promise<FetchUrlResult>;
+  /** 指定タブのlocalStorageからキー1つの値（v0.4.4。scripting拒否時のfetchフォールバックは不可＝honest error）。 */
+  readStorage: (tabId: number, key: string) => Promise<StorageValue>;
 
   // ---- v2 書込み（ここから下は WRITE 状態のみ。mode追跡は {t:"mode"} フレーム） ----
   /** 現在のmode。初期値read。addonからの {t:"mode"} 通知で変わる。 */
@@ -208,6 +219,7 @@ export const isProbeElement = (v: unknown): v is ProbeElement =>
   v.classes.every((c) => typeof c === "string") &&
   typeof v.text === "string" &&
   (typeof v.href === "string" || v.href === null) &&
+  (typeof v.src === "string" || v.src === null) &&
   (typeof v.value === "string" || v.value === null) &&
   isProbeRect(v.rect) &&
   isProbePoint(v.center) &&
