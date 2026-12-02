@@ -17,7 +17,7 @@ import type { ToolDeps } from "./tools.ts";
 import { isRecord } from "./types.ts";
 
 export const SUPPORTED_PROTOCOL = "2025-06-18";
-export const SERVER_INFO = { name: "rinka", version: "0.4.3" }; // v0.4.3: fetch_url READ工具追加（拡張fetch GET/HEAD・自開タブorigin限定・仕様会議第5回・tools/list 20本）
+export const SERVER_INFO = { name: "rinka", version: "0.4.4" }; // v0.4.4: page_probe src欄追加＋read_storage READ工具（仕様会議第6回・tools/list 21本）
 
 export type RpcOk = { jsonrpc: "2.0"; id: unknown; result: Record<string, unknown> };
 export type RpcErr = { jsonrpc: "2.0"; id: unknown; error: { code: number; message: string } };

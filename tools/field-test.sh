@@ -11,7 +11,7 @@
 #   RINKA_FT_FORM_URL 既定 https://httpbin.org/forms/post  page_fill用（[name=custname]/[name=custtel]があること）
 #   FT_WAIT           既定 15  読込コミット待ちの上限秒
 #
-# 見る点: initialize / tools/list(19) / list_tabs / 401 / screenshot（活性・非活性・サイズ）/
+# 見る点: initialize / tools/list(21) / list_tabs / 401 / screenshot（活性・非活性・サイズ）/
 #         read_tab wrapper / search_history / event page持続 / READ時書込み拒否 /
 #         v3マクロ（READ静的検査dryRun・READ読み取り実行・READ書込みstep停止・WRITE open→close往復・監査受付1行）/
 #         WRITE書込み10本往復（open→click→back→forward→navigate→reload→scroll→fill→close）/
@@ -79,7 +79,7 @@ NAME="$(j "$R" -r '.result.serverInfo.name // empty')"
 R="$(req '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')"
 _JQX_FALLBACK=0
 N="$(j "$R" '.result.tools | length')"
-[[ "$N" == "19" ]] && ok "tools/list: 19ツール（読み取り8＋書込み10＋マクロ1）" || { fail "tools/listが19ツールでない($N)"; head_ "$R"; }
+[[ "$N" == "21" ]] && ok "tools/list: 21ツール（読み取り10＋書込み10＋マクロ1）" || { fail "tools/listが21ツールでない($N)"; head_ "$R"; }
 
 # ---- 3. list_tabs（活性と非活性のIDを採る） ----
 R="$(req '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_tabs","arguments":{}}}')"

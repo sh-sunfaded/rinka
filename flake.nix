@@ -17,7 +17,7 @@
         # を出す。現状は素形として `nix build` でテストが走るに留める。
         packages.rinka = pkgs.stdenv.mkDerivation {
           pname = "rinka";
-          version = "0.4.3";
+          version = "0.4.4";
           src = ./.;
           buildInputs = [ nodejs ];
           dontBuild = false;

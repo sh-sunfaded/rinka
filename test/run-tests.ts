@@ -97,7 +97,7 @@ const createFakeBackend = (): Backend & { mode: BackendMode; seen: string[] } =>
     pageProbe: async (tabId: number, selector: string, limit: number) => ({
       tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true },
       total: 3,
-      elements: [{ index: 0, tag: "a", id: `probe:${selector}`, classes: ["btn", "primary"], text: "要素SECRETPROBE-MARKER", href: "https://example.invalid/link", value: null, rect: { x: 1, y: 2, w: 30, h: 40 }, center: { x: 16, y: 22 }, visible: true }, { index: 1, tag: "input", id: "", classes: [], text: "", href: null, value: " SECRETVALUE-MARKER", rect: { x: 0, y: 0, w: 10, h: 10 }, center: { x: 5, y: 5 }, visible: true }].slice(0, limit >= 1 ? limit : 20),
+      elements: [{ index: 0, tag: "a", id: `probe:${selector}`, classes: ["btn", "primary"], text: "要素SECRETPROBE-MARKER", href: "https://example.invalid/link", src: null, value: null, rect: { x: 1, y: 2, w: 30, h: 40 }, center: { x: 16, y: 22 }, visible: true }, { index: 1, tag: "input", id: "", classes: [], text: "", href: null, src: "https://example.invalid/probe-src.png", value: " SECRETVALUE-MARKER", rect: { x: 0, y: 0, w: 10, h: 10 }, center: { x: 5, y: 5 }, visible: true }].slice(0, limit >= 1 ? limit : 20),
     }),
     tableRead: async (tabId: number, selector: string, limit: number) => ({
       tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true },
@@ -111,6 +111,11 @@ const createFakeBackend = (): Backend & { mode: BackendMode; seen: string[] } =>
     fetchUrl: async (url: string, method: "GET" | "HEAD", headers: HttpHeader[]) => {
       fake.seen.push(`fetch:${method}:${url}:${headers.length}`);
       return { status: 200, ok: true, contentType: "application/json", body: "本文SECRETFETCH-MARKERだよ" };
+    },
+    readStorage: async (tabId: number, key: string) => {
+      fake.seen.push(`storage:${tabId}:${key}`);
+      if (key === "absent") return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, value: null, exists: false, truncated: false };
+      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, value: `値SECRETSTORAGE-MARKER(${key})`, exists: true, truncated: false };
     },
 
     // ---- v2 書込み（modeフィールドでtest側が制御。mode="write"のときだけ呼ばれる想定） ----
@@ -321,14 +326,17 @@ test("audit: ローテーション 64KB超で path.1 へ（再起動を跨ぐサ
 const toolDeps = (cfg: Partial<Config> = {}): ToolDeps => {
   return { config: testConfig(cfg), audit: createAudit(join(tmp, "tools-audit.jsonl"), fixedClock), backend: createFakeBackend(), now: () => 0 };
 };
+const toolDeps2 = (backend: Backend, cfg: Partial<Config> = {}): ToolDeps => {
+  return { config: testConfig(cfg), audit: createAudit(join(tmp, "tools-audit.jsonl"), fixedClock), backend, now: () => 0 };
+};
 
-test("tools: 20ツール定義（読み取り9＋書込み10＋マクロ1）", () => {
-  assert.equal(TOOLS.length, 20);
+test("tools: 21ツール定義（読み取り10＋書込み10＋マクロ1）", () => {
+  assert.equal(TOOLS.length, 21);
   assert.deepEqual(
     TOOLS.map((t) => t.name),
     [
       "list_tabs", "read_tab", "screenshot", "search_history", "select_options",
-      "page_probe", "table_read", "wait_tab", "fetch_url",
+      "page_probe", "table_read", "wait_tab", "fetch_url", "read_storage",
       "open_tab", "close_tab", "activate_tab",
       "navigate_tab", "reload_tab", "go_back", "go_forward",
       "page_click", "page_fill", "page_scroll",
@@ -336,7 +344,7 @@ test("tools: 20ツール定義（読み取り9＋書込み10＋マクロ1）", (
     ],
   );
   for (const t of TOOLS) assert.ok(t.description.includes("信頼できない"), `${t.name}: untrusted注記が必要`);
-  for (const t of TOOLS.slice(9)) {
+  for (const t of TOOLS.slice(10)) {
     assert.ok(t.description.includes("WRITE状態"), `${t.name}: WRITE制限の注記が必要`);
   }
 });
@@ -531,12 +539,12 @@ test("tools: fetch_url — wrapperで包む・監査に本文もヘッダー値�
 });
 
 test("tools: fetch_url — 既定GET・HEAD指定・method誤りは拒否", async () => {
-  const deps = toolDeps();
-  const b1 = deps.backend as ReturnType<typeof createFakeBackend>;
+  const backend = createFakeBackend();
+  const deps = toolDeps2(backend);
   await callTool("fetch_url", { url: "https://example.invalid/api" }, deps);
-  assert.ok(b1.seen.includes("fetch:GET:https://example.invalid/api:0"), "既定はGET");
+  assert.ok(backend.seen.includes("fetch:GET:https://example.invalid/api:0"), "既定はGET");
   await callTool("fetch_url", { url: "https://example.invalid/api", method: "HEAD" }, deps);
-  assert.ok(b1.seen.includes("fetch:HEAD:https://example.invalid/api:0"), "HEADを渡す");
+  assert.ok(backend.seen.includes("fetch:HEAD:https://example.invalid/api:0"), "HEADを渡す");
   await assert.rejects(callTool("fetch_url", { url: "https://example.invalid/api", method: "POST" }, deps), /GET" または "HEAD/, "POSTは拒否");
   await assert.rejects(callTool("fetch_url", { url: "ftp://example.invalid/" }, deps), /で始めてください/, "http/httpsのみ");
 });
@@ -563,6 +571,46 @@ test("tools: fetch_url — readMaxBytes上限強制（read_tabと同一経路）
   const c = expectString(r.body, "body").replace(/<\/?rinka-page-content[^>]*>/g, "").trim();
   assert.ok(Buffer.byteLength(c, "utf8") <= 10, `バイト上限内: ${Buffer.byteLength(c, "utf8")}`);
   assert.ok(!c.endsWith("\uFFFD"), "末尾の壊れたUTF-8は捨てる");
+});
+
+// ============ 5a5. tools read_storage（仕様会議第6回・READ工具・localStorage読み取り・監査はキー名のみ） ============
+
+test("tools: read_storage — wrapperで包む・監査に値を書かない", async () => {
+  const logPath = join(tmp, "storage-audit.jsonl");
+  const deps = { config: testConfig(), audit: createAudit(logPath, fixedClock), backend: createFakeBackend(), now: () => 0 };
+  const r = await callTool("read_storage", { tabId: 7, key: "jwt-token" }, deps);
+  const c = expectString(r.value, "value");
+  assert.ok(c.startsWith('<rinka-page-content untrusted="true">'), "wrapperで包む");
+  assert.ok(c.includes("SECRETSTORAGE-MARKER"), "値が入っている");
+  assert.ok(c.endsWith("</rinka-page-content>"), "wrapperで閉じる");
+  assert.equal(r.exists, true);
+  assert.equal(r.truncated, false);
+  assert.equal(r.tab.tabId, 7);
+  const log = readFileSync(logPath, "utf8");
+  assert.ok(!log.includes("SECRETSTORAGE-MARKER"), "監査ログに値を書かない");
+  assert.ok(log.includes('"tool":"read_storage"'), "監査ログに工具名は残る");
+  assert.ok(log.includes("jwt-token"), "監査ログにキー名は残る");
+});
+
+test("tools: read_storage — key検査（1〜200字・型）・exists=falseでvalueはnull・READ状態で可", async () => {
+  const deps = toolDeps(); // FakeBackend.mode = "read"
+  await assert.rejects(callTool("read_storage", { tabId: 7 }, deps), /key/, "key無しは拒否");
+  await assert.rejects(callTool("read_storage", { tabId: 7, key: "" }, deps), /1〜200字/, "空keyは拒否");
+  await assert.rejects(callTool("read_storage", { tabId: 7, key: "x".repeat(201) }, deps), /1〜200字/, "201字keyは拒否");
+  await assert.rejects(callTool("read_storage", { tabId: 7, key: 123 }, deps), /key/, "数値keyは拒否");
+  const backend = createFakeBackend();
+  const deps2 = toolDeps2(backend);
+  const r = await callTool("read_storage", { tabId: 7, key: "absent" }, deps2);
+  assert.equal(r.exists, false, "存在しないキーはexists=false");
+  assert.equal(r.value, null, "exists=falseならvalueはnull");
+  assert.ok(backend.seen.includes("storage:7:absent"), "READ状態でbackendへ届く");
+});
+
+test("tools: read_storage — readMaxBytes上限強制（read_tabと同一経路）", async () => {
+  const deps = toolDeps({ readMaxBytes: 10 });
+  const r = await callTool("read_storage", { tabId: 7, key: "big" }, deps);
+  const c = expectString(r.value, "value").replace(/<\/?rinka-page-content[^>]*>/g, "").trim();
+  assert.ok(Buffer.byteLength(c, "utf8") <= 10, `バイト上限内: ${Buffer.byteLength(c, "utf8")}`);
 });
 
 test("tools: fetch_url — READ工具（WRITE工具でない・macroのcallに指定可）", async () => {
@@ -727,7 +775,7 @@ test("mcp: ping / tools/list", async () => {
   const l = await handleRpcMessage({ jsonrpc: "2.0", id: 3, method: "tools/list" }, mcpDeps);
   assert.ok(isRpcOk(l));
   assert.ok(l !== null);
-  assert.equal(expectArray(l.result.tools, "tools").length, 20);
+  assert.equal(expectArray(l.result.tools, "tools").length, 21);
 });
 
 test("mcp: 通知はnull（HTTP層が202）", async () => {
@@ -1053,7 +1101,7 @@ test("macro: select_optionsは読み取りstepとして可（tabラベル必須�
   assert.equal(expectRecord(r, "r").ok, true, "dryRun静的検査は通る");
 });
 
-test("macro: page_probe/table_read/wait_tabは読み取りstepとして可（tabラベル必須・expectは不可）", async () => {
+test("macro: page_probe/table_read/wait_tab/read_storageは読み取りstepとして可（tabラベル必須・expectは不可）", async () => {
   const deps = macroDeps("m-v4.jsonl");
   await assert.rejects(callTool("run_macro", { steps: [
     { call: "page_probe", tab: "t1", args: { selector: "#b" } },
@@ -1072,8 +1120,14 @@ test("macro: page_probe/table_read/wait_tabは読み取りstepとして可（tab
     { call: "page_probe", tab: "t1", args: { selector: "#b", limit: 5 } },
     { call: "table_read", tab: "t1", args: { selector: "table", limit: 2 } },
     { call: "wait_tab", tab: "t1", args: { urlContains: "invalid" } },
+    { call: "read_storage", tab: "t1", args: { key: "jwt-token" } },
   ] }, deps);
   assert.equal(expectRecord(r, "r").ok, true, "dryRun静的検査は通る");
+  // read_storageのtabId直指定も他のタブ系と同型に拒否
+  await assert.rejects(callTool("run_macro", { steps: [
+    { call: "open_tab", tab: "t1", args: { url: "https://example.invalid/" } },
+    { call: "read_storage", tab: "t1", args: { tabId: 7, key: "jwt-token" } },
+  ] }, deps), /tabId は指定できません/, "read_storageのtabId直指定は拒否");
 });
 
 test("macro: READ状態で書込みstepはそのstepの既存ガードで拒否・fail_fast停止", async () => {
@@ -1096,7 +1150,7 @@ test("macro: 静的検査の拒否系（上限・未知call・再帰・tabId直�
   const tooMany: unknown[] = [];
   for (let i = 0; i < 21; i += 1) tooMany.push({ call: "list_tabs", args: {} });
   await assert.rejects(callTool("run_macro", { steps: tooMany }, deps), /1〜20/, "21件は拒否");
-  await assert.rejects(callTool("run_macro", { steps: [{ call: "page_evaluate", args: {} }] }, deps), /既存19工具のみ/, "未知callは拒否");
+  await assert.rejects(callTool("run_macro", { steps: [{ call: "page_evaluate", args: {} }] }, deps), /既存20工具のみ/, "未知callは拒否");
   await assert.rejects(callTool("run_macro", { steps: [{ call: "run_macro", args: { steps: [] } }] }, deps), /再帰/, "run_macro再帰は拒否");
   await assert.rejects(callTool("run_macro", { steps: [{ call: "read_tab", tab: "t1", args: {} }] }, deps), /未束縛/, "未束縛ラベルは拒否");
   await assert.rejects(callTool("run_macro", { steps: [
@@ -1389,6 +1443,15 @@ test("guards: background.jsはrinkaGuards経由で使う（旧定義残存・in-
   assert.ok(bg.includes("entryActiveTabOrigin"), "突入時originの記録がある");
   assert.ok(bg.includes("rinkaGuards.requireFetchOrigin("), "fetch_urlのorigin限定はrinkaGuards経由");
   assert.ok(bg.includes("openedTabs"), "自開タブ集合の追跡がある");
+});
+
+test("ext: background.jsのread_storage/src実装の静的検査", () => {
+  const bg = readFileSync(join(ROOT, "extension", "background.js"), "utf8");
+  assert.ok(bg.includes('cmd === "storage/get"'), "storage/getのcmdハンドラがある");
+  assert.ok(bg.includes("localStorage.getItem"), "localStorage.getItemで読む（getItemのみで書かない）");
+  assert.ok(!bg.includes("localStorage.setItem"), "localStorageへの書込みは無い");
+  assert.ok(bg.includes("SRC_TAGS"), "page_probeのsrc欄はSRC_TAGSで該当タグを限定している");
+  assert.ok(bg.includes("runInPage(args.tabId, storageFunc"), "storage/getはrunInPage経由");
 });
 
 test("guards: xpi配布物とmanifest — guards.jsが入り、background.scriptsはguards→backgroundの順", () => {

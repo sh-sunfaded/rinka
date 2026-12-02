@@ -213,10 +213,12 @@ function selectsFunc(selector) {
   }
 }
 
-// 要素列挙（page_probe）。任意JSは実行せず固定欄のみ（tag/id/class/text/href/value/矩形/中心/可視性）。
+// 要素列挙（page_probe）。任意JSは実行せず固定欄のみ（tag/id/class/text/href/src/value/矩形/中心/可視性）。
 // 上限: 50要素・class上位5件・各文言60字。centerはpage_clickのx/yにそのまま渡せる整数。
+// srcはsrc属性を持つ要素（img/script/iframe/video/audio/source/embed/track/input）のみ非null（v0.4.4）。
 function probeFunc(selector, limit) {
   var MAX_STR = 60;
+  var SRC_TAGS = { img: 1, script: 1, iframe: 1, video: 1, audio: 1, source: 1, embed: 1, track: 1, input: 1 };
   function cut(v) {
     var s = v === null || v === undefined ? "" : String(v);
     return s.length > MAX_STR ? s.slice(0, MAX_STR) + "…" : s;
@@ -233,6 +235,7 @@ function probeFunc(selector, limit) {
       var tag = el.tagName ? el.tagName.toLowerCase() : "";
       var classes = Array.from(el.classList || []).slice(0, 5).map(cut);
       var href = tag === "a" && typeof el.href === "string" ? cut(el.href) : null;
+      var src = SRC_TAGS[tag] === 1 && typeof el.src === "string" ? cut(el.src) : null;
       var value = (tag === "input" || tag === "textarea" || tag === "select") && typeof el.value === "string" ? cut(el.value) : null;
       var visible =
         r.width > 0 && r.height > 0 && (typeof el.checkVisibility === "function" ? el.checkVisibility() : el.offsetParent !== null);
@@ -243,6 +246,7 @@ function probeFunc(selector, limit) {
         classes: classes,
         text: cut(String(el.innerText ?? "").trim()),
         href: href,
+        src: src,
         value: value,
         rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) },
         center: { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) },
@@ -304,7 +308,25 @@ function tablesFunc(selector, limit) {
   }
 }
 
-// ---- cmdハンドラ（READ系9 + WRITE系10） ----
+// localStorage読み取り（read_storage）。キー1つの値のみ（キー一覧は出さない・任意JSは実行しない）。
+// scriptingが拒否されるタブでは失敗する（fetchフォールバック不可: localStorageはfetchでは読めない。
+// 失敗はrunInPageのhonest errorで返す）。100k字スライスはread_tabと同じ安全網。
+// バイト上限（RINKA_READ_MAX_BYTES）はhost側で1点強制。
+function storageFunc(key) {
+  var MAX_CHARS = 100000;
+  try {
+    var v = window.localStorage.getItem(key);
+    if (v === null) {
+      return { ok: true, value: null, exists: false, truncated: false };
+    }
+    var truncated = v.length > MAX_CHARS;
+    return { ok: true, value: truncated ? v.slice(0, MAX_CHARS) : v, exists: true, truncated: truncated };
+  } catch (e) {
+    return { ok: false, error: "localStorage の読み取りが拒否されました（" + (e && e.message ? e.message : String(e)) + "）。タブの権限・cookie設定・コンテキストを確認してください" };
+  }
+}
+
+// ---- cmdハンドラ（READ系10 + WRITE系10。READ系はREAD/WRITE両状態で可） ----
 
 async function handleReq(m) {
   const { cmd, args } = m;
@@ -400,6 +422,12 @@ async function handleReq(m) {
     const tab = await browser.tabs.get(args.tabId);
     const r = await runInPage(args.tabId, tablesFunc, [args.selector, args.limit ?? 4]);
     return { tab: rinkaGuards.tabInfo(tab), tables: r.tables };
+  }
+  if (cmd === "storage/get") {
+    // READ系（v0.4.4・仕様会議第6回）。fetchフォールバックは不可（localStorageはfetchで読めない）
+    const tab = await browser.tabs.get(args.tabId);
+    const r = await runInPage(args.tabId, storageFunc, [args.key]);
+    return { tab: rinkaGuards.tabInfo(tab), value: r.value, exists: r.exists === true, truncated: r.truncated === true };
   }
   if (cmd === "tabs/wait") {
     // 条件待ち（urlContains/textContains の先着・500ms間隔でpoll）。host側で検査済みだが
