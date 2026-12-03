@@ -63,7 +63,7 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 | --- | --- |
 | `run_macro` | 既存20工具の呼び出し列をhost内で連続実行（ステップ1〜20・`dryRun` 既定true） |
 
-- **データであってコードでない**: ステップの `call` は既知20工具名のみ（`run_macro` 自身の再帰は静的拒否）。マクロは新しい能力を足さない（`page_evaluate` 不作成の採決は不変）
+- **データであってコードでない**: ステップの `call` は既知20工具名のみ（`run_macro` 自身の再帰は静的拒否）。マクロは新しい能力を足さない（`page_evaluate` は作らない）
 - **ラベル参照**: タブは `open_tab` ステップが束縛したラベル（`"tab": "t1"`）でのみ参照でき、`args` への `tabId` 直指定は受付拒否。書込み先は常にこのマクロで開いた自開タブに閉じる
 - **受付時の静的検査**: ラベルの束縛順序・期待値の語彙・各ステップ引数を、実行前に全部検査する。`dryRun` 既定trueはこの検査のみ（実行は `dryRun:false` を明示）
 - **実行は既存経路**: modeガード・対象ガード・固定リミッタ・監査はステップ毎に作動する（READ時に書込みステップへ当たると、そのステップでWRITE案内文言と共に停止）
@@ -90,7 +90,7 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 - `open_tab` / `navigate_tab` のURLもhttp/httpsのみ・2048字上限
 - **sudo fill**: password欄への `page_fill` は `RINKA_SUDO_FILL=1` が許可し、かつ `RINKA_SUDO_FILL_URLS`（カンマ区切り。`RINKA_SUDO_FILL=1` のとき空は**起動拒否**・fail-closed）の**境界照合**（origin完全一致＋パス境界。`startsWith` 不採用＝`bank.example.evil.com` 型バイパス対策・allowlistが空のまま届いても**全拒否**）に通るときだけ実行。照合はbackgroundのguards.js純関数で行い、in-pageへは結果の真偽のみ渡す
 
-READ工具 `fetch_url` にも対象ガードと同型のorigin限定がある: 送り先はrinkaが `open_tab` で開いたタブと同一originのみ（仕様会議第5回・決定4）。GET/HEADのみ（決定3・POST等は将来のWRITE工具採決待ち）。ヘッダー値は監査ログに残らない
+READ工具 `fetch_url` にも対象ガードと同型のorigin限定がある: 送り先はrinkaが `open_tab` で開いたタブと同一originのみ。GET/HEADのみ（POST等は対象外）。ヘッダー値は監査ログに残らない
 
 ## 既知の限界
 
@@ -100,7 +100,7 @@ READ工具 `fetch_url` にも対象ガードと同型のorigin限定がある: �
 - main frame以外のスクロール容器を持つSPAでは `page_scroll` の scrollY が動かないことがある
 - 描画されていないタブ（未読込のセッション復元タブ・最小化ウィンドウ内のタブ等）は `screenshot` が「Cannot capture invisible tab」で拒否され、`read_tab` / `page_probe` / `table_read` / `wait_tab`（textContains）のin-page系も実行拒否される（2026-11-28実機で確認。エラー文言は権限案内に出るが、権限許可済みでも未読込タブでは同じ文言になる。一度そのタブを開いて描画させてから実行する）
 - `fetch_url` の自開タブ記録（openedTabs）はアドオンの再読込で消える（fail-closed。`open_tab` から開き直せば復帰）
-- `fetch_url` はGET/HEADのみ。POST/PUT等の変更系検査には将来のWRITE工具としての採決が必要
+- `fetch_url` はGET/HEADのみ。POST/PUT等の変更系検査は対象外
 - `read_storage` はlocalStorageのみで、sessionStorage/cookie/IndexedDBは対象外。キーの一覧も出ない（キー名を知っている前提）。JSON/PDFビューア等のscripting拒否タブではfetchフォールバック無しで失敗する（localStorageはfetchで読めないため。honest error）
 - `run_macro` の応答サイズに上限は無い。`screenshot` を含むステップを多数並べると応答が巨大になる（1枚が既定4MBまで。撮影は通常 単体工具で呼ぶ）。`read_tab` もステップ数 × 64KBまで積み上がる
 - `run_macro` は1リクエスト内で完走する。funnel経由の潜時（1呼び5〜15秒）がステップ数に効くため、大きいマクロはクライアント側の応答タイムアウトに掛かり得る（実行自体は済んでおり監査に記録が残る。届かないのは部分レポートの側）
