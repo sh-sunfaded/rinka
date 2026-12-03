@@ -1,6 +1,12 @@
 /**
  * rinka native-host/src/tools.ts — MCPツール21本の定義と実行（読み取り10＋書込み10＋マクロ1）。
  *
+ * v0.4.5（仕様会議第7回）:
+ *   - page_probe に checked 欄を追加（input[type=checkbox/radio]のみ真偽値・他はnull。
+ *     src欄と同型の固定欄拡張で新能力ではない。ラジオ/チェック欄の選択状態の機械検収用）。
+ *     ※ 同会議で審議した page_focus 工具・page_fill へのフォーカス内蔵は取り下げ
+ *     （page_fill は元から各欄をfocus()してから値を入れる自己フォーカス設計と
+ *     codemirror.net/5 での識別実測で確定したため。摩擦ログ2026-12-03訂正参照）。
  * v0.4.4（仕様会議第6回）:
  *   - page_probe に src 欄を追加（hrefと同型の固定欄・in-pageで上限適用済み）
  *   - read_storage READ工具を追加（localStorageのキー1つの値。fetchフォールバック不可=honest error。
@@ -107,7 +113,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "page_probe",
-    description: "指定タブ内のセレクタに一致する要素を列挙します（固定欄: tag/id/class/text/href/value/矩形/中心座標/可視性。任意JSは実行しません）。page_clickのx/y座標や部品の実class・hrefの調査に使います。読み取りなのでREAD/WRITE両状態で可。" + UNTRUSTED_NOTE,
+    description: "指定タブ内のセレクタに一致する要素を列挙します（固定欄: tag/id/class/text/href/src/value/checked/矩形/中心座標/可視性。checkedはinput[type=checkbox/radio]のみ真偽値で選択状態の機械検収に使え、srcはimg/script等の該当タグのみ非null。任意JSは実行しません）。page_clickのx/y座標や部品の実class・hrefの調査に使います。読み取りなのでREAD/WRITE両状態で可。" + UNTRUSTED_NOTE,
     inputSchema: {
       type: "object",
       properties: {

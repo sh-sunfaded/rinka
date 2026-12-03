@@ -37,7 +37,7 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 | `screenshot` | 指定タブのPNG（base64） | 既定4MB |
 | `search_history` | 履歴キーワード検索（新しい順） | 既定20件 |
 | `select_options` | select要素の選択肢を列挙（value・表示文言・selected。page_fillに渡す値の調査用） | 8要素・各50選択肢・64KB |
-| `page_probe` | セレクタに一致する要素を列挙（tag/id/class/text/href/src/value/矩形/中心座標/可視性の固定欄のみ。srcはimg/script/iframe等の該当タグのみ非null。任意JSは実行しない。page_clickのx/yや実class・hrefの調査用） | 50要素・class上位5・各文言60字・64KB |
+| `page_probe` | セレクタに一致する要素を列挙（tag/id/class/text/href/src/value/checked/矩形/中心座標/可視性の固定欄のみ。srcはimg/script/iframe等の該当タグのみ非null。checkedはinput[type=checkbox/radio]のみ真偽値でラジオ・チェック欄の選択状態を機械検収できる（v0.4.5）。任意JSは実行しない。page_clickのx/yや実class・hrefの調査用） | 50要素・class上位5・各文言60字・64KB |
 | `table_read` | 表（table）の構造を列挙（headers/rows/行数。rowspan/colspanは平置きの既知限界） | 8表・各50行×30欄・64KB |
 | `wait_tab` | タブが条件を満たすまで待つ（urlContains/textContainsの先着。タイムアウトはmatched=nullでエラーにしない） | 500ms間隔・既定5秒・上限10秒 |
 | `fetch_url` | 指定URLを拡張fetchでGET/HEAD取得（cookie込み・CORS免除。送り先はrinkaがopen_tabで開いたタブと同一origin限定・対象外は拒否。headersでAuthorization等を渡せるが値は監査に残らない。HTTP 401/403等はエラーでなく本文付きで返る） | headers 10件・本文100k字スライス後64KB |
@@ -225,7 +225,7 @@ hostとportは `RINKA_HOST` / `RINKA_PORT` に従う（既定 `127.0.0.1:8765`�
 ## 開発
 
 ```sh
-node --experimental-strip-types --no-warnings test/run-tests.ts   # 100テスト（node:test / node:assert）
+node --experimental-strip-types --no-warnings test/run-tests.ts   # 101テスト（node:test / node:assert）
 bash tools/ts-style-check.sh                                      # 構文規約のgrep機械検査。exit 0 = 規約どおり
 ```
 

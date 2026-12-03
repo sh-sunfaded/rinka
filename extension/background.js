@@ -213,12 +213,14 @@ function selectsFunc(selector) {
   }
 }
 
-// 要素列挙（page_probe）。任意JSは実行せず固定欄のみ（tag/id/class/text/href/src/value/矩形/中心/可視性）。
+// 要素列挙（page_probe）。任意JSは実行せず固定欄のみ（tag/id/class/text/href/src/value/checked/矩形/中心/可視性）。
 // 上限: 50要素・class上位5件・各文言60字。centerはpage_clickのx/yにそのまま渡せる整数。
 // srcはsrc属性を持つ要素（img/script/iframe/video/audio/source/embed/track/input）のみ非null（v0.4.4）。
+// checkedはinput[type=checkbox/radio]のみ真偽値、他はnull（v0.4.5・仕様会議第7回。ラジオ/チェック欄の選択状態の機械検収用）。
 function probeFunc(selector, limit) {
   var MAX_STR = 60;
   var SRC_TAGS = { img: 1, script: 1, iframe: 1, video: 1, audio: 1, source: 1, embed: 1, track: 1, input: 1 };
+  var CHECKED_TYPES = { checkbox: 1, radio: 1 };
   function cut(v) {
     var s = v === null || v === undefined ? "" : String(v);
     return s.length > MAX_STR ? s.slice(0, MAX_STR) + "…" : s;
@@ -237,6 +239,7 @@ function probeFunc(selector, limit) {
       var href = tag === "a" && typeof el.href === "string" ? cut(el.href) : null;
       var src = SRC_TAGS[tag] === 1 && typeof el.src === "string" ? cut(el.src) : null;
       var value = (tag === "input" || tag === "textarea" || tag === "select") && typeof el.value === "string" ? cut(el.value) : null;
+      var checked = tag === "input" && CHECKED_TYPES[el.type || ""] === 1 ? el.checked === true : null;
       var visible =
         r.width > 0 && r.height > 0 && (typeof el.checkVisibility === "function" ? el.checkVisibility() : el.offsetParent !== null);
       return {
@@ -248,6 +251,7 @@ function probeFunc(selector, limit) {
         href: href,
         src: src,
         value: value,
+        checked: checked,
         rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) },
         center: { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) },
         visible: visible,
