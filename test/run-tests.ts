@@ -1454,6 +1454,15 @@ test("ext: background.jsのread_storage/src実装の静的検査", () => {
   assert.ok(bg.includes("runInPage(args.tabId, storageFunc"), "storage/getはrunInPage経由");
 });
 
+test("ext: background.jsのpage_probe checked欄実装の静的検査（v0.4.5・仕様会議第7回）", () => {
+  const bg = readFileSync(join(ROOT, "extension", "background.js"), "utf8");
+  const toolsSrc = readFileSync(join(ROOT, "native-host", "src", "tools.ts"), "utf8");
+  assert.ok(bg.includes("CHECKED_TYPES"), "checked欄はCHECKED_TYPESでinput種別を限定している");
+  assert.ok(bg.includes("checked: checked,"), "probe応答要素にchecked欄がある");
+  assert.ok(bg.includes("el.checked === true"), "checkedはel.checkedの読み取りのみ");
+  assert.ok(toolsSrc.includes("checkedはinput[type=checkbox/radio]のみ真偽値"), "page_probe説明にcheckedの言及がある");
+});
+
 test("guards: xpi配布物とmanifest — guards.jsが入り、background.scriptsはguards→backgroundの順", () => {
   const manifestRaw: unknown = JSON.parse(readFileSync(join(ROOT, "extension", "manifest.json"), "utf8"));
   const manifest = expectRecord(manifestRaw, "manifest");
