@@ -11,6 +11,10 @@
 #                                404=URLが/mcpに届かない / 接続不能=host/funnel落ち
 #                                URL省略時は http://$RINKA_HOST:$RINKA_PORT/mcp
 #                                （funnel経由は https://<tailnet>.ts.net/mcp を渡す）
+#   rinka-host.sh diagnose [FUNNEL_URL] … 5層復旧診断（v0.4.6・2026-12-10の接続劣化を受けた恒久改修）:
+#                                L1 host到達(ローカル) → L2 Bearerトークン → L3 MCP handshake＋tools/list
+#                                → L4 funnel/証明書（FUNNEL_URL指定時）→ L5 Vibe Work側登録（目視チェックリスト）
+#                                早い層でFAILしたらそこで止まる（そこが原因）。
 #
 # Node 22（--experimental-strip-types）必須。tsx等の依存ゼロ。
 
@@ -87,6 +91,105 @@ if [[ "${1:-}" == "check" ]]; then
       exit 1
       ;;
   esac
+  exit 0
+fi
+
+if [[ "${1:-}" == "diagnose" ]]; then
+  # 5層復旧診断（v0.4.6）。層の定義は「繋がらない」を上から順に潰す順序:
+  #   L1 hostプロセスが生きてHTTPを返すか（ローカル）
+  #   L2 Bearerトークンがhost側と一致するか
+  #   L3 MCP handshake（initialize）とツールカタログ（tools/list）が通るか
+  #   L4 funnel経由（ts.net）で到達できるか＋証明書の残日数
+  #   L5 Vibe Work側の登録・セッション（目視チェックリスト。server側0 toolsの既知事例=2026-12-10実害）
+  rhost="${RINKA_HOST:-127.0.0.1}"
+  if [[ "$rhost" == *:* ]]; then rhost="[$rhost]"; fi
+  local_url="http://${rhost}:${RINKA_PORT:-8765}/mcp"
+  funnel_url="${2:-}"
+
+  # トークン解決（checkと同じ順: env RINKA_TOKEN > RINKA_TOKEN_PATH ファイル）
+  rtok=""
+  rsrc=""
+  if [[ -n "${RINKA_TOKEN:-}" ]]; then
+    rtok="$RINKA_TOKEN"
+    rsrc="環境変数 RINKA_TOKEN"
+  elif [[ -f "$RINKA_TOKEN_PATH" ]]; then
+    rtok="$(tr -d ' \t\r\n' < "$RINKA_TOKEN_PATH")"
+    rsrc="$RINKA_TOKEN_PATH"
+  fi
+  authhdr=()
+  if [[ -n "$rtok" ]]; then authhdr=(-H "Authorization: Bearer $rtok"); fi
+
+  echo "== rinka diagnose =="
+
+  # L1: host到達（ローカル）。わざと誤トークンでよい: HTTP応答があればhostは生きている
+  s1="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -X POST -H 'Authorization: Bearer diagnose-dummy' -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"ping"}' "$local_url" 2>/dev/null)" || s1="CONNFAIL"
+  if [[ "$s1" == "CONNFAIL" || "$s1" == "000" ]]; then
+    echo "L1 host到達: FAIL ($local_url に接続できません) = hostプロセスがいない"
+    echo "  → FirefoxのrinkaトグルがONか確認（OFFならクリックでON。spawnされていない）"
+    exit 1
+  fi
+  echo "L1 host到達: OK (HTTP $s1。401でもhost自体は生きている)"
+
+  # L2: トークン一致
+  if [[ -z "$rtok" ]]; then
+    echo "L2 トークン: SKIP (トークン未解決: $RINKA_TOKEN_PATH が無ければ rinka-host.sh token で生成)"
+  else
+    s2="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -X POST "${authhdr[@]}" -H 'Origin: https://chat.mistral.ai' -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"ping"}' "$local_url" 2>/dev/null)" || s2="CONNFAIL"
+    if [[ "$s2" == "200" || "$s2" == "202" ]]; then
+      echo "L2 トークン: OK (200。${rsrc} はhost側の鍵と一致)"
+    else
+      echo "L2 トークン: FAIL (HTTP $s2) = ${rsrc} とhost側の鍵が不一致"
+      echo "  → tokenを再生成したならhostのspawnし直しも必要（起動時に読むため）"
+      exit 1
+    fi
+  fi
+
+  # L3: MCP handshake + tools/list（セッションレス設計なのでinitializeと別POSTでよい）
+  if [[ -n "$rtok" ]]; then
+    init_body="$(curl -s --max-time 8 -X POST "${authhdr[@]}" -H 'Origin: https://chat.mistral.ai' -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"rinka-diagnose","version":"0"}}}' "$local_url" 2>/dev/null)" || init_body=""
+    srv="$(printf '%s' "$init_body" | grep -o '"serverInfo":{[^}]*}' | head -1 || true)"
+    if [[ -n "$srv" ]]; then
+      echo "L3 handshake: OK (initialize応答 $srv)"
+    else
+      echo "L3 handshake: FAIL (initialize応答: ${init_body:-空})"
+      exit 1
+    fi
+    list_body="$(curl -s --max-time 8 -X POST "${authhdr[@]}" -H 'Origin: https://chat.mistral.ai' -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' "$local_url" 2>/dev/null)" || list_body=""
+    ntools="$(printf '%s' "$list_body" | grep -o '"name":"' | wc -l || true)"
+    echo "L3 tools/list: ${ntools} 本（21本なら正常）"
+    if [[ "$ntools" -lt 21 ]]; then
+      echo "  → host側のツールカタログが減っています（コード異常。応答: ${list_body:-空}）"
+      exit 1
+    fi
+  fi
+
+  # L4: funnel / 証明書
+  if [[ -n "$funnel_url" ]]; then
+    s4="$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 -X POST "${authhdr[@]}" -H 'Origin: https://chat.mistral.ai' -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"ping"}' "$funnel_url" 2>/dev/null)" || s4="CONNFAIL"
+    echo "L4 funnel: $funnel_url → HTTP $s4（200/202=OK・401=トークン不一致・403=Origin経路・CONNFAIL=funnel/host落ち）"
+    fhost="$(printf '%s' "$funnel_url" | sed -E 's#https?://([^/]+).*#\1#')"
+    if command -v openssl >/dev/null 2>&1 && [[ "$fhost" == *".ts.net" ]]; then
+      end="$(echo | openssl s_client -connect "$fhost:443" -servername "$fhost" 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2)" || end=""
+      if [[ -n "$end" ]]; then
+        exp_epoch="$(date -d "$end" +%s 2>/dev/null)" || exp_epoch=0
+        days=$(( (exp_epoch - $(date +%s)) / 86400 ))
+        echo "L4 証明書: $fhost は「$end」まで（残り約 ${days} 日。14日未満は更新トラブルの疑い。ts.netはLet's Encrypt 90日証明書・更新バグの前歴あり）"
+      fi
+    fi
+  else
+    echo "L4 funnel: SKIP (funnel URL未指定。serve中なら https://<tailnet>.ts.net/mcp を第2引数に)"
+    if command -v tailscale >/dev/null 2>&1; then
+      echo "  tailscale funnel status:"
+      tailscale funnel status 2>&1 | sed 's/^/    /' || true
+    fi
+  fi
+
+  # L5: Vibe Work側登録（目視チェックリスト）
+  echo "L5 Vibe Work側登録: 目視で確認してください"
+  echo "  1. 会話ページを再読込してコネクタを再承認（server側セッションが0 toolsになる既知事例=2026-12-10実害）"
+  echo "  2. Vibe Workのコネクタ設定で URL（funnelなら https://<tailnet>.ts.net/mcp）・Bearer を再確認"
+  echo "  3. list_connector_tools でツール数を確認（0件なら登録側が原因。L1-L3が緑ならhostは正常）"
+  echo "  4. トグルOFF→ON（設定のReconnectも）でhostをspawnし直す"
   exit 0
 fi
 

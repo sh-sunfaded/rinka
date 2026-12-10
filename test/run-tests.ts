@@ -1477,3 +1477,33 @@ test("guards: xpi配布物とmanifest — guards.jsが入り、background.script
     "実xpiにguards.jsが入っている"
   );
 });
+
+test("ext: page_probeのpasswordマスク（v0.4.6・平文valueを返さない）", () => {
+  const bg = readFileSync(join(ROOT, "extension", "background.js"), "utf8");
+  assert.ok(bg.includes("isPassword"), "password判定がある");
+  assert.ok(bg.includes('(isPassword ? "***" : cut(el.value))'), "password欄は***にマスクしてからcut対象にする");
+  assert.ok(!/cut\(el\.value\)\s*: null/.test(bg.replace(/\(isPassword \? "\*\*\*" : cut\(el\.value\)\)/, "")), "マスクを迂回する平文value経路が残っていない");
+  const toolsSrc = readFileSync(join(ROOT, "native-host", "src", "tools.ts"), "utf8");
+  assert.ok(toolsSrc.includes("***にマスク"), "page_probe説明にマスクの明記がある");
+});
+
+test("ext: open_tab直後about:blankレース対策（v0.4.6・openedTabOrigins・fail-closed維持）", () => {
+  const bg = readFileSync(join(ROOT, "extension", "background.js"), "utf8");
+  assert.ok(bg.includes("openedTabOrigins.set(tab.id, rinkaGuards.originOf(args.url))"), "tabs/openで開いたURLのoriginを記録");
+  assert.ok(bg.includes("openedTabOrigins.get(t.id)"), "net/fetchはabout:blank時に記録originへフォールバック");
+  assert.ok(bg.includes("openedTabOrigins.clear()"), "切断時に全消去（fail-closed）");
+  assert.ok(bg.includes("openedTabOrigins.delete(tabId)"), "ユーザー側でタブが閉じられたら削除");
+  assert.ok(bg.includes("openedTabOrigins.delete(args.tabId)"), "tabs/closeで削除");
+  assert.ok(bg.includes("openedTabOrigins.set(args.tabId, rinkaGuards.originOf(args.url))"), "tabs/navigateで自開タブのoriginを記録し直す");
+});
+
+test("host: rinka-host.sh diagnose 5層復旧診断（v0.4.6）", () => {
+  const sh = readFileSync(join(ROOT, "native-host", "install", "rinka-host.sh"), "utf8");
+  assert.ok(sh.includes('"${1:-}" == "diagnose"'), "diagnoseサブコマンドがある");
+  const layers = ["L1 host到達", "L2 トークン", "L3 handshake", "L3 tools/list", "L4 funnel", "L5 Vibe Work側登録"];
+  for (const layer of layers) {
+    assert.ok(sh.includes(layer), layer + " の層がある");
+  }
+  assert.ok(sh.includes("tools/list"), "tools/listでツールカタログ件数を数える");
+  assert.ok(sh.includes("enddate"), "ts.net証明書の残日数チェックがある");
+});

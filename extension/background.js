@@ -1,5 +1,6 @@
 /**
  * rinka — background.js（event page）。v2: 3状態トグル（OFF→READ→WRITE→OFF）。
+ * v0.4.6: page_probeのpassword値マスク＋open_tab直後のfetch_urlレース修正（openedTabOrigins）＋rinka-host.sh diagnose追加。
  *
  * トグル = プロセスと権限の管理:
  *   OFF → READ : browser.runtime.connectNative("rinka") → Firefoxがhostをspawn →
@@ -50,6 +51,7 @@ let selfTabs = new Set(); // WRITE区間中にrinkaがopen_tabした自開タブ
 let entryActiveTabId = null; // WRITE突入時のアクティブタブ（1枚だけ特別に書込み可）
 let entryActiveTabOrigin = null; // 突入時タブのorigin（null=http以外で突入＝そのタブへの書込みは不可）
 let openedTabs = new Set(); // rinkaがopen_tabで開いたタブ（fetch_urlの送り先origin限定の正本・仕様会議第5回決定4。READ/WRITE区間を跨いで追跡し、extension再読込で消える=fail-closed）
+let openedTabOrigins = new Map(); // tabId → open/navigate時のargs.urlのorigin（v0.4.6: open直後は遷移コミット前でt.urlがabout:blankになりoriginが取れないレース対策。記録がある自開タブのoriginのみ使う=fail-closed維持）
 
 // ガードの純関数群（WRITE_CMDS・案内文言・msg・tabInfo・requireHttpUrl・requireHttpTab・guardWrite・
 // originOf・requireEntryOrigin・sudoUrlAllowed）は guards.js の rinkaGuards にある。manifest の
@@ -214,6 +216,7 @@ function selectsFunc(selector) {
 }
 
 // 要素列挙（page_probe）。任意JSは実行せず固定欄のみ（tag/id/class/text/href/src/value/checked/矩形/中心/可視性）。
+// valueはinput[type=password]では***にマスク（v0.4.6・平文は返さない）。
 // 上限: 50要素・class上位5件・各文言60字。centerはpage_clickのx/yにそのまま渡せる整数。
 // srcはsrc属性を持つ要素（img/script/iframe/video/audio/source/embed/track/input）のみ非null（v0.4.4）。
 // checkedはinput[type=checkbox/radio]のみ真偽値、他はnull（v0.4.5・仕様会議第7回。ラジオ/チェック欄の選択状態の機械検収用）。
@@ -238,7 +241,9 @@ function probeFunc(selector, limit) {
       var classes = Array.from(el.classList || []).slice(0, 5).map(cut);
       var href = tag === "a" && typeof el.href === "string" ? cut(el.href) : null;
       var src = SRC_TAGS[tag] === 1 && typeof el.src === "string" ? cut(el.src) : null;
-      var value = (tag === "input" || tag === "textarea" || tag === "select") && typeof el.value === "string" ? cut(el.value) : null;
+      // v0.4.6: input[type=password] の value は平文で返さない（***にマスク。2026-11-29 Intigriti実インシデントを受けた恒久対策）
+      var isPassword = tag === "input" && String(el.type || "").toLowerCase() === "password";
+      var value = (tag === "input" || tag === "textarea" || tag === "select") && typeof el.value === "string" ? (isPassword ? "***" : cut(el.value)) : null;
       var checked = tag === "input" && CHECKED_TYPES[el.type || ""] === 1 ? el.checked === true : null;
       var visible =
         r.width > 0 && r.height > 0 && (typeof el.checkVisibility === "function" ? el.checkVisibility() : el.offsetParent !== null);
@@ -489,7 +494,8 @@ async function handleReq(m) {
     const origins = [];
     for (const t of tabs) {
       if (openedTabs.has(t.id)) {
-        const o = rinkaGuards.originOf(t.url ?? "");
+        // v0.4.6: 遷移コミット前（about:blank等）はopen/navigate時に記録したoriginへフォールバック
+        const o = rinkaGuards.originOf(t.url ?? "") ?? openedTabOrigins.get(t.id) ?? null;
         if (o !== null) origins.push(o);
       }
     }
@@ -527,6 +533,7 @@ async function handleReq(m) {
     const tab = await browser.tabs.create({ url: args.url, active });
     selfTabs.add(tab.id); // 開いた瞬間に自開タブ＝書込み対象になる
     openedTabs.add(tab.id); // fetch_urlの送り先origin限定（仕様会議第5回・決定4）の正本にも加える
+    openedTabOrigins.set(tab.id, rinkaGuards.originOf(args.url)); // v0.4.6: 開いた瞬間のURLのoriginを記録（about:blankレース対策。args.urlはrequireHttpUrl済みでoriginは必ず取れる）
     const info = rinkaGuards.tabInfo(tab);
     // Firefox既知挙動（MDN記載・2026-11-22実機で確認）: tabs.create 直後の Tab.url は遷移コミット前なので
     // about:blankを返す。open_tabのresp/監査の正本は「開こうとしたURL」。実コミット状態はlist_tabsで観察する
@@ -540,6 +547,7 @@ async function handleReq(m) {
     await browser.tabs.remove(args.tabId);
     selfTabs.delete(args.tabId);
     openedTabs.delete(args.tabId);
+    openedTabOrigins.delete(args.tabId);
     return { tab: rinkaGuards.tabInfo(tab) };
   }
   if (cmd === "tabs/activate") {
@@ -555,6 +563,7 @@ async function handleReq(m) {
     rinkaGuards.requireHttpTab(tab);
     rinkaGuards.requireEntryOrigin(args.tabId, tab.url, writeState());
     await browser.tabs.update(args.tabId, { url: args.url });
+    if (openedTabs.has(args.tabId)) openedTabOrigins.set(args.tabId, rinkaGuards.originOf(args.url)); // v0.4.6: 自開タブの遷移先originを記録し直す
     let tabAfter;
     try {
       tabAfter = rinkaGuards.tabInfo(await browser.tabs.get(args.tabId));
@@ -717,6 +726,7 @@ function onDisconnect() {
     writeTimer = null;
   }
   selfTabs.clear();
+  openedTabOrigins.clear();
   entryActiveTabId = null;
   entryActiveTabOrigin = null;
   setBadge(false);
@@ -724,6 +734,7 @@ function onDisconnect() {
 
 browser.tabs.onRemoved.addListener((tabId) => {
   openedTabs.delete(tabId); // 自開タブがユーザー側で閉じられたらorigin正本からも外す
+  openedTabOrigins.delete(tabId);
 });
 
 browser.action.onClicked.addListener(async () => {

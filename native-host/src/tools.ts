@@ -1,6 +1,12 @@
 /**
  * rinka native-host/src/tools.ts — MCPツール21本の定義と実行（読み取り10＋書込み10＋マクロ1）。
  *
+ * v0.4.6（2026-12-10 恒久改修・接続劣化対応）:
+ *   - page_probe の value は input[type=password] で *** にマスク（平文を返さない。
+ *     2026-11-29 Intigriti実インシデントを受けた対策。extension/background.js の probeFunc）
+ *   - open_tab 直後の fetch_url レース修正: tabs/open時のURL originを openedTabOrigins に記録し、
+ *     遷移コミット前（about:blank）のタブはそこからoriginを取る（fail-closed維持）
+ *   - rinka-host.sh に diagnose サブコマンド追加（5層復旧診断: 到達/トークン/handshake/funnel+Vibe側）
  * v0.4.5（仕様会議第7回）:
  *   - page_probe に checked 欄を追加（input[type=checkbox/radio]のみ真偽値・他はnull。
  *     src欄と同型の固定欄拡張で新能力ではない。ラジオ/チェック欄の選択状態の機械検収用）。
@@ -113,7 +119,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "page_probe",
-    description: "指定タブ内のセレクタに一致する要素を列挙します（固定欄: tag/id/class/text/href/src/value/checked/矩形/中心座標/可視性。checkedはinput[type=checkbox/radio]のみ真偽値で選択状態の機械検収に使え、srcはimg/script等の該当タグのみ非null。任意JSは実行しません）。page_clickのx/y座標や部品の実class・hrefの調査に使います。読み取りなのでREAD/WRITE両状態で可。" + UNTRUSTED_NOTE,
+    description: "指定タブ内のセレクタに一致する要素を列挙します（固定欄: tag/id/class/text/href/src/value/checked/矩形/中心座標/可視性。checkedはinput[type=checkbox/radio]のみ真偽値で選択状態の機械検収に使え、srcはimg/script等の該当タグのみ非null。任意JSは実行しません。value欄はinput[type=password]では***にマスクされ平文は返りません（v0.4.6））。page_clickのx/y座標や部品の実class・hrefの調査に使います。読み取りなのでREAD/WRITE両状態で可。" + UNTRUSTED_NOTE,
     inputSchema: {
       type: "object",
       properties: {

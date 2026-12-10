@@ -37,7 +37,7 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 | `screenshot` | 指定タブのPNG（base64） | 既定4MB |
 | `search_history` | 履歴キーワード検索（新しい順） | 既定20件 |
 | `select_options` | select要素の選択肢を列挙（value・表示文言・selected。page_fillに渡す値の調査用） | 8要素・各50選択肢・64KB |
-| `page_probe` | セレクタに一致する要素を列挙（tag/id/class/text/href/src/value/checked/矩形/中心座標/可視性の固定欄のみ。srcはimg/script/iframe等の該当タグのみ非null。checkedはinput[type=checkbox/radio]のみ真偽値でラジオ・チェック欄の選択状態を機械検収できる（v0.4.5）。任意JSは実行しない。page_clickのx/yや実class・hrefの調査用） | 50要素・class上位5・各文言60字・64KB |
+| `page_probe` | セレクタに一致する要素を列挙（tag/id/class/text/href/src/value/checked/矩形/中心座標/可視性の固定欄のみ。srcはimg/script/iframe等の該当タグのみ非null。checkedはinput[type=checkbox/radio]のみ真偽値でラジオ・チェック欄の選択状態を機械検収できる（v0.4.5）。valueはinput[type=password]では`***`にマスクされ平文は返らない（v0.4.6）。任意JSは実行しない。page_clickのx/yや実class・hrefの調査用） | 50要素・class上位5・各文言60字・64KB |
 | `table_read` | 表（table）の構造を列挙（headers/rows/行数。rowspan/colspanは平置きの既知限界） | 8表・各50行×30欄・64KB |
 | `wait_tab` | タブが条件を満たすまで待つ（urlContains/textContainsの先着。タイムアウトはmatched=nullでエラーにしない） | 500ms間隔・既定5秒・上限10秒 |
 | `fetch_url` | 指定URLを拡張fetchでGET/HEAD取得（cookie込み・CORS免除。送り先はrinkaがopen_tabで開いたタブと同一origin限定・対象外は拒否。headersでAuthorization等を渡せるが値は監査に残らない。HTTP 401/403等はエラーでなく本文付きで返る） | headers 10件・本文100k字スライス後64KB |
@@ -222,10 +222,29 @@ Vibe Workから繋がらなくなった時、原因を端末上で1コマンド�
 
 hostとportは `RINKA_HOST` / `RINKA_PORT` に従う（既定 `127.0.0.1:8765`）。トークンは env `RINKA_TOKEN` > `RINKA_TOKEN_PATH` のファイルの順で読む（文言に表示しない）。
 
+### 5層復旧診断（v0.4.6: `rinka-host.sh diagnose`）
+
+「接続はあるのにツールが0件」のような複合障害は `check` だけでは層が分からない（2026-12-10の実害）。`diagnose` は上の層から順に潰して、最初にFAILした層で止まる:
+
+```sh
+./native-host/install/rinka-host.sh diagnose                              # L1〜L3＋L5チェックリスト（ローカルのみ）
+./native-host/install/rinka-host.sh diagnose https://<tailnet>.ts.net/mcp # ＋L4 funnel到達・ts.net証明書の残日数
+```
+
+| 層 | 確認内容 | FAIL時の意味 |
+| --- | --- | --- |
+| L1 host到達 | ローカル `http://$RINKA_HOST:$RINKA_PORT/mcp` にHTTP応答があるか | hostプロセスがいない（トグルOFF/未spawn） |
+| L2 トークン | 正トークン＋許可Originで `ping` → 200 | トークン不一致（再生成後のspawnし直し忘れ等） |
+| L3 handshake | `initialize` 応答の serverInfo ＋ `tools/list` の件数（21本） | MCP層の異常（応答があればほぼ正常） |
+| L4 funnel/証明書 | funnel URLへの到達 ＋ `*.ts.net` の証明書残日数（Let's Encrypt 90日・14日未満は要注意） | funnel閉鎖/証明書更新トラブル |
+| L5 Vibe Work側 | 目視チェックリスト（会話ページ再読込＋再承認・登録URL/Bearer・list_connector_tools件数・トグルOFF→ON） | server側セッション喪失（0 tools の既知事例あり） |
+
+L1〜L4が緑で繋がらない場合、第一容疑は **L5（Vibe Work側の登録・セッション）** になる。
+
 ## 開発
 
 ```sh
-node --experimental-strip-types --no-warnings test/run-tests.ts   # 101テスト（node:test / node:assert）
+node --experimental-strip-types --no-warnings test/run-tests.ts   # 104テスト（node:test / node:assert）
 bash tools/ts-style-check.sh                                      # 構文規約のgrep機械検査。exit 0 = 規約どおり
 ```
 
