@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <title>rinka page_fill contenteditable 検証用フィクスチャ</title>
+  <style>
+    body { font-family: sans-serif; margin: 2rem auto; max-width: 640px; }
+    [contenteditable] { border: 1px solid #888; padding: 0.5rem; min-height: 3rem; }
+    .rich-text-editor { border-color: #36c; }
+    #log { margin-top: 1rem; padding: 0.5rem; background: #f4f4f4; font-size: 0.85rem; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>rinka page_fill contenteditable 検証</h1>
+  <p>
+    rinka の page_fill が contenteditable 要素へ入力できることの実ブラウザ検証用ページ。
+    http で配信して使う（page_* は file: スキームを固定リミッタで拒否するため）:
+    <code>python3 -m http.server 8000</code> をこのディレクトリで起動し、
+    <code>http://127.0.0.1:8000/contenteditable.html</code> を rinka の open_tab で開く。
+    手順は README.md の「page_fill の contenteditable 対応」節を参照。
+  </p>
+
+  <h2>1. 素の contenteditable div</h2>
+  <div id="plain-editor" contenteditable="true">既存の本文（全選択→置換される）</div>
+
+  <h2>2. ProseMirror 風（div.rich-text-editor + contenteditable）</h2>
+  <div class="rich-text-editor" contenteditable="true"><p>PM風エディタの既存段落</p></div>
+
+  <h2>3. contenteditable 継承の子要素（isContentEditable は true）</h2>
+  <div id="editable-root" contenteditable="true"><p id="editable-child">親が contenteditable な子 p</p></div>
+
+  <h2>4. contenteditable="false"（拒否されれば正しい）</h2>
+  <div id="locked-editor" contenteditable="false">編集不可（page_fill は拒否で正常）</div>
+
+  <h2>5. 回帰確認用の従来欄</h2>
+  <p><input id="text-input" type="text" placeholder="input"></p>
+  <p><select id="sel"><option value="1">1</option><option value="2">2</option></select></p>
+
+  <h2>イベントログ（投入がハンドラに届いたかの目視用）</h2>
+  <div id="log">（まだイベント無し）</div>
+
+  <script>
+    // page_fill の投入が beforeinput/input で拾えているかを画面で確認するための簡易ロガー。
+    // このロガーは検証対象の観察用で、rinka のコードには依存しない。
+    var log = document.getElementById("log");
+    var record = function (label) {
+      return function (ev) {
+        log.textContent += label + ": " + ev.type +
+          (ev.inputType ? " (inputType=" + ev.inputType + ")" : "") + "\n";
+      };
+    };
+    document.querySelectorAll("[contenteditable], input, select").forEach(function (el) {
+      el.addEventListener("beforeinput", record(el.id || el.className || el.tagName));
+      el.addEventListener("input", record(el.id || el.className || el.tagName));
+      el.addEventListener("change", record(el.id || el.className || el.tagName));
+    });
+  </script>
+</body>
+</html>

@@ -1,6 +1,17 @@
 /**
  * rinka native-host/src/tools.ts — MCPツール21本の定義と実行（読み取り10＋書込み10＋マクロ1）。
  *
+ * v0.4.7（2026-12-14 page_fill contenteditable対応）:
+ *   - page_fill が contenteditable 要素にも入力できるようにした（extension/background.js の fillFunc）。
+ *     事前検査は el.isContentEditable === true で判定（contenteditable="true"/空文字の両方・継承と無効化を反映した真正値）。
+ *     実行は focus→全選択（Range.selectNodeContents）→document.execCommand("insertText")。
+ *     execCommand は信頼イベントとして beforeinput/input を発火し、ProseMirror 等のリッチエディタが拾う。
+ *     execCommand が false を返す環境向けフォールバック: 全選択→el.textContent=value→
+ *     InputEvent("beforeinput", insertText) と Event("input") の合成。
+ *     既存検査（input type 制限・password sudoガード・select option検査・0件/複数件ヒット拒否）は一切緩めていない。
+ *     セレクタ種別のhost側制限は従来から無いため validateToolArgs は無変更（selectorは任意の1〜500字CSSセレクタ）。
+ *     modeガード（WRITE専用）・対象ガード・監査（引数＋実行前URL＋writeフラグ・fill値は長さのみ）も不変。
+ *     page_evaluate 等のJS実行ツールは追加しない（過去採決の不採択を revive しない）。
  * v0.4.6（2026-12-10 恒久改修・接続劣化対応）:
  *   - page_probe の value は input[type=password] で *** にマスク（平文を返さない。
  *     2026-11-29 Intigriti実インシデントを受けた対策。extension/background.js の probeFunc）
@@ -301,7 +312,8 @@ export const TOOLS: ToolDef[] = [
   {
     name: "page_fill",
     description:
-      "指定タブ内のフォーム欄へ一括入力します（input/textarea/select・1〜20欄）。全欄を事前検査し、1欄でも不正なら1欄も実行しません。" +
+      "指定タブ内のフォーム欄へ一括入力します（input/textarea/selectに加え、contenteditable要素（contenteditable=\"true\"・ProseMirror等のリッチエディタ含む）にも入力できます・1〜20欄）。全欄を事前検査し、1欄でも不正なら1欄も実行しません。" +
+      "contenteditableへの投入はfocus→全選択→execCommand(\"insertText\")で行い、非対応環境ではフォールバック（直接置換＋beforeinput/input合成）に切り替わります。" +
       "ページ側ハンドラの中途送信は保証外。password欄はsudo設定（RINKA_SUDO_FILL）が許可したときのみ入力可能。値は監査に残りません。" +
       WRITE_NOTE,
     inputSchema: {

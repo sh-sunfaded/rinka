@@ -1507,3 +1507,233 @@ test("host: rinka-host.sh diagnose 5層復旧診断（v0.4.6）", () => {
   assert.ok(sh.includes("tools/list"), "tools/listでツールカタログ件数を数える");
   assert.ok(sh.includes("enddate"), "ts.net証明書の残日数チェックがある");
 });
+
+// ============ 12. fillFunc（background.jsのin-page入力関数・contenteditable対応 v0.4.7） ============
+
+/**
+ * background.js から fillFunc 宣言だけを切り出してNode上に載せる。
+ * fillFunc は executeScript の直列化でin-pageに渡る自己完結関数なので、外部の補助関数に依存してはならない
+ * （この切り出しに成功すること自体が自己完結性の機械検査になる）。
+ * 依存（document/Event/InputEvent）は new Function の引数で偽物を束ねて注入する。
+ */
+const loadFillFunc = (
+  doc: unknown,
+  eventCtor: unknown,
+  inputEventCtor: unknown,
+): ((fields: unknown, sudoFill: unknown, sudoAllowed: unknown) => Record<string, unknown>) => {
+  const bg = readFileSync(join(ROOT, "extension", "background.js"), "utf8");
+  const m = bg.match(/\nfunction fillFunc\(fields, sudoFill, sudoAllowed\) \{[\s\S]*?\n\}\n/);
+  if (m === null) throw fail("fillFunc宣言（自己完結での切り出し）");
+  const loaded: unknown = new Function("document", "Event", "InputEvent", `${m[0]}\nreturn fillFunc;`)(doc, eventCtor, inputEventCtor);
+  const fn = expectFn(loaded, "fillFunc");
+  return (fields: unknown, sudoFill: unknown, sudoAllowed: unknown): Record<string, unknown> =>
+    expectRecord(fn(fields, sudoFill, sudoAllowed), "fillFunc結果");
+};
+
+/** 偽Event（contenteditableフォールバックがnew Event/input合成に使う分の形状）。 */
+const FakeEventCtor = function FakeEvent(this: { type: string; bubbles: boolean }, type: string, init?: { bubbles?: boolean }) {
+  this.type = type;
+  this.bubbles = init?.bubbles === true;
+};
+
+/** 偽InputEvent（beforeinput合成のinputType/dataの確認用）。 */
+const FakeInputEventCtor = function FakeInputEvent(
+  this: { type: string; bubbles: boolean; inputType: string; data: unknown },
+  type: string,
+  init?: { bubbles?: boolean; inputType?: string; data?: unknown },
+) {
+  this.type = type;
+  this.bubbles = init?.bubbles === true;
+  this.inputType = typeof init?.inputType === "string" ? init.inputType : "";
+  this.data = init?.data;
+};
+
+type FakeEventRecord = { type: string; bubbles: boolean; inputType?: string; data?: unknown };
+
+/**
+ * 偽ページ（document + 要素）。querySelectorAllは登録したselectorにだけ応じる。
+ * execResult=falseのとき document.execCommand が false を返す（非対応環境のフォールバック検査用）。
+ */
+const makeFakePage = (execResult: boolean) => {
+  type FakeEl = {
+    tagName: string;
+    isContentEditable: boolean;
+    type?: string;
+    options: { value: string }[];
+    value: string;
+    textContent: string;
+    events: FakeEventRecord[];
+    focusCount: { n: number };
+    focus: () => void;
+    dispatchEvent: (ev: unknown) => boolean;
+  };
+  const bySelector: Record<string, FakeEl[]> = {};
+  const execCalls: unknown[][] = [];
+  const selectedContents: unknown[] = [];
+  const selState = { removed: 0, added: 0 };
+  const addEl = (selector: string, spec: { tag: string; editable?: boolean; type?: string; options?: string[] }): FakeEl => {
+    const events: FakeEventRecord[] = [];
+    const focusCount = { n: 0 };
+    const el: FakeEl = {
+      tagName: spec.tag.toUpperCase(),
+      isContentEditable: spec.editable === true,
+      type: spec.type,
+      options: (spec.options ?? []).map((v) => ({ value: v })),
+      value: "",
+      textContent: "",
+      events,
+      focusCount,
+      focus: () => { focusCount.n += 1; },
+      dispatchEvent: (ev: unknown) => {
+        const rec = expectRecord(ev, "event");
+        const recorded: FakeEventRecord = {
+          type: expectString(rec.type, "event.type"),
+          bubbles: rec.bubbles === true,
+        };
+        if (rec.inputType !== undefined) recorded.inputType = expectString(rec.inputType, "event.inputType");
+        if (rec.data !== undefined) recorded.data = rec.data;
+        events.push(recorded);
+        return true;
+      },
+    };
+    bySelector[selector] = [...(bySelector[selector] ?? []), el];
+    return el;
+  };
+  const doc = {
+    querySelectorAll: (sel: string): FakeEl[] => bySelector[sel] ?? [],
+    execCommand: (cmd: unknown, ui: unknown, value: unknown): boolean => {
+      execCalls.push([cmd, ui, value]);
+      return execResult;
+    },
+    createRange: () => ({ selectNodeContents: (n: unknown) => { selectedContents.push(n); } }),
+    getSelection: () => ({
+      removeAllRanges: () => { selState.removed += 1; },
+      addRange: () => { selState.added += 1; },
+    }),
+  };
+  const fill = loadFillFunc(doc, FakeEventCtor, FakeInputEventCtor);
+  return { addEl, fill, execCalls, selectedContents, selState };
+};
+
+test("fillFunc: contenteditable要素は事前検査を通り execCommand insertText で入る（v0.4.7）", () => {
+  const page = makeFakePage(true);
+  const editor = page.addEl("#editor", { tag: "div", editable: true });
+  const name = page.addEl("#name", { tag: "input", type: "text" });
+  const r = page.fill(
+    [
+      { selector: "#editor", value: "こんにちはエディタ" },
+      { selector: "#name", value: "なまえ" },
+    ],
+    false,
+    false,
+  );
+  assert.equal(r.ok, true, "contenteditableとinputの混在バッチが通る");
+  const fieldsOut = expectArray(r.fields, "fields");
+  assert.equal(expectNumber(expectRecord(fieldsOut[0], "fields[0]").valueLength, "valueLength"), "こんにちはエディタ".length);
+  assert.equal(expectNumber(expectRecord(fieldsOut[1], "fields[1]").valueLength, "valueLength"), "なまえ".length);
+  // contenteditable側: focus → 全選択 → execCommand("insertText")。合成イベントは撃たない（ブラウザがinputを発火する）
+  assert.equal(editor.focusCount.n, 1, "contenteditableはfocusしてから入れる");
+  assert.equal(page.selectedContents[0], editor, "全選択（Range.selectNodeContents）で既存内容を選ぶ");
+  assert.deepEqual(page.execCalls, [["insertText", false, "こんにちはエディタ"]], "execCommand insertTextで挿入");
+  assert.equal(editor.events.length, 0, "execCommand経路では合成input/beforeinputを撃たない");
+  assert.equal(editor.value, "", "contenteditableにvalueは書かない（textContent編集）");
+  // input側は従来どおり
+  assert.equal(name.value, "なまえ");
+  assert.deepEqual(name.events.map((e) => e.type), ["input", "change"], "input欄はinput+change合成");
+});
+
+test("fillFunc: execCommand不対応環境はフォールバック（全選択→textContent置換→beforeinput/input合成）", () => {
+  const page = makeFakePage(false);
+  const editor = page.addEl("#editor", { tag: "div", editable: true });
+  const value = "フォールバック本文";
+  const r = page.fill([{ selector: "#editor", value }], false, false);
+  assert.equal(r.ok, true, "execCommandがfalseでもフォールバックで入る");
+  assert.equal(editor.textContent, value, "textContentを値で置換");
+  assert.equal(page.selectedContents.length, 2, "全選択はexecCommand前とフォールバック前の2回");
+  assert.deepEqual(
+    editor.events.map((e) => e.type),
+    ["beforeinput", "input"],
+    "beforeinput→inputの順で合成",
+  );
+  const before = editor.events[0];
+  assert.equal(before.inputType, "insertText", "beforeinputはinputType=insertText");
+  assert.equal(before.data, value, "beforeinputのdataに値");
+  assert.equal(before.bubbles, true, "beforeinputはbubbles");
+  assert.equal(editor.events[1].bubbles, true, "inputもbubbles");
+  assert.equal(expectNumber(expectRecord(expectArray(r.fields, "fields")[0], "fields[0]").valueLength, "valueLength"), value.length);
+});
+
+test("fillFunc: contenteditableでない素のdivは新文言で拒否", () => {
+  const page = makeFakePage(true);
+  page.addEl("#plain", { tag: "div" });
+  const r = page.fill([{ selector: "#plain", value: "x" }], false, false);
+  assert.equal(r.ok, false);
+  assert.equal(
+    expectString(r.error, "error"),
+    "fill: 対象は input/textarea/select/contenteditable のみです: #plain",
+    "エラー文言はcontenteditable込みの新文言",
+  );
+});
+
+test("fillFunc: 既存拒否の不変（0件・複数件・未対応input種別・select option・password sudo）", () => {
+  const page = makeFakePage(true);
+  page.addEl("#one", { tag: "input", type: "text" });
+  page.addEl("#file", { tag: "input", type: "file" });
+  page.addEl("#pw", { tag: "input", type: "password" });
+  page.addEl("#sel", { tag: "select", options: ["1", "2"] });
+  assert.equal(
+    expectString(page.fill([{ selector: "#none", value: "x" }], false, false).error, "error"),
+    "fill: セレクタに一致する要素がありません: #none",
+  );
+  page.addEl("#one", { tag: "input", type: "text" }); // 2要素目で複数ヒット
+  assert.equal(
+    expectString(page.fill([{ selector: "#one", value: "x" }], false, false).error, "error"),
+    "fill: セレクタが複数要素に一致します: #one",
+  );
+  assert.equal(
+    expectString(page.fill([{ selector: "#file", value: "x" }], false, false).error, "error"),
+    "fill: このinput種別は拒否です（type=file）: #file",
+  );
+  assert.equal(
+    expectString(page.fill([{ selector: "#sel", value: "3" }], false, false).error, "error"),
+    "fill: selectにこの値のoptionがありません: #sel",
+  );
+  assert.equal(
+    expectString(page.fill([{ selector: "#pw", value: "x" }], false, false).error, "error"),
+    "fill: password欄への入力はRINKA_SUDO_FILL設定で許可されたときのみ可能です",
+  );
+  assert.equal(
+    expectString(page.fill([{ selector: "#pw", value: "x" }], true, false).error, "error"),
+    "fill: このURLはRINKA_SUDO_FILL_URLSの境界照合に通りません（origin完全一致＋パス境界）",
+    "sudo有効でも境界照合までは通らない",
+  );
+});
+
+test("fillFunc: input/select正常系は不変（value設定＋input/change合成・selectはoption検査を通って設定）", () => {
+  const page = makeFakePage(true);
+  const box = page.addEl("#box", { tag: "textarea" });
+  const sel = page.addEl("#sel", { tag: "select", options: ["1", "2"] });
+  const r = page.fill(
+    [
+      { selector: "#box", value: "複数行\n本文" },
+      { selector: "#sel", value: "2" },
+    ],
+    false,
+    false,
+  );
+  assert.equal(r.ok, true);
+  assert.equal(box.value, "複数行\n本文", "textareaはvalueで入る");
+  assert.equal(sel.value, "2", "selectは既存optionのvalueだけ入る");
+  assert.deepEqual(box.events.map((e) => e.type), ["input", "change"]);
+  assert.deepEqual(sel.events.map((e) => e.type), ["input", "change"]);
+  assert.equal(page.execCalls.length, 0, "input/textarea/selectにはexecCommandを使わない");
+});
+
+test("ext: background.js/tools.tsのcontenteditable対応の静的検査（v0.4.7）", () => {
+  const bg = readFileSync(join(ROOT, "extension", "background.js"), "utf8");
+  assert.ok(bg.includes("el.isContentEditable === true"), "contenteditable判定はisContentEditable（属性直読みでなく真正値）");
+  assert.ok(bg.includes('document.execCommand("insertText"'), "execCommand insertTextで挿入");
+  assert.ok(bg.includes("fill: 対象は input/textarea/select/contenteditable のみです"), "拒否文言はcontenteditable込み");
+  const toolsSrc = readFileSync(join(ROOT, "native-host", "src", "tools.ts"), "utf8");
+  assert.ok(toolsSrc.includes("contenteditable"), "page_fill説明にcontenteditableの明記");
+});
