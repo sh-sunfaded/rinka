@@ -54,7 +54,7 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 | `reload_tab` | 再読み込み（bypassCache可） |
 | `go_back` / `go_forward` | 履歴を1つ戻る/進む（戻り先は事前検証不能・既知限界） |
 | `page_click` | CSSセレクタ（一意ヒット必須）または座標でクリック |
-| `page_fill` | フォーム一括入力（input/textarea/select・1〜20欄・全欄事前検査で1欄不合格なら全欄不実行） |
+| `page_fill` | フォーム一括入力（input/textarea/select/contenteditable・1〜20欄・全欄事前検査で1欄不合格なら全欄不実行） |
 | `page_scroll` | 主フレームをスクロール（up/down・1〜10000px） |
 
 ### マクロ（受付は両状態で可・実行はステップ毎のガードに従う）
@@ -97,6 +97,7 @@ READ工具 `fetch_url` にも対象ガードと同型のorigin限定がある: �
 - `page_click` / `page_fill` は**合成イベント**（`isTrusted:false`）。bot検査するサイトは動かないことがある
 - `go_back` / `go_forward` の遷移先は事前検証不能（session history APIが無いため）
 - ページ側ハンドラが入力途中でフォームを送信する場合、`page_fill` はそれを止められない
+- `page_fill` のcontenteditable投入は `document.execCommand` を使う（信頼イベントとして `beforeinput`/`input` を発火し、ProseMirror 等のリッチエディタに拾われる）。`execCommand` が `false` を返す環境ではフォールバック（全選択→`textContent` 直接置換→`beforeinput`/`input` 合成）に切り替わる
 - main frame以外のスクロール容器を持つSPAでは `page_scroll` の scrollY が動かないことがある
 - 描画されていないタブ（未読込のセッション復元タブ・最小化ウィンドウ内のタブ等）は `screenshot` が「Cannot capture invisible tab」で拒否され、`read_tab` / `page_probe` / `table_read` / `wait_tab`（textContains）のin-page系も実行拒否される（2026-11-28実機で確認。エラー文言は権限案内に出るが、権限許可済みでも未読込タブでは同じ文言になる。一度そのタブを開いて描画させてから実行する）
 - `fetch_url` の自開タブ記録（openedTabs）はアドオンの再読込で消える（fail-closed。`open_tab` から開き直せば復帰）
@@ -104,6 +105,34 @@ READ工具 `fetch_url` にも対象ガードと同型のorigin限定がある: �
 - `read_storage` はlocalStorageのみで、sessionStorage/cookie/IndexedDBは対象外。キーの一覧も出ない（キー名を知っている前提）。JSON/PDFビューア等のscripting拒否タブではfetchフォールバック無しで失敗する（localStorageはfetchで読めないため。honest error）
 - `run_macro` の応答サイズに上限は無い。`screenshot` を含むステップを多数並べると応答が巨大になる（1枚が既定4MBまで。撮影は通常 単体工具で呼ぶ）。`read_tab` もステップ数 × 64KBまで積み上がる
 - `run_macro` は1リクエスト内で完走する。funnel経由の潜時（1呼び5〜15秒）がステップ数に効くため、大きいマクロはクライアント側の応答タイムアウトに掛かり得る（実行自体は済んでおり監査に記録が残る。届かないのは部分レポートの側）
+
+## page_fill の contenteditable 対応（v0.4.7）
+
+`page_fill` は `input`/`textarea`/`select` に加えて、**contenteditable 要素**（`contenteditable="true"` または空文字。ProseMirror 等のリッチエディタを含む）にも入力できる。
+
+- **判定**: 事前検査は `el.isContentEditable === true`（属性の直読みでなく、継承と `contenteditable="false"` 無効化を反映した真正値）。`contenteditable="false"` の要素は従来どおり拒否
+- **実行**: `focus()` → 既存内容の全選択（`Range.selectNodeContents` + `Selection`） → `document.execCommand("insertText", false, value)`。execCommand は信頼イベントとして `beforeinput`/`input` を発火するため、ProseMirror 等のリッチエディタが値を取り込む
+- **フォールバック**: execCommand が `false` を返す環境では、全選択 → `el.textContent = value` → `InputEvent("beforeinput", {inputType:"insertText"})` と `Event("input")` の合成に切り替わる
+- **既存検査は不変**: input type 制限・password の sudo ガード・select の option 検査・0件/複数件ヒット拒否は一切緩めていない。返り値は従来どおり `valueLength` のみ（値は監査に残らない）
+
+### 運用注意
+
+- **非アクティブタブでは `focus()` が発火しないことがある**（CodeMirror系と同一の既知限界）。裏タブに入れる前に `activate_tab` で前面化するのが定石
+- **ProseMirror では execCommand insertText が input イベントを発火するため、React 側の onChange に拾われる**。投入結果は必ず `page_probe`（text 欄）や `read_tab` で確認する
+- 送信は `page_fill` の役割外。投入後に送信系ボタンを合成クリックする場合は発火/不発火がボタン実装依存のため、成果確認が必須（既知の限界のとおり）
+
+### 実ブラウザでの検証手順
+
+1. フィクスチャ `test/fixtures/contenteditable.html` を http で配信する（`page_*` は file: スキームを拒否するため）:
+   ```console
+   $ cd test/fixtures && python3 -m http.server 8000
+   ```
+2. rinka を WRITE にして `open_tab`（`active: false` 可）で `http://127.0.0.1:8000/contenteditable.html` を開く
+3. `page_fill` で `#plain-editor`（素の contenteditable div）に短いテスト文を入れる
+4. `page_probe`（selector `#plain-editor`）の text 欄、または `read_tab` で入ったことを確認する。ページ下のイベントログに `beforeinput`/`input` が記録される
+5. `.rich-text-editor` と `#editable-child`（継承要素）も同様に試す。`#locked-editor`（`contenteditable="false"`）は「fill: 対象は input/textarea/select/contenteditable のみです」で拒否されること
+6. 回帰確認: `#text-input` と `#sel` への fill が従来どおり成功すること、`select` に存在しない value を入れると拒否されることを確認する
+7. 実サービスでの確認は chat.mistral.ai/work の入力欄（`div.rich-text-editor.ProseMirror`）で `selector: "div.rich-text-editor"` に短いテスト文を入れ、`page_probe` で確認後、クリアして終わる（**送信は絶対に行わない**）
 
 ## セキュリティ設計（8箇条）
 
@@ -244,7 +273,7 @@ L1〜L4が緑で繋がらない場合、第一容疑は **L5（Vibe Work側の�
 ## 開発
 
 ```sh
-node --experimental-strip-types --no-warnings test/run-tests.ts   # 104テスト（node:test / node:assert）
+node --experimental-strip-types --no-warnings test/run-tests.ts   # 110テスト（node:test / node:assert）
 bash tools/ts-style-check.sh                                      # 構文規約のgrep機械検査。exit 0 = 規約どおり
 ```
 

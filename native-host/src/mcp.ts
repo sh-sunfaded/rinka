@@ -17,7 +17,7 @@ import type { ToolDeps } from "./tools.ts";
 import { isRecord } from "./types.ts";
 
 export const SUPPORTED_PROTOCOL = "2025-06-18";
-export const SERVER_INFO = { name: "rinka", version: "0.4.6" }; // v0.4.6: page_probeのpassword値マスク＋open_tab直後fetch_urlレース修正＋rinka-host.sh diagnose（5層復旧診断）。直前v0.4.5: page_probe checked欄追加（仕様会議第7回・tools/list 21本）
+export const SERVER_INFO = { name: "rinka", version: "0.4.7" }; // v0.4.7: page_fill contenteditable対応（execCommand insertText＋フォールバック・既存検査は不変）。直前v0.4.6: page_probeのpassword値マスク＋open_tab直後fetch_urlレース修正＋rinka-host.sh diagnose（5層復旧診断）
 
 export type RpcOk = { jsonrpc: "2.0"; id: unknown; result: Record<string, unknown> };
 export type RpcErr = { jsonrpc: "2.0"; id: unknown; error: { code: number; message: string } };

@@ -144,19 +144,47 @@ function fillFunc(fields, sudoFill, sudoAllowed) {
         if (tag === "select" && !Array.from(el.options).some((o) => String(o.value) === String(f.value))) {
           return { ok: false, error: "fill: selectにこの値のoptionがありません: " + f.selector };
         }
+      } else if (el.isContentEditable === true) {
+        // contenteditable（contenteditable="true" または空文字。isContentEditableは継承・無効化も反映した真正値）
       } else {
-        return { ok: false, error: "fill: 対象は input/textarea/select のみです: " + f.selector };
+        return { ok: false, error: "fill: 対象は input/textarea/select/contenteditable のみです: " + f.selector };
       }
-      targets.push({ el, tag: tag === "input" ? el.type || "text" : tag, f });
+      targets.push({ el, tag: tag === "input" ? el.type || "text" : tag, editable: el.isContentEditable === true, f });
     }
     // パス2: 実行（ここまで来たら全欄検査済み）
+    const selectAllEditable = (el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const sel = document.getSelection();
+      if (sel) {
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    };
+    const fillEditable = (el, value) => {
+      el.focus?.();
+      selectAllEditable(el);
+      let inserted = false;
+      try { inserted = document.execCommand("insertText", false, value); } catch (e) { inserted = false; }
+      if (inserted !== true) {
+        // execCommand非対応環境向けフォールバック: 全選択→直接置換→合成イベントで編集を知らせる
+        selectAllEditable(el);
+        el.textContent = value;
+        try { el.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: value, bubbles: true })); } catch (e2) { /* InputEvent非対応環境 */ }
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    };
     const results = [];
     for (const t of targets) {
       const el = t.el;
-      el.focus?.();
-      el.value = t.f.value;
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
+      if (t.editable === true) {
+        fillEditable(el, t.f.value);
+      } else {
+        el.focus?.();
+        el.value = t.f.value;
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      }
       results.push({ selector: t.f.selector, valueLength: t.f.value.length });
     }
     return { ok: true, fields: results };
