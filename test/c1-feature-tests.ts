@@ -230,8 +230,8 @@ test("C1 background: activeElementへkeydown/keyupを合成し、READ・対象�
   assert.equal(env.calls.script, 1);
 });
 
-test("C1 macro: page_keyをdryRunと実stepへ接続し、工具数を22本へ更新する", async () => {
-  assert.equal(TOOLS.length, 22);
+test("C1 macro: page_keyをdryRunと実stepへ接続する", async () => {
+  assert.equal(TOOLS.filter((tool) => tool.name === "page_key").length, 1);
   const backend = createAddonBackend(() => { throw new Error("unexpected native request"); });
   backend.onMessage({ t: "mode", v: "write" });
   backend.openTab = async (url, active) => ({ tab: { tabId: 7, url, title: "例", active } });

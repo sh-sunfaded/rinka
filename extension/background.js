@@ -85,10 +85,12 @@ async function requireDataCollection(capability) {
 }
 
 /** in-page実行の共通化。scripting拒否だけを構造化し、func自身の検査errorは従来文言のまま返す。 */
-async function runInPage(tabId, func, args) {
+async function runInPage(tabId, func, args, executionWorld) {
   let results;
+  const request = { target: { tabId }, func, args };
+  if (executionWorld !== undefined) request.world = executionWorld;
   try {
-    results = await browser.scripting.executeScript({ target: { tabId }, func, args });
+    results = await browser.scripting.executeScript(request);
   } catch (e) {
     let tab = null;
     try {
@@ -426,7 +428,46 @@ function storageFunc(key) {
   }
 }
 
-// ---- cmdハンドラ（READ系10 + WRITE系10。READ系はREAD/WRITE両状態で可） ----
+/** C2: ページ本人のfetchだけを使う。拡張principalへのfallbackはなく、CORS/CSP/cookie規則を迂回しない。
+ * 要求・応答のoriginをin-pageでも照合し、HEADでは本文を読まない。100k字スライスはnative frameの安全網で、
+ * バイト上限はhost側が強制する。HTTPのokとin-page実行のokを混同しないよう、応答をvalueへ包む。
+ */
+async function fetchPageFunc(requestUrl, method, expectedOrigin) {
+  var MAX_CHARS = 100000;
+  try {
+    var request = new URL(requestUrl);
+    if ((request.protocol !== "https:" && request.protocol !== "http:") || request.username !== "" || request.password !== "") {
+      return { ok: false, error: "fetch_page: userinfoを含まない絶対http(s) URLだけを受付けます" };
+    }
+    if ((method !== "GET" && method !== "HEAD") || request.origin !== location.origin || request.origin !== expectedOrigin) {
+      return { ok: false, error: "fetch_page: 要求methodまたはoriginが対象タブと一致しません" };
+    }
+    var response = await fetch(request.href, { method: method, credentials: "include", redirect: "error" });
+    var responseUrl = new URL(response.url);
+    if ((responseUrl.protocol !== "https:" && responseUrl.protocol !== "http:") || responseUrl.username !== "" || responseUrl.password !== "" || responseUrl.origin !== location.origin || responseUrl.origin !== expectedOrigin) {
+      return { ok: false, error: "fetch_page: 応答URLのoriginが対象タブと一致しません" };
+    }
+    var body = "";
+    if (method !== "HEAD") {
+      body = await response.text();
+      if (body.length > MAX_CHARS) body = body.slice(0, MAX_CHARS);
+    }
+    return {
+      ok: true,
+      value: {
+        responseUrl: response.url,
+        status: response.status,
+        ok: response.ok,
+        contentType: response.headers.get("content-type") || "",
+        body: body,
+      },
+    };
+  } catch (e) {
+    return { ok: false, error: "fetch_page: ページ本人のfetchが失敗しました（" + (e && e.message ? e.message : String(e)) + "）" };
+  }
+}
+
+// ---- cmdハンドラ（READ系11 + WRITE系11。READ系はREAD/WRITE両状態で可） ----
 
 async function handleReq(m) {
   const { cmd, args } = m;
@@ -520,6 +561,30 @@ async function handleReq(m) {
     const tab = await browser.tabs.get(args.tabId);
     const r = await runInPage(args.tabId, tablesFunc, [args.selector, args.limit ?? 4]);
     return { tab: rinkaGuards.tabInfo(tab), tables: r.tables };
+  }
+  if (cmd === "page/fetch") {
+    // C2: hostも同意を強制するが、addonがin-page実行の直前にもFirefoxの最新同意を再読する。
+    const tab = await browser.tabs.get(args.tabId);
+    const pageArgs = rinkaGuards.requirePageFetchArgs(args, tab.url ?? "");
+    await requireDataCollection("authenticationInfo");
+    const expectedOrigin = rinkaGuards.originOf(tab.url ?? "");
+    if (expectedOrigin === null) throw new Error("fetch_page: 対象タブのoriginを確定できません");
+    // MAIN worldを明示し、拡張principalのfetchへ取り違えない。page自身のCORS/CSP/cookie規則をそのまま適用する。
+    const r = await runInPage(pageArgs.tabId, fetchPageFunc, [pageArgs.url, pageArgs.method, expectedOrigin], "MAIN");
+    const value = r.value;
+    if (!value || typeof value !== "object" || rinkaGuards.originOf(value.responseUrl) !== expectedOrigin) {
+      throw new Error("fetch_page: 応答originをaddonで照合できません");
+    }
+    return {
+      tab: rinkaGuards.tabInfo(tab),
+      url: pageArgs.url,
+      method: pageArgs.method,
+      responseUrl: value.responseUrl,
+      status: value.status,
+      ok: value.ok,
+      contentType: value.contentType,
+      body: value.body,
+    };
   }
   if (cmd === "storage/get") {
     // READ系（v0.4.4・仕様会議第6回）。fetchフォールバックは不可（localStorageはfetchで読めない）

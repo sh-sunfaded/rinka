@@ -2,7 +2,7 @@
 
 この文書は、Firefox拡張・native host・MCP応答・ローカルファイル・外部接続経路について、何を読み、どこへ渡し、どこに残すかを対応づける。
 
-対象は **v0.4.7 + A1/B0/B1/B2/C1** の現行実装と、v0.5.0で計画中の機能である。各節の「現在の実装」と「予定（未実装）」を混同しないこと。予定機能を、現在すでに収集しているとは読めない。
+対象は **v0.4.7 + A1/B0/B1/B2/C1/C2** の現行実装と、v0.5.0で計画中の機能である。各節の「現在の実装」と「予定（未実装）」を混同しないこと。予定機能を、現在すでに収集しているとは読めない。
 
 English: [PRIVACY.en.md](PRIVACY.en.md)
 
@@ -13,26 +13,28 @@ English: [PRIVACY.en.md](PRIVACY.en.md)
 | データ | 具体例 | 読む・送る時点 | 主な送信先 | ローカルへの残り方 |
 | --- | --- | --- | --- | --- |
 | browsing activity | タブID・URL・タイトル、履歴検索語と検索結果、ナビゲーション先 | `list_tabs`、`search_history`、タブ操作時 | native host、MCPを呼んだVibe Work | 監査ログにURL・検索語などが残り得る |
-| website content / activity | ページ本文、select選択肢、要素・表、スクリーンショット、待機条件、fetch応答本文 | 各READ工具と`fetch_url`の実行時 | native host、MCPを呼んだVibe Work | 取得した本文・画像は監査ログへ書かない |
+| website content / activity | ページ本文、select選択肢、要素・表、スクリーンショット、待機条件、`fetch_url`・`fetch_page`の応答本文 | 各READ工具の実行時 | native host、MCPを呼んだVibe Work | 取得した本文・画像は監査ログへ書かない |
 | フォーム入力と書込み | URL、selector、クリック対象、`page_fill`の値、`page_key`のkeyと回数 | WRITE工具の実行時 | Firefoxの対象ページ、結果はVibe Workへ | fill値そのものではなくフィールド数と値のバイト長、keyと回数を記録 |
 | storage | 現在は指定キーの`localStorage`値1件だけ | `read_storage`の実行時 | native host、MCPを呼んだVibe Work | 値は記録せず、タブIDとキー名を記録 |
-| fetchヘッダーとcookie | `Authorization`を含む任意header、ブラウザが`credentials: "include"`で送るcookie | `fetch_url`、およびREADのfetch fallback時 | 指定した対象origin | header値は記録せず、名前とバイト長を記録 |
+| fetchヘッダーとcookie | `fetch_url`の`Authorization`を含む任意header、ブラウザが`credentials: "include"`で送るcookie | `fetch_url`、READのfetch fallback、`fetch_page`の実行時 | 指定した対象origin | `fetch_url`のheader値は記録せず名前とバイト長を記録。`fetch_page`はtabId・要求URL・methodのみ記録 |
 | マクロ | 現在は`run_macro`リクエストに含めるinline steps | 実行・dryRun時 | native host、各stepの結果はVibe Workへ | 名前・ステップ数・dryRunだけを記録し、steps本文は記録しない |
 | ローカルファイルと設定 | Bearer token、環境変数、native messaging登録、監査ログ | host起動・工具実行時 | tokenはMCP認証に使用 | 下の「保存と削除」を参照 |
 
 `fetch_url`のheader値は、Vibe Workからの引数としてnative hostとFirefox拡張も経由し、指定した対象originへ送る。cookieはFirefoxがcookie設定に従って対象originへ付与し得る。fetch応答本文はMCP結果としてVibe Workへ戻る。
 
+C2の`fetch_page`は、指定タブのページ本人（page principal、MAIN world）が同一originの絶対http(s) URLへGET/HEADする。`credentials: "include"`と`redirect: "error"`を固定し、ページのCORS・CSP・cookie規則を迂回しない。任意header・credential/redirect上書き・userinfo・POST・拡張fetch fallbackを拒否し、要求と応答のoriginをin-page・addon・hostで照合する。応答本文とcookie値は監査へ書かず、tabId・要求URL・methodだけを記録する。
+
 `websiteContent`には、URLだけではなくページ由来の本文・要素・画像・storage値が含まれる。`browsingActivity`には、タブや履歴に関する操作情報が含まれる。`websiteActivity`には、ページ上での操作ややり取りに関する情報が含まれる。`search_history`はlocalのFirefox historyを検索する機能で、第三者のsearch providerへ検索語を送信する機能ではないため、`browsingActivity`に分類する。
 
 現行manifestの`data_collection_permissions.required`は`browsingActivity`・`websiteContent`・`websiteActivity`の3項目、`optional`は`personallyIdentifyingInfo`・`authenticationInfo`の2項目である。`personallyIdentifyingInfo`にはページ本文等に含まれる個人情報、`authenticationInfo`にはAuthorization header・password・token等の認証情報が該当し得る。telemetry・crash report・product improvement metricsを送らないため、技術・操作metricsの分類は申告しない。工具呼び出しへの直接応答である構造化errorをtelemetryとは混同しない。
 
-**B2でoptional同意の強制を実装済みである。** `personallyIdentifyingInfo`は`page_fill`全体を既定OFFにする同意として扱う。hostがselectorだけからpassword欄を確実に判定できないため、fail-closedでfill全体を対象にする。`authenticationInfo`は、`fetch_url`のcase-insensitiveな`Authorization` headerと、`RINKA_SUDO_FILL`有効hostの`page_fill`を既定OFFにする同意として扱う。他のfetch headerは従来どおりで、この変更では新たなtoggleを追加しない。
+**B2でoptional同意の強制を実装済みである。** `personallyIdentifyingInfo`は`page_fill`全体を既定OFFにする同意として扱う。hostがselectorだけからpassword欄を確実に判定できないため、fail-closedでfill全体を対象にする。`authenticationInfo`は、`fetch_url`のcase-insensitiveな`Authorization` header・`RINKA_SUDO_FILL`有効hostの`page_fill`・`fetch_page`全体を既定OFFにする同意として扱う。他の`fetch_url` headerは従来どおりである。
 
-`options_ui`の`options.html`は2つのcheckboxを持ち、変更というuser gestureから`browser.permissions.request` / `remove({data_collection: [...]})`を呼ぶ。独自storageは使わず、Firefoxのpermission状態を正本にする。backgroundはready時・permission変更時・機微cmd実行直前に`permissions.getAll()`を再読し、hostへcapability名だけを通知する。hostは初期値を空にし、backend呼出し前に`requireCapability`で強制する。addonも実fetch・fillの直前で再検査する。
+`options_ui`の`options.html`は2つのcheckboxを持ち、変更というuser gestureから`browser.permissions.request` / `remove({data_collection: [...]})`を呼ぶ。独自storageは使わず、Firefoxのpermission状態を正本にする。backgroundはready時・permission変更時・機微cmd実行直前に`permissions.getAll()`を再読し、hostへcapability名だけを通知する。hostは初期値を空にし、backend呼出し前に`requireCapability`で強制する。addonも実fetch・fill・`fetch_page`のin-page実行直前で再検査する。
 
 `page_key`は固定13語彙の`keydown`/`keyup`を`document.activeElement`へ1〜20回合成するWRITE工具である。modifier・F5等のbrowser reserved shortcut・任意JS/任意文字列はhost・addon・in-pageの3段で拒否する。合成イベントは`isTrusted:false`で、ページ側handlerが動いてもform送信・文字編集・browser既定動作を保証しない。監査にはtab ID・key・回数・write・実行前URLを記録し、ページ本文は記録しない。
 
-`run_macro`の実stepも同じ`callTool`経由で強制する。`dryRun`は静的検査だけでデータを収集しないため、optional同意を要求しない。capability検査・監査へheader値やfill値を書かない。sessionStorage・cookie・IndexedDB・`fetch_page`にはtoggleを先行追加しない。
+`run_macro`の実stepも同じ`callTool`経由で強制する。`dryRun`は静的検査だけでデータを収集しないため、optional同意を要求しない。capability検査・監査へheader値やfill値を書かない。未実装のsessionStorage・cookie・IndexedDBにはtoggleを先行追加しない。
 
 ### ブラウザ外へ渡る流れ
 
@@ -43,7 +45,7 @@ English: [PRIVACY.en.md](PRIVACY.en.md)
 
 ### 監査ログの境界
 
-既定の監査ログは`~/.config/rinka/audit.jsonl`である。ツールがページから取得した本文・スクリーンショット・storage値・`page_fill`の値・fetch header値は記録しない設計である。
+既定の監査ログは`~/.config/rinka/audit.jsonl`である。ツールがページから取得した本文・スクリーンショット・storage値・`page_fill`の値・fetch header値・`fetch_page`の応答本文とcookie値は記録しない設計である。
 
 ただし、引数として渡されたURL、履歴検索語、selector、`wait_tab`の`textContains`などは記録され得る。文字列は200字で切り、書込み系には実行前URLを付ける。したがって「監査ログにページ由来の文字列が一切入らない」とは言えない。
 
@@ -80,19 +82,19 @@ Vibe Work、Tailscale、proxy、`cron_relay`側のデータは、各サービス
 
 ## 予定（未実装）
 
-以下はv0.5.0以降の設計入力である。**現在のv0.4.7 + A1/B0/B1/B2/C1では未実装**の機能だけを列挙しており、現時点でこれらの値を収集しているという説明ではない。実装する変更では、コード・manifest・この文書・`test/distribution-tests.ts`を同じ変更で更新する。
+以下はv0.5.0以降の設計入力である。**現在のv0.4.7 + A1/B0/B1/B2/C1/C2では未実装**の機能だけを列挙しており、現時点でこれらの値を収集しているという説明ではない。実装する変更では、コード・manifest・この文書・`test/distribution-tests.ts`を同じ変更で更新する。
 
 - **sessionStorage**: 現在の指定キーの`localStorage`と同じく、利用者が指定したキーの値だけをREADする設計とする。キー一覧の全面取得を既定にしない。
 - **cookie**: `document.cookie`で読める値だけを対象とする。HttpOnly cookieは読まず、`cookies API`もcookie関連permissionも追加しない。
 - **IndexedDB**: 利用者が指定したDB・store・keyの1件だけをREADする。不存在DBを新規作成せず、全storeの走査を既定にしない。
 - **保存マクロ**: `~/.config/rinka/macros.json`を0600のローカルplaintextで保存する案である。fill値やtokenが入り得るため、保存・一覧・実行時のMCP送信・削除を実装前に明示する。現在このファイルは作らない。
-追加の読み取り能力を実装するときは、opt-inと権限表示を同じ変更で導入する。既定で新しいデータカテゴリを収集しない。**B2は現行の`page_fill`と`Authorization` headerだけを強制済みへ更新しており、上の予定機能へ同意toggleを先行追加したものではない。**
+追加の読み取り能力を実装するときは、opt-inと権限表示を同じ変更で導入する。既定で新しいデータカテゴリを収集しない。**B2/C2は現行の`page_fill`・`Authorization` header・`fetch_page`だけを強制済みへ更新しており、上の予定機能へ同意toggleを先行追加したものではない。**
 
 ## 利用者の制御
 
 - ツールバーアイコンでOFFへすれば、拡張はnative hostを停止する。
 - READ/WRITEを分け、WRITEでは対象origin・sudo allowlist・自動落下を併用する。
 - Firefoxのhost permissionと、各工具へ渡すURL・キー・headerを必要最小限にする。
-- Options pageで、使う`page_fill`・`Authorization` headerに対応するoptional同意だけをONにし、不要になったらOFFへ戻す。既定は両方OFFである。
+- Options pageで、使う`page_fill`・`Authorization` header・`fetch_page`に対応するoptional同意だけをONにし、不要になったらOFFへ戻す。既定は両方OFFである。
 - リモート接続を使わないならFunnelとproxyを閉じ、`127.0.0.1`のローカル接続だけにする。
 - 不要になったtoken、監査ログ、保存マクロ、connector登録を上の手順で削除する。

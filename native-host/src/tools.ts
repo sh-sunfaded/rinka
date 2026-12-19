@@ -1,5 +1,5 @@
 /**
- * rinka native-host/src/tools.ts — MCPツール22本の定義と実行（読み取り10＋書込み11＋マクロ1）。
+ * rinka native-host/src/tools.ts — MCPツール23本の定義と実行（読み取り11＋書込み11＋マクロ1）。
  *
  * v0.4.7（2026-12-14 page_fill contenteditable対応）:
  *   - page_fill が contenteditable 要素にも入力できるようにした（extension/background.js の fillFunc）。
@@ -202,6 +202,27 @@ export const TOOLS: ToolDef[] = [
   },
 
   {
+    name: "fetch_page",
+    description:
+      "指定タブのページ本人（page principal・MAIN world）のfetchで、同一originのURLをGET/HEAD取得します（C2）。" +
+      "cookieはcredentials:\"include\"、redirectは\"error\"固定で、ページのCORS・CSP・cookie規則がそのまま適用されます。" +
+      "拡張fetchへのfallback・任意header・credential/redirect上書きはなく、http(s)の絶対URLでuserinfoは拒否します。" +
+      "authenticationInfo のoptional同意が既定OFFで、Firefoxのrinkaオプションで許可するまでbackend呼出し前に拒否します。" +
+      "HTTPエラーstatusも応答として返します。本文とcookie値は監査ログに記録しません（tabId・要求URL・methodのみ）。" +
+      UNTRUSTED_NOTE,
+    inputSchema: {
+      type: "object",
+      properties: {
+        tabId: { type: "integer", description: "list_tabs で得た tabId" },
+        url: { type: "string", description: "対象タブと同一originの絶対http(s) URL（2048字上限・userinfo不可）" },
+        method: { type: "string", enum: ["GET", "HEAD"], description: "HTTPメソッド（既定GET）" },
+      },
+      required: ["tabId", "url"],
+      additionalProperties: false,
+    },
+  },
+
+  {
     name: "read_storage",
     description:
       "指定タブの localStorage からキー1つの値を読み取ります（READ工具・READ/WRITE両状態で可・v0.4.4）。キーの一覧は出ません（キー名を知っている前提の読み取り専用）。scriptingが拒否されるタブ（JSON/PDFビューア等）では失敗します（fetchフォールバック不可: localStorageはfetchで読めないため）。値は監査ログに残りません（キー名のみ記録）。JWT等の機微値が入っていることもあるので取り扱いに注意。" +
@@ -373,7 +394,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "run_macro",
     description:
-      "既存21工具の呼び出し列をマクロとして受付、静的検査の後host内で連続実行します（ステップ1〜20・新しい能力は足しません）。" +
+      "既存22工具の呼び出し列をマクロとして受付、静的検査の後host内で連続実行します（ステップ1〜20・新しい能力は足しません）。" +
       "タブは open_tab ステップが束縛したラベル（t1等）で参照します（argsへのtabId直指定は不可。書込み先は常にこのマクロで開いた自開タブに閉じます）。" +
       "書込みを含むステップはWRITE状態（バッジW）でのみ実行できます（modeガード・対象ガード・監査はステップ毎に既存経路でそのまま作動）。" +
       "dryRun は既定trueで静的検査のみ。実行は dryRun:false を明示してください。" +
@@ -392,7 +413,7 @@ export const TOOLS: ToolDef[] = [
           items: {
             type: "object",
             properties: {
-              call: { type: "string", description: "実行するツール名（既存21工具のみ。run_macroは指定不可）" },
+              call: { type: "string", description: "実行するツール名（既存22工具のみ。run_macroは指定不可）" },
               tab: { type: "string", description: "open_tab=これから束縛する新規ラベル。その他=参照ラベル" },
               args: { type: "object", description: "ツール引数（tabIdは含めない。tabラベルで参照）" },
               expect: { type: "object", description: "期待値（urlContains/textはread_tabのみ、valueLengthsはpage_fillのみ。単位は結果のvalueLength＝文字数。監査に残る同名欄はバイト数で別単位）" },
@@ -484,6 +505,21 @@ const requireHttpUrl = (raw: unknown): string => {
   return raw;
 };
 
+/** C2 fetch_page のURL。絶対http(s)・userinfoなしをhostでも固定する。同一originはbackend/addon/in-pageで照合する。 */
+const requirePageFetchUrl = (raw: unknown): string => {
+  const rawUrl = requireHttpUrl(raw);
+  try {
+    const url = new URL(rawUrl);
+    if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username !== "" || url.password !== "") {
+      throw new Error("fetch_page: url はuserinfoを含まない絶対http(s) URLで指定してください");
+    }
+  } catch (e) {
+    if (e instanceof Error && e.message.startsWith("fetch_page:")) throw e;
+    throw new Error("fetch_page: url は絶対http(s) URLで指定してください");
+  }
+  return rawUrl;
+};
+
 /** page_fill の fields 検査（1〜20欄・selector/value 文字数・fill1欄バイト上限）。 */
 const requireFields = (raw: unknown, fillMaxBytes: number): { selector: string; value: string }[] => {
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > 20) {
@@ -551,6 +587,7 @@ export type ValidatedTool =
   | { tool: "table_read"; tabId: number; selector: string; limit: number }
   | { tool: "wait_tab"; tabId: number; urlContains: string | null; textContains: string | null; timeoutSec: number }
   | { tool: "fetch_url"; url: string; method: "GET" | "HEAD"; headers: { name: string; value: string }[] }
+  | { tool: "fetch_page"; tabId: number; url: string; method: "GET" | "HEAD" }
   | { tool: "read_storage"; tabId: number; key: string }
   | { tool: "open_tab"; url: string; active: boolean }
   | { tool: "close_tab"; tabId: number }
@@ -658,6 +695,20 @@ export const validateToolArgs = (name: string, rawArgs: unknown, config: Config)
       throw new Error('method は "GET" または "HEAD" で指定してください');
     }
     return { tool: "fetch_url", url, method: methodArg, headers: requireFetchHeaders(args.headers) };
+  }
+
+  if (name === "fetch_page") {
+    const allowed = new Set(["tabId", "url", "method"]);
+    for (const key of Object.keys(args)) {
+      if (!allowed.has(key)) throw new Error(`fetch_page: headers・credential/redirect上書き・関数・未知の引数は受付けません: ${key}`);
+    }
+    const tabId = requireTabId(args);
+    const url = requirePageFetchUrl(args.url);
+    const methodArg = args.method === undefined ? "GET" : args.method;
+    if (methodArg !== "GET" && methodArg !== "HEAD") {
+      throw new Error('fetch_page: method は "GET" または "HEAD" で指定してください');
+    }
+    return { tool: "fetch_page", tabId, url, method: methodArg };
   }
 
   if (name === "read_storage") {
@@ -827,6 +878,22 @@ const execTool = async (v: ValidatedTool, deps: ToolDeps): Promise<Record<string
     return { url: v.url, status: r.status, ok: r.ok, contentType: r.contentType, body: wrapUntrusted(truncateBytes(r.body, deps.config.readMaxBytes)) };
   }
 
+  if (v.tool === "fetch_page") {
+    // C2: 同意検査はcallToolがbackend/監査より前で行う。本文・cookie値は監査へ渡さない。
+    deps.audit.record("fetch_page", { tabId: v.tabId, url: v.url, method: v.method });
+    const r = await deps.backend.fetchPage(v.tabId, v.url, v.method);
+    return {
+      tab: r.tab,
+      url: r.url,
+      method: r.method,
+      responseUrl: r.responseUrl,
+      status: r.status,
+      ok: r.ok,
+      contentType: r.contentType,
+      body: wrapUntrusted(truncateBytes(r.body, deps.config.readMaxBytes)),
+    };
+  }
+
   if (v.tool === "read_storage") {
     // 監査: 家規5のread_storage版。値は絶対に書かない（キー名のみ）
     deps.audit.record("read_storage", { tabId: v.tabId, key: v.key });
@@ -914,7 +981,7 @@ const execTool = async (v: ValidatedTool, deps: ToolDeps): Promise<Record<string
 
 const MACRO_MAX_STEPS = 20;
 const MACRO_LABEL_RE = /^[A-Za-z][A-Za-z0-9_]{0,15}$/;
-/** マクロのcallに書けるのは既存21工具のみ（run_macroの再帰指定は静的拒否）。 */
+/** マクロのcallに書けるのは既存22工具のみ（run_macroの再帰指定は静的拒否）。 */
 const MACRO_STEP_TOOLS: ReadonlySet<string> = new Set([...TOOL_NAMES].filter((n) => n !== "run_macro"));
 /** tabId を取る工具（マクロでは tab ラベルでの参照が必須。tabId直指定は静的拒否）。 */
 const MACRO_TAB_TOOLS: ReadonlySet<string> = new Set([
@@ -925,6 +992,7 @@ const MACRO_TAB_TOOLS: ReadonlySet<string> = new Set([
   "page_probe",
   "table_read",
   "wait_tab",
+  "fetch_page",
   "close_tab",
   "activate_tab",
   "navigate_tab",
@@ -981,7 +1049,7 @@ const parseMacro = (rawSteps: unknown, config: Config): MacroStep[] => {
     }
     const where = `steps[${i}]`;
     if (!MACRO_STEP_TOOLS.has(raw.call)) {
-      throw new Error(`${where} の call は既存21工具のみ指定できます（実測: ${raw.call}。run_macro は再帰指定できません）`);
+      throw new Error(`${where} の call は既存22工具のみ指定できます（実測: ${raw.call}。run_macro は再帰指定できません）`);
     }
     if (raw.args.tabId !== undefined) {
       throw new Error(`${where} の args に tabId は指定できません（tab ラベルで参照してください）`);
@@ -1123,6 +1191,10 @@ const runMacro = async (args: Record<string, unknown>, deps: ToolDeps): Promise<
 
 /** B2: 検証済み引数だけを見て、backend呼出し前にoptional consentを強制する。値は読まない。 */
 const requireToolCapabilities = (name: string, args: Record<string, unknown>, deps: ToolDeps): void => {
+  if (name === "fetch_page") {
+    // ページprincipalでもcookie等のauthentication infoを送るため、工具全体を既定OFFにする。
+    requireCapability(deps.backend, "authenticationInfo");
+  }
   if (name === "fetch_url") {
     const headers = args.headers;
     if (Array.isArray(headers) && headers.some((header) =>

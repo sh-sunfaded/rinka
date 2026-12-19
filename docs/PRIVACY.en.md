@@ -2,7 +2,7 @@
 
 This document maps what the Firefox extension, native host, MCP responses, local files, and external connection paths read, where they send it, and where it remains.
 
-The scope is the **current v0.4.7 + A1/B0/B1/B2/C1 implementation** and features planned for v0.5.0. Do not confuse the sections labeled "Current implementation" and "Planned (not implemented)". A planned feature does not mean that rinka currently collects that data.
+The scope is the **current v0.4.7 + A1/B0/B1/B2/C1/C2 implementation** and features planned for v0.5.0. Do not confuse the sections labeled "Current implementation" and "Planned (not implemented)". A planned feature does not mean that rinka currently collects that data.
 
 Japanese: [PRIVACY.ja.md](PRIVACY.ja.md)
 
@@ -13,26 +13,28 @@ Japanese: [PRIVACY.ja.md](PRIVACY.ja.md)
 | Data | Examples | When it is read or sent | Main recipients | Local retention |
 | --- | --- | --- | --- | --- |
 | Browsing activity | Tab IDs, URLs, titles, history queries and results, navigation destinations | `list_tabs`, `search_history`, and tab operations | Native host and the Vibe Work client calling MCP | URLs and queries can remain in the audit log |
-| Website content / activity | Page text, select options, elements, tables, screenshots, wait conditions, fetch response bodies | READ tools and `fetch_url` | Native host and the Vibe Work client calling MCP | Collected text and images are not written to the audit log |
+| Website content / activity | Page text, select options, elements, tables, screenshots, wait conditions, `fetch_url` and `fetch_page` response bodies | READ tool execution | Native host and the Vibe Work client calling MCP | Collected text and images are not written to the audit log |
 | Form input and writes | URLs, selectors, click targets, `page_fill` values | WRITE tool execution | The target page in Firefox, with results returned to Vibe Work | Field counts and value byte lengths, not the values themselves |
 | Storage | Currently one `localStorage` value for a specified key only | `read_storage` execution | Native host and the Vibe Work client calling MCP | The tab ID and key name, not the value |
-| Fetch headers and cookies | Arbitrary headers including `Authorization`, and cookies sent by the browser with `credentials: "include"` | `fetch_url` and the READ fetch fallback | The specified target origin | Header names and byte lengths, not header values |
+| Fetch headers and cookies | `fetch_url` headers including `Authorization`, and cookies sent by the browser with `credentials: "include"` | `fetch_url`, the READ fetch fallback, and `fetch_page` | The specified target origin | `fetch_url` records header names and byte lengths, not values. `fetch_page` records only tab ID, request URL, and method |
 | Macros | Currently inline steps supplied in a `run_macro` request | Execution or dry run | Native host; each step result goes to Vibe Work | Name, step count, and dryRun only, not the step bodies |
 | Local files and configuration | Bearer token, environment variables, native messaging registration, audit log | Host startup and tool execution | The token is used for MCP authentication | See "Retention and deletion" |
 
 For `fetch_url`, header values arrive as Vibe Work arguments, pass through the native host and Firefox extension, and are sent to the specified target origin. Firefox can attach cookies to the target request according to its cookie settings. The fetch response body returns to Vibe Work in the MCP result.
 
+C2 `fetch_page` uses the page principal in the specified tab's MAIN world to make a GET/HEAD request to an absolute http(s) URL that is same-origin with that tab. It fixes `credentials: "include"` and `redirect: "error"`, preserving the page's CORS, CSP, and cookie rules. Arbitrary headers, credential or redirect overrides, userinfo, POST, and extension-fetch fallback are rejected. Request and response origins are checked in-page, in the addon, and in the host. The audit records only tab ID, request URL, and method, never the response body or cookie values.
+
 `websiteContent` includes page-derived text, elements, images, and storage values, not only URLs. `browsingActivity` includes tab and history operation data. `websiteActivity` covers interactions and activity on a page. `search_history` searches local Firefox history and does not send search terms to a third-party search provider, so it is classified as `browsingActivity`.
 
 The current manifest declares `browsingActivity`, `websiteContent`, and `websiteActivity` in `data_collection_permissions.required`, and `personallyIdentifyingInfo` and `authenticationInfo` in `optional`. The former optional category can cover personal data in page text. The latter can cover Authorization headers, passwords, and tokens. Because rinka sends no telemetry, crash reports, or product improvement metrics, it does not declare the technical and interaction metrics category. Structured errors returned directly in response to a tool call are not telemetry.
 
-**B2 enforces optional consent.** `personallyIdentifyingInfo` is the opt-in for all of `page_fill`, because the host cannot reliably determine from a selector alone whether a field is a password field. `authenticationInfo` is the opt-in for case-insensitive `Authorization` headers in `fetch_url` and for `page_fill` on hosts where `RINKA_SUDO_FILL` is enabled. Other fetch headers retain their existing behavior and gain no new toggle in this change.
+**B2 enforces optional consent.** `personallyIdentifyingInfo` is the opt-in for all of `page_fill`, because the host cannot reliably determine from a selector alone whether a field is a password field. `authenticationInfo` is the opt-in for case-insensitive `Authorization` headers in `fetch_url`, for `page_fill` on hosts where `RINKA_SUDO_FILL` is enabled, and for all of `fetch_page`. Other `fetch_url` headers retain their existing behavior.
 
-The `options_ui` page has two checkboxes, both OFF by default. Their change handlers are user gestures that call `browser.permissions.request` / `remove({data_collection: [...]})`. Rinka does not duplicate the state in its own storage; Firefox's permission state is authoritative. The background page rereads `permissions.getAll()` when ready, when permissions change, and immediately before sensitive commands, then sends only capability names to the host. The host starts with no capabilities and enforces `requireCapability` before backend calls. The extension also rechecks immediately before real fetches and fills.
+The `options_ui` page has two checkboxes, both OFF by default. Their change handlers are user gestures that call `browser.permissions.request` / `remove({data_collection: [...]})`. Rinka does not duplicate the state in its own storage; Firefox's permission state is authoritative. The background page rereads `permissions.getAll()` when ready, when permissions change, and immediately before sensitive commands, then sends only capability names to the host. The host starts with no capabilities and enforces `requireCapability` before backend calls. The extension also rechecks immediately before real fetches, fills, and `fetch_page` in-page execution.
 
 `page_key` is a WRITE tool that dispatches `keydown`/`keyup` for a fixed 13-key vocabulary to `document.activeElement`, 1 to 20 times. Modifiers, browser reserved shortcuts such as F5, arbitrary JavaScript, and arbitrary strings are rejected at the host, addon, and in-page layers. Synthetic events have `isTrusted:false`; even when a page handler runs, form submission, text editing, and browser default actions are not guaranteed. The audit records tab ID, key, count, write flag, and pre-execution URL, never page body text.
 
-Real `run_macro` steps use the same `callTool` path and enforcement. A `dryRun` performs static validation only and collects no data, so it does not require optional consent. Capability checks and audit records do not contain header values or fill values. B2 does not add toggles ahead of implementation for sessionStorage, cookies, IndexedDB, or `fetch_page`.
+Real `run_macro` steps use the same `callTool` path and enforcement. A `dryRun` performs static validation only and collects no data, so it does not require optional consent. Capability checks and audit records do not contain header values or fill values. B2 does not add toggles ahead of implementation for sessionStorage, cookies, or IndexedDB.
 
 ### Flows outside the browser
 
@@ -43,7 +45,7 @@ Real `run_macro` steps use the same `callTool` path and enforcement. A `dryRun` 
 
 ### Audit log boundary
 
-The default audit log is `~/.config/rinka/audit.jsonl`. The design does not record page text collected by a tool, screenshots, storage values, `page_fill` values, or fetch header values.
+The default audit log is `~/.config/rinka/audit.jsonl`. The design does not record page text collected by a tool, screenshots, storage values, `page_fill` values, fetch header values, or `fetch_page` response bodies and cookie values.
 
 However, arguments can be recorded, including URLs, history queries, selectors, and `wait_tab` `textContains` values. Strings are truncated to 200 characters, and write operations include the URL captured before execution. Therefore, do not claim that no page-derived string can ever appear in the audit log.
 
@@ -80,19 +82,19 @@ Data on Vibe Work, Tailscale, a proxy, or `cron_relay` requires that service's c
 
 ## Planned (not implemented)
 
-The following are design inputs for v0.5.0 and later. Only features **not implemented in the current v0.4.7 + A1/B0/B1/B2/C1** are listed, and this section does not say that these values are collected now. Every implementing change must update the code, manifest, this document, and `test/distribution-tests.ts` together.
+The following are design inputs for v0.5.0 and later. Only features **not implemented in the current v0.4.7 + A1/B0/B1/B2/C1/C2** are listed, and this section does not say that these values are collected now. Every implementing change must update the code, manifest, this document, and `test/distribution-tests.ts` together.
 
 - **sessionStorage**: Use the same model as the current specified-key `localStorage` read: read only the value for a user-specified key. Do not make enumeration of all keys the default.
 - **Cookies**: Cover only values readable through `document.cookie`. Do not read HttpOnly cookies and do not add the `cookies API` or cookie-related permissions.
 - **IndexedDB**: Read one record for a user-specified database, store, and key. Do not create a missing database and do not make scanning every store the default.
 - **Saved macros**: The proposal is local plaintext in `~/.config/rinka/macros.json` with mode 0600. Fill values and tokens can be present, so storage, listing, MCP transmission during use, and deletion must be explicit before implementation. This file is not created currently.
-Introduce additional read capabilities through opt-in and visible permissions in the same change. Do not collect a new data category by default. **B2 enforces consent only for the current `page_fill` and `Authorization` header features. It does not add consent toggles ahead of the planned features above.**
+Introduce additional read capabilities through opt-in and visible permissions in the same change. Do not collect a new data category by default. **B2/C2 enforces consent only for the current `page_fill`, `Authorization` header, and `fetch_page` features. It does not add consent toggles ahead of the planned features above.**
 
 ## User controls
 
 - Switch the toolbar icon to OFF to stop the extension's native host.
 - Separate READ and WRITE, and combine WRITE with target-origin checks, the sudo allowlist, and automatic fallback.
 - Minimize Firefox host permissions and the URLs, keys, and headers passed to each tool.
-- On the Options page, enable only the optional consent needed for the `page_fill` or `Authorization` header features you use, and switch it off when no longer needed. Both are OFF by default.
+- On the Options page, enable only the optional consent needed for the `page_fill`, `Authorization` header, or `fetch_page` features you use, and switch it off when no longer needed. Both are OFF by default.
 - To avoid remote connections, close Funnel and proxies and use only the `127.0.0.1` local connection.
 - Delete unneeded tokens, audit logs, saved macros, and connector registrations using the steps above.

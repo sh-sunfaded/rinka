@@ -184,6 +184,35 @@ function requirePageKeyArgs(args) {
   return { tabId: args.tabId, key: args.key, times };
 }
 
+/** C2: fetch_pageはtabId/url/methodだけ。対象タブと同一originの絶対http(s)、userinfoなし、GET/HEADに固定する。 */
+function requirePageFetchArgs(args, tabUrl) {
+  if (typeof args !== "object" || args === null || Array.isArray(args)) throw new Error("fetch_page: 引数が不正です");
+  const allowed = new Set(["tabId", "url", "method"]);
+  for (const name of Object.keys(args)) {
+    if (!allowed.has(name)) throw new Error("fetch_page: headers・credential/redirect上書き・関数・未知の引数は受付けません: " + name);
+  }
+  if (typeof args.tabId !== "number" || !Number.isInteger(args.tabId)) throw new Error("fetch_page: tabId は整数で指定してください");
+  const rawUrl = requireHttpUrl(args.url);
+  let url;
+  let tab;
+  try {
+    url = new URL(rawUrl);
+    tab = new URL(tabUrl);
+  } catch {
+    throw new Error("fetch_page: url とタブURLは絶対http(s) URLである必要があります");
+  }
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username !== "" || url.password !== "") {
+    throw new Error("fetch_page: url はuserinfoを含まない絶対http(s) URLで指定してください");
+  }
+  const tabOrigin = originOf(tabUrl);
+  if (tabOrigin === null || url.origin !== tabOrigin) {
+    throw new Error("fetch_page: 要求URLのoriginは対象タブと同一originでなければなりません");
+  }
+  const method = args.method === undefined ? "GET" : args.method;
+  if (method !== "GET" && method !== "HEAD") throw new Error("fetch_page: method は GET または HEAD で指定してください");
+  return { tabId: args.tabId, url: rawUrl, method };
+}
+
 globalThis.rinkaGuards = {
   WRITE_CMDS,
   WRITE_MODE_GUIDE,
@@ -201,4 +230,5 @@ globalThis.rinkaGuards = {
   fetchHeaders,
   requireFetchOrigin,
   requirePageKeyArgs,
+  requirePageFetchArgs,
 };

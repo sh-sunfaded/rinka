@@ -15,9 +15,21 @@
 import { fromAddonError, makeError } from "./errors.ts";
 import { normalizeCapabilities } from "./capabilities.ts";
 import { isFillFieldResult, isHistoryRow, isProbeElement, isRecord, isSelectInfo, isTabInfo, isTableInfo } from "./types.ts";
-import type { Backend, BackendMode, DataCollectionCapability, FetchUrlResult, FillField, FillFieldResult, HistoryRow, HttpHeader, PageKey, ProbeElement, SelectInfo, StorageValue, TabInfo, TableInfo } from "./types.ts";
+import type { Backend, BackendMode, DataCollectionCapability, FetchPageResult, FetchUrlResult, FillField, FillFieldResult, HistoryRow, HttpHeader, PageKey, ProbeElement, SelectInfo, StorageValue, TabInfo, TableInfo } from "./types.ts";
 
 export const BACKEND_CALL_TIMEOUT_MS = 15000;
+
+/** C2のorigin照合。絶対http(s)・userinfoなしだけを受理し、解釈不能はnullへ倒す。 */
+const pageRequestOrigin = (raw: unknown): string | null => {
+  if (typeof raw !== "string") return null;
+  try {
+    const url = new URL(raw);
+    if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username !== "" || url.password !== "") return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+};
 
 type Pending = {
   resolve: (v: Record<string, unknown>) => void;
@@ -179,6 +191,21 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
         throw new Error("rinka: fail-closed（fetch応答の形が不正です）");
       }
       return { status: r.status, ok: r.ok, contentType: r.contentType, body: r.body };
+    },
+
+    fetchPage: async (tabId: number, url: string, method: "GET" | "HEAD"): Promise<FetchPageResult> => {
+      const r = await callRecord("page/fetch", { tabId, url, method }, "rinka: fail-closed（ページからURLを取得できません）");
+      if (!isTabInfo(r.tab) || r.tab.tabId !== tabId || r.url !== url || r.method !== method) {
+        throw new Error("rinka: fail-closed（fetch_pageの応答が要求と一致しません）");
+      }
+      const requestOrigin = pageRequestOrigin(url);
+      if (requestOrigin === null || pageRequestOrigin(r.url) !== requestOrigin || pageRequestOrigin(r.tab.url) !== requestOrigin || pageRequestOrigin(r.responseUrl) !== requestOrigin) {
+        throw new Error("rinka: fail-closed（fetch_pageのoriginが要求と一致しません）");
+      }
+      if (typeof r.responseUrl !== "string" || typeof r.status !== "number" || !Number.isInteger(r.status) || r.status < 100 || r.status > 599 || typeof r.ok !== "boolean" || typeof r.contentType !== "string" || typeof r.body !== "string") {
+        throw new Error("rinka: fail-closed（fetch_page応答の形が不正です）");
+      }
+      return { tab: r.tab, url, method, responseUrl: r.responseUrl, status: r.status, ok: r.ok, contentType: r.contentType, body: r.body };
     },
 
     readStorage: async (tabId: number, key: string): Promise<StorageValue> => {

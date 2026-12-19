@@ -13,7 +13,7 @@
 #   RINKA_FT_UNLOADED_TAB_ID / RINKA_FT_JSON_TAB_ID / RINKA_FT_PDF_TAB_ID /
 #   RINKA_FT_PERMISSION_TAB_ID  A1構造化errorの観察対象tabId（未指定なら手動観察案内だけを出す）
 #
-# 見る点: initialize / tools/list(21) / list_tabs / 401 / screenshot（活性・非活性・サイズ）/
+# 見る点: initialize / tools/list(23) / list_tabs / 401 / screenshot（活性・非活性・サイズ）/
 #         read_tab wrapper / search_history / event page持続 / READ時書込み拒否 /
 #         v3マクロ（READ静的検査dryRun・READ読み取り実行・READ書込みstep停止・WRITE open→close往復・監査受付1行）/
 #         WRITE書込み往復（open→click→back→forward→navigate→reload→scroll→key→fill→close）/
@@ -81,7 +81,7 @@ NAME="$(j "$R" -r '.result.serverInfo.name // empty')"
 R="$(req '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')"
 _JQX_FALLBACK=0
 N="$(j "$R" '.result.tools | length')"
-[[ "$N" == "22" ]] && ok "tools/list: 22ツール（読み取り10＋書込み11＋マクロ1）" || { fail "tools/listが22ツールでない($N)"; head_ "$R"; }
+[[ "$N" == "23" ]] && ok "tools/list: 23ツール（読み取り11＋書込み11＋マクロ1）" || { fail "tools/listが23ツールでない($N)"; head_ "$R"; }
 
 # ---- 3. list_tabs（活性と非活性のIDを採る） ----
 R="$(req '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_tabs","arguments":{}}}')"
@@ -385,6 +385,48 @@ R="$(req "{\"jsonrpc\":\"2.0\",\"id\":118,\"method\":\"tools/call\",\"params\":{
 printf '%s' "$R" | grep -q '"key":"ArrowDown"' && ok "page_key: ArrowDownの合成イベント往復" || { fail "page_keyが失敗"; head_ "$R"; }
 R="$(req "{\"jsonrpc\":\"2.0\",\"id\":119,\"method\":\"tools/call\",\"params\":{\"name\":\"page_key\",\"arguments\":{\"tabId\":$SELF_ID,\"key\":\"F5\"}}}")"
 printf '%s' "$R" | grep -q '"isError":true' && ok "page_key: F5等のreserved keyは拒否" || { fail "page_keyのF5拒否が不在"; head_ "$R"; }
+
+# 12g''. C2 fetch_page:同意・同一origin・cross-origin拒否・監査欄を実Firefoxで観察
+# タブURLはuntrustedなので、JSONへ直接補間せずjqで構築する。
+if [[ -n "$SELF_ID" && "$SELF_ID" != "null" ]]; then
+  read -r -p "OptionsのauthenticationInfoをONにするなら設定してEnter（OFFのままなら同意拒否を観察）: "
+  C2_CONSENT=0
+  C2_URL="$(tab_url "$SELF_ID")"
+  C2_REQ="$(jq -nc --argjson tabId "$SELF_ID" --arg url "$C2_URL" '{jsonrpc:"2.0",id:120,method:"tools/call",params:{name:"fetch_page",arguments:{tabId:$tabId,url:$url}}}')"
+  R="$(req "$C2_REQ")"
+  _JQX_FALLBACK=''
+  C2_ERR="$(j "$R" -r '.result.content[0].text // empty')"
+  if [[ "$(j "$R" '.result.isError')" == "true" && "$C2_ERR" == *"authenticationInfo"* ]]; then
+    ok "fetch_page: authenticationInfo未同意はbackend・監査の前に拒否"
+  elif [[ "$(j "$R" '.result.isError')" != "true" && "$(j "$R" '.result.structuredContent.method')" == "GET" ]]; then
+    C2_CONSENT=1
+    ok "fetch_page: 同一originをページ本人の既定GETで取得（responseUrl=$(j "$R" -r '.result.structuredContent.responseUrl // empty')）"
+  else
+    C2_CONSENT=1
+    fail "fetch_pageの同一origin取得が失敗"; head_ "$R"
+  fi
+  if [[ "$C2_CONSENT" == "1" ]]; then
+    C2_REQ="$(jq -nc --argjson tabId "$SELF_ID" '{jsonrpc:"2.0",id:121,method:"tools/call",params:{name:"fetch_page",arguments:{tabId:$tabId,url:"https://cross-origin.invalid/"}}}')"
+    R="$(req "$C2_REQ")"
+    C2_ERR="$(j "$R" -r '.result.content[0].text // empty')"
+    if [[ "$(j "$R" '.result.isError')" == "true" && "$C2_ERR" == *"origin"* ]]; then
+      ok "fetch_page: cross-originは実行前に拒否"
+    else
+      fail "fetch_pageのcross-origin拒否が不在"; head_ "$R"
+    fi
+  else
+    echo "  [info] cross-origin拒否を観察するにはauthenticationInfoをONにして再実行してください"
+  fi
+  if [[ -f "$AUDIT" ]] && grep -q '"tool":"fetch_page"' "$AUDIT"; then
+    if jq -s -e 'map(select(.tool=="fetch_page")) | length > 0 and all(.[]; (.args|keys) == ["method","tabId","url"])' "$AUDIT" >/dev/null; then
+      ok "fetch_page: 監査はtabId・URL・methodのみ（本文・cookie値なし）"
+    else
+      fail "fetch_pageの監査欄が固定語彙と一致しない"
+    fi
+  elif [[ "$C2_CONSENT" == "1" ]]; then
+    fail "fetch_pageの監査行が無い"
+  fi
+fi
 
 # 12h'. v3: run_macro（WRITE・dryRun:false）: open_tab→close_tab のラベル往復を実行
 #   ※ マクロ内にopen_tab直後のpage_scrollを入れない理由: tabs.create直後は遷移コミット前

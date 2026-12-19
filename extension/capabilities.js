@@ -7,7 +7,7 @@
   const NAMES = ["personallyIdentifyingInfo", "authenticationInfo"];
   const GUIDES = {
     personallyIdentifyingInfo: "rinka: page_fillは既定OFFです。Firefoxのrinkaオプションで personallyIdentifyingInfo（フォーム入力）を許可してください",
-    authenticationInfo: "rinka: 認証情報の利用は既定OFFです。Firefoxのrinkaオプションで authenticationInfo（Authorization header・password fill）を許可してください",
+    authenticationInfo: "rinka: 認証情報の利用は既定OFFです。Firefoxのrinkaオプションで authenticationInfo（Authorization header・password fill・fetch_page）を許可してください",
   };
 
   const isCapability = (value) => NAMES.includes(value);

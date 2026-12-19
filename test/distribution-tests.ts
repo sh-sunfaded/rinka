@@ -92,6 +92,8 @@ test("B0: storage・cookie・IndexedDB・fetch headerの境界を固定する", 
     "specified key", "document.cookie", "HttpOnly", "cookies API", "specified database",
     "create", "Authorization", "names and byte lengths",
   ], EN);
+  requireTerms(read(JA), ["fetch_page", "ページ本人", "同一origin", "authenticationInfo", 'redirect: "error"'], JA);
+  requireTerms(read(EN), ["fetch_page", "page principal", "same-origin", "authenticationInfo", 'redirect: "error"'], EN);
 });
 
 test("B0/B1: manifestのdata collection申告と文書が一致する", () => {
@@ -224,6 +226,10 @@ test("B2: options_uiがuser gestureの同意toggleとprivacy導線を配布す�
   assert.ok(!script.includes("innerHTML"), "options.jsへinnerHTMLを使わないこと");
   assert.ok(!script.includes("browser.storage"), "独自storageへ同意状態を複製しないこと");
   requireTerms(read("extension/capabilities.js"), ["permissionsApi.request", "permissionsApi.remove", "permissionsApi.getAll"], "capabilities.js");
+  requireTerms(read("README.md"), ["fetch_page", "23本", "C2"], "README.md");
+  requireTerms(read("extension/options.html"), ["fetch_page", "同一origin"], "options.html");
+  requireTerms(read("extension/capabilities.js"), ["fetch_page"], "capabilities.js");
+  requireTerms(read("native-host/src/capabilities.ts"), ["fetch_page"], "native-host/src/capabilities.ts");
 });
 
 test("B1: PNGはsourceにcommitせず、XPI生成時のCRC・decode・非空pixelを検査する", async () => {

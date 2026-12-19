@@ -114,6 +114,19 @@ const createFakeBackend = (): Backend & { mode: BackendMode; seen: string[] } =>
       fake.seen.push(`fetch:${method}:${url}:${headers.length}`);
       return { status: 200, ok: true, contentType: "application/json", body: "本文SECRETFETCH-MARKERだよ" };
     },
+    fetchPage: async (tabId: number, url: string, method: "GET" | "HEAD") => {
+      fake.seen.push(`page-fetch:${tabId}:${method}:${url}`);
+      return {
+        tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true },
+        url,
+        method,
+        responseUrl: url,
+        status: 200,
+        ok: true,
+        contentType: "text/plain",
+        body: method === "HEAD" ? "" : "本文SECRETPAGEFETCH-MARKERだよ",
+      };
+    },
     readStorage: async (tabId: number, key: string) => {
       fake.seen.push(`storage:${tabId}:${key}`);
       if (key === "absent") return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, value: null, exists: false, truncated: false };
@@ -336,13 +349,13 @@ const toolDeps2 = (backend: Backend, cfg: Partial<Config> = {}): ToolDeps => {
   return { config: testConfig(cfg), audit: createAudit(join(tmp, "tools-audit.jsonl"), fixedClock), backend, now: () => 0 };
 };
 
-test("tools: 22ツール定義（読み取り10＋書込み11＋マクロ1）", () => {
-  assert.equal(TOOLS.length, 22);
+test("tools: 23ツール定義（読み取り11＋書込み11＋マクロ1）", () => {
+  assert.equal(TOOLS.length, 23);
   assert.deepEqual(
     TOOLS.map((t) => t.name),
     [
       "list_tabs", "read_tab", "screenshot", "search_history", "select_options",
-      "page_probe", "table_read", "wait_tab", "fetch_url", "read_storage",
+      "page_probe", "table_read", "wait_tab", "fetch_url", "fetch_page", "read_storage",
       "open_tab", "close_tab", "activate_tab",
       "navigate_tab", "reload_tab", "go_back", "go_forward",
       "page_click", "page_fill", "page_scroll", "page_key",
@@ -350,7 +363,7 @@ test("tools: 22ツール定義（読み取り10＋書込み11＋マクロ1）", 
     ],
   );
   for (const t of TOOLS) assert.ok(t.description.includes("信頼できない"), `${t.name}: untrusted注記が必要`);
-  for (const t of TOOLS.slice(10)) {
+  for (const t of TOOLS.slice(11)) {
     assert.ok(t.description.includes("WRITE状態"), `${t.name}: WRITE制限の注記が必要`);
   }
 });
@@ -781,7 +794,7 @@ test("mcp: ping / tools/list", async () => {
   const l = await handleRpcMessage({ jsonrpc: "2.0", id: 3, method: "tools/list" }, mcpDeps);
   assert.ok(isRpcOk(l));
   assert.ok(l !== null);
-  assert.equal(expectArray(l.result.tools, "tools").length, 22);
+  assert.equal(expectArray(l.result.tools, "tools").length, 23);
 });
 
 test("mcp: 通知はnull（HTTP層が202）", async () => {
@@ -1156,7 +1169,7 @@ test("macro: 静的検査の拒否系（上限・未知call・再帰・tabId直�
   const tooMany: unknown[] = [];
   for (let i = 0; i < 21; i += 1) tooMany.push({ call: "list_tabs", args: {} });
   await assert.rejects(callTool("run_macro", { steps: tooMany }, deps), /1〜20/, "21件は拒否");
-  await assert.rejects(callTool("run_macro", { steps: [{ call: "page_evaluate", args: {} }] }, deps), /既存21工具のみ/, "未知callは拒否");
+  await assert.rejects(callTool("run_macro", { steps: [{ call: "page_evaluate", args: {} }] }, deps), /既存22工具のみ/, "未知callは拒否");
   await assert.rejects(callTool("run_macro", { steps: [{ call: "run_macro", args: { steps: [] } }] }, deps), /再帰/, "run_macro再帰は拒否");
   await assert.rejects(callTool("run_macro", { steps: [{ call: "read_tab", tab: "t1", args: {} }] }, deps), /未束縛/, "未束縛ラベルは拒否");
   await assert.rejects(callTool("run_macro", { steps: [
@@ -1317,7 +1330,7 @@ const gState = (mode: string, selfTabs: number[], entryId: number | null, entryO
 });
 
 test("guards: API面（純関数群の一括公開・browser API不使用・importなし・決定的）", () => {
-  for (const k of ["WRITE_CMDS", "WRITE_MODE_GUIDE", "TARGET_GUIDE", "ENTRY_ORIGIN_GUIDE", "FETCH_ORIGIN_GUIDE", "msg", "tabInfo", "requireHttpUrl", "requireHttpTab", "guardWrite", "originOf", "requireEntryOrigin", "sudoUrlAllowed", "fetchHeaders", "requireFetchOrigin", "requirePageKeyArgs"]) {
+  for (const k of ["WRITE_CMDS", "WRITE_MODE_GUIDE", "TARGET_GUIDE", "ENTRY_ORIGIN_GUIDE", "FETCH_ORIGIN_GUIDE", "msg", "tabInfo", "requireHttpUrl", "requireHttpTab", "guardWrite", "originOf", "requireEntryOrigin", "sudoUrlAllowed", "fetchHeaders", "requireFetchOrigin", "requirePageKeyArgs", "requirePageFetchArgs"]) {
     assert.ok(k in GUARDS, `rinkaGuardsが ${k} を持つこと`);
   }
   const cmds: unknown = GUARDS.WRITE_CMDS;

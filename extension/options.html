@@ -21,7 +21,7 @@
   </div>
   <div class="capability">
     <label><input type="checkbox" id="authenticationInfo"> 認証情報の利用を許可する（<code>authenticationInfo</code>）</label>
-    <p><code>fetch_url</code>の<code>Authorization</code> header（大文字小文字を問わず）と、<code>RINKA_SUDO_FILL</code>が有効なhostでの<code>page_fill</code>に必要です。他のheaderは従来通り使えます。</p>
+    <p><code>fetch_url</code>の<code>Authorization</code> header（大文字小文字を問わず）、<code>RINKA_SUDO_FILL</code>が有効なhostでの<code>page_fill</code>、<code>fetch_page</code>全体に必要です。<code>fetch_page</code>は対象タブと同一originのページ本人fetchだけで、<code>credentials: "include"</code>と<code>redirect: "error"</code>を固定します。他の<code>fetch_url</code> headerは従来通り使えます。</p>
   </div>
   <p id="status" role="status" aria-live="polite">同意状態を読んでいます。</p>
   <p>チェックを外すと<code>browser.permissions.remove</code>で取り消し、拡張とnative hostの両方が次の実行から拒否します。sudo allowlistとWRITE対象ガードは、同意後も引き続き必要です。</p>

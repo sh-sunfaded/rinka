@@ -1,6 +1,6 @@
 # rinka（燐火）
 
-Firefox を [Vibe Work](https://vibe.mistral.ai) の Custom MCP Connector に繋ぐ橋。ツールバーアイコンで **OFF / READ / WRITE の3状態を循環切替**し、AIからブラウザへの読み取り・操作を状態で制御する。READは読み取り10工具、WRITEは書き込み11工具。書込みは即時実行・取消し不可で、放置するとREADへ自動で戻る。既存21工具を連続実行するマクロ `run_macro` もある（下記）。
+Firefox を [Vibe Work](https://vibe.mistral.ai) の Custom MCP Connector に繋ぐ橋。ツールバーアイコンで **OFF / READ / WRITE の3状態を循環切替**し、AIからブラウザへの読み取り・操作を状態で制御する。READは読み取り11工具、WRITEは書き込み11工具。書込みは即時実行・取消し不可で、放置するとREADへ自動で戻る。既存22工具を連続実行するマクロ `run_macro` もある（下記）。
 
 ## 特長
 
@@ -26,7 +26,7 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 - READ→WRITEはプロセスを増やさない状態切替。アドオンが `{t:"mode", v:"write"}` をhostへ通知し、対象ガードを初期化（WRITE突入時のアクティブタブ1枚のみ書込み可に・突入時のoriginを記録して固定）して、タイマーを開始する。WRITE→READはタイマー（`RINKA_WRITE_TIMEOUT_SECONDS`、既定1800秒・書込みcmd毎にリセット）で自動落下。
 - ページ読み取りは innerText（依存ゼロ・SPA対応）。
 
-## ツール22本（読み取り10＋書き込み11＋マクロ1）
+## ツール23本（読み取り11＋書き込み11＋マクロ1）
 
 ### 読み取り（READ/WRITE両状態で可）
 
@@ -41,6 +41,7 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 | `table_read` | 表（table）の構造を列挙（headers/rows/行数。rowspan/colspanは平置きの既知限界） | 8表・各50行×30欄・64KB |
 | `wait_tab` | タブが条件を満たすまで待つ（urlContains/textContainsの先着。タイムアウトはmatched=nullでエラーにしない） | 500ms間隔・既定5秒・上限10秒 |
 | `fetch_url` | 指定URLを拡張fetchでGET/HEAD取得（cookie込み・CORS免除。送り先はrinkaがopen_tabで開いたタブと同一origin限定・対象外は拒否。`Authorization`はB2の同意まで既定拒否。値は監査に残らない。HTTP 401/403等はエラーでなく本文付きで返る） | headers 10件・本文100k字スライス後64KB |
+| `fetch_page` | 指定タブのページ本人のfetchで同一originのURLをGET/HEAD取得（C2。`credentials:"include"`・`redirect:"error"`固定。CORS/CSP/cookie規則を迂回せず、拡張fetchへのfallbackなし。`authenticationInfo`の同意まで既定拒否。任意header・userinfo・POSTは拒否） | 本文100k字スライス後64KB |
 | `read_storage` | 指定タブのlocalStorageからキー1つの値を読み取り（キー名は既知前提。fetchフォールバック不可。値は監査に残らずキー名のみ記録。READ工具・v0.4.4） | key 1〜200字・値100k字スライス後64KB |
 
 ### 書き込み（WRITE状態のみ・即時実行）
@@ -62,9 +63,9 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 
 | ツール | 内容 |
 | --- | --- |
-| `run_macro` | 既存21工具の呼び出し列をhost内で連続実行（ステップ1〜20・`dryRun` 既定true） |
+| `run_macro` | 既存22工具の呼び出し列をhost内で連続実行（ステップ1〜20・`dryRun` 既定true） |
 
-- **データであってコードでない**: ステップの `call` は既知21工具名のみ（`run_macro` 自身の再帰は静的拒否）。マクロは新しい能力を足さない（`page_evaluate` は作らない）
+- **データであってコードでない**: ステップの `call` は既知22工具名のみ（`run_macro` 自身の再帰は静的拒否）。マクロは新しい能力を足さない（`page_evaluate` は作らない）
 - **ラベル参照**: タブは `open_tab` ステップが束縛したラベル（`"tab": "t1"`）でのみ参照でき、`args` への `tabId` 直指定は受付拒否。書込み先は常にこのマクロで開いた自開タブに閉じる
 - **受付時の静的検査**: ラベルの束縛順序・期待値の語彙・各ステップ引数を、実行前に全部検査する。`dryRun` 既定trueはこの検査のみ（実行は `dryRun:false` を明示）
 - **実行は既存経路**: modeガード・対象ガード・固定リミッタ・B2強制・監査はステップ毎に作動する（READ時の書込みはそのステップで停止）
@@ -93,6 +94,8 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 
 READ工具 `fetch_url` にも対象ガードと同型のorigin限定がある: 送り先はrinkaが `open_tab` で開いたタブと同一originのみ。GET/HEADのみ（POST等は対象外）。ヘッダー値は監査ログに残らない
 
+C2の `fetch_page` はこれと別経路で、対象タブのページ本人（page principal、MAIN world）がfetchする。要求URLはタブと同一originの絶対http(s)に限定し、要求・応答のoriginをin-page・addon・hostの3段で照合する。`credentials: "include"` と `redirect: "error"` は固定で、任意header・credential/redirect上書き・関数・未知引数・拡張fetch fallbackはない。工具全体が `authenticationInfo` の同意対象で、hostはbackend・監査の前、addonはin-page実行の直前に拒否する。監査はtabId・要求URL・methodだけで、応答本文とcookie値を記録しない。
+
 ## 既知の限界
 
 - `page_click` / `page_fill` / `page_key` は**合成イベント**（`isTrusted:false`）。bot検査するサイトは動かないことがある
@@ -103,6 +106,7 @@ READ工具 `fetch_url` にも対象ガードと同型のorigin限定がある: �
 - 描画されていないタブ（未読込のセッション復元タブ・最小化ウィンドウ内のタブ等）は `screenshot` が「Cannot capture invisible tab」で拒否され、`read_tab` / `page_probe` / `table_read` / `wait_tab`（textContains）のin-page系も実行拒否される（2026-11-28実機で確認。エラー文言は権限案内に出るが、権限許可済みでも未読込タブでは同じ文言になる。一度そのタブを開いて描画させてから実行する）
 - `fetch_url` の自開タブ記録（openedTabs）はアドオンの再読込で消える（fail-closed。`open_tab` から開き直せば復帰）
 - `fetch_url` はGET/HEADのみ。POST/PUT等の変更系検査は対象外
+- `fetch_page` はページのCORS/CSP/cookie規則に従うため、同一originでも応答を読めないことがある。redirectは拒否され、HEADは本文を読まない
 - `read_storage` はlocalStorageのみで、sessionStorage/cookie/IndexedDBは対象外。キーの一覧も出ない（キー名を知っている前提）。JSON/PDFビューア等のscripting拒否タブではfetchフォールバック無しで失敗する（localStorageはfetchで読めないため。honest error）
 - `run_macro` の応答サイズに上限は無い。`screenshot` を含むステップを多数並べると応答が巨大になる（1枚が既定4MBまで。撮影は通常 単体工具で呼ぶ）。`read_tab` もステップ数 × 64KBまで積み上がる
 - `run_macro` は1リクエスト内で完走する。funnel経由の潜時（1呼び5〜15秒）がステップ数に効くため、大きいマクロはクライアント側の応答タイムアウトに掛かり得る（実行自体は済んでおり監査に記録が残る。届かないのは部分レポートの側）
@@ -122,19 +126,6 @@ READ工具 `fetch_url` にも対象ガードと同型のorigin限定がある: �
 - **ProseMirror では execCommand insertText が input イベントを発火するため、React 側の onChange に拾われる**。投入結果は必ず `page_probe`（text 欄）や `read_tab` で確認する
 - 送信は `page_fill` の役割外。投入後に送信系ボタンを合成クリックする場合は発火/不発火がボタン実装依存のため、成果確認が必須（既知の限界のとおり）
 
-### 実ブラウザでの検証手順
-
-1. フィクスチャ `test/fixtures/contenteditable.html` を http で配信する（`page_*` は file: スキームを拒否するため）:
-   ```console
-   $ cd test/fixtures && python3 -m http.server 8000
-   ```
-2. rinka を WRITE にして `open_tab`（`active: false` 可）で `http://127.0.0.1:8000/contenteditable.html` を開く
-3. `page_fill` で `#plain-editor`（素の contenteditable div）に短いテスト文を入れる
-4. `page_probe`（selector `#plain-editor`）の text 欄、または `read_tab` で入ったことを確認する。ページ下のイベントログに `beforeinput`/`input` が記録される
-5. `.rich-text-editor` と `#editable-child`（継承要素）も同様に試す。`#locked-editor`（`contenteditable="false"`）は「fill: 対象は input/textarea/select/contenteditable のみです」で拒否されること
-6. 回帰確認: `#text-input` と `#sel` への fill が従来どおり成功すること、`select` に存在しない value を入れると拒否されることを確認する
-7. 実サービスでの確認は chat.mistral.ai/work の入力欄（`div.rich-text-editor.ProseMirror`）で `selector: "div.rich-text-editor"` に短いテスト文を入れ、`page_probe` で確認後、クリアして終わる（**送信は絶対に行わない**）
-
 ## 構造化エラー（A1）
 
 addon と native host の間で、利用者向け `message` と診断用 `rawCause`（最大500 code point）を分け、`TAB_NOT_LOADED`、`VIEWER_UNSUPPORTED`、`HOST_PERMISSION_DENIED`、`INJECTION_FAILED`、`FETCH_FAILED`、`NATIVE_HOST_UNAVAILABLE` の6種を渡す。
@@ -143,7 +134,7 @@ addon と native host の間で、利用者向け `message` と診断用 `rawCau
 
 ## Optional data collection consent（B2）
 
-`page_fill`は`personallyIdentifyingInfo`、`fetch_url`の`Authorization` headerとsudo hostの`page_fill`は`authenticationInfo`のoptional同意まで**既定OFF**である。Options pageのcheckbox変更というuser gestureから`browser.permissions.request` / `remove`を呼び、Firefoxのpermission状態を正本にする。hostは初期値を空にしてbackend呼出し前に`requireCapability`、addonも実行直前に`permissions.getAll()`を再読して二重強制する。`run_macro`の実stepも同じ経路で、データを収集しない`dryRun`は同意不要である。他のheaderは従来どおりで、未実装のstorage・cookie・IndexedDB・`fetch_page`へtoggleを先行追加しない。詳細は[JA](docs/PRIVACY.ja.md) / [EN](docs/PRIVACY.en.md)を参照。
+`page_fill`は`personallyIdentifyingInfo`、`fetch_url`の`Authorization` header・sudo hostの`page_fill`・C2の`fetch_page`全体は`authenticationInfo`のoptional同意まで**既定OFF**である。Options pageのcheckbox変更というuser gestureから`browser.permissions.request` / `remove`を呼び、Firefoxのpermission状態を正本にする。hostは初期値を空にしてbackend・監査の前に`requireCapability`、addonも実行直前に`permissions.getAll()`を再読して二重強制する。`run_macro`の実stepも同じ経路で、データを収集しない`dryRun`は同意不要である。他のheaderは従来どおりで、未実装のsessionStorage・cookie・IndexedDBへtoggleを先行追加しない。詳細は[JA](docs/PRIVACY.ja.md) / [EN](docs/PRIVACY.en.md)を参照。
 
 ## セキュリティ設計（8箇条）
 
@@ -193,7 +184,7 @@ Origin許可リスト（Vibe Workウェブ版対応）: http層はOriginが loca
 
 4. **host権限を1回だけ許可する**: Firefox MV3は `host_permissions` を optional 扱いにするため、未許可の間は本文読み取り・screenshot・書込みin-page操作が拒否される。`about:addons` → rinka → 「権限」で「すべてのウェブサイトのデータへのアクセス」を有効化する。
 
-5. **READする**: ツールバーのrinkaアイコンをクリック。バッジ `ON`（琥珀）。もう1回クリックで `W`（赤）＝WRITE。`page_fill`と`Authorization`はOptions pageで使う時だけoptional同意をONにする（既定OFF）。
+5. **READする**: ツールバーのrinkaアイコンをクリック。バッジ `ON`（琥珀）。もう1回クリックで `W`（赤）＝WRITE。`page_fill`・`Authorization`・`fetch_page`はOptions pageで使う時だけoptional同意をONにする（既定OFF）。
 
 6. **Vibe Workに登録**: Custom MCP Connector のURLに `http://127.0.0.1:8765/mcp`、ヘッダー `Authorization: Bearer <トークン>`。リモート（Vibe Workウェブ版）から繋ぐ場合は `tailscale funnel --bg 8765` でhttps化したURL `https://<tailnet>.ts.net/mcp` を使い、用が済んだら Funnel を閉じる（露出は使用時のみ）。
 繋がらない時は `rinka-host.sh check` で原因を1コマンドで断定できる（下記「接続が切れた時の点検」）。
@@ -206,7 +197,7 @@ Origin許可リスト（Vibe Workウェブ版対応）: http層はOriginが loca
    ```sh
    node --experimental-strip-types --no-warnings tools/build-xpi.ts
    # dist/rinka-<version>.xpiを生成（PNGもSVGから自動生成・commitしない）
-   # STORED・DOS日付固定で決定的。2回buildの同一SHAをテストが検証"}
+   # STORED・DOS日付固定で決定的。2回buildの同一SHAをテストが検証
    ```
    生成したxpiを AMO の Developer Hub（addons.mozilla.org/developers）で「Submit a New Add-on」から自己配布（unlisted）として提出し、返ってくるMozilla署名済みxpiをダウンロードする。web-extは使わない（依存ゼロを維持）。署名済みxpiはFirefoxへドラッグ＆ドロップ（または about:addons の歯車から「ファイルからアドオンをインストール」）で恒久installし、about:addons → rinka → 「権限」で「すべてのウェブサイトのデータへのアクセス」を許可する（恒久install直後の1回だけ）。
 
@@ -231,7 +222,7 @@ Origin許可リスト（Vibe Workウェブ版対応）: http層はOriginが loca
 実環境の疎通・観察点を1コマンドで回す（要 curl + jq）:
 
 ```sh
-bash tools/field-test.sh              # initialize → 22ツール → 401 → 撮影 → 30秒放置 → 監査
+bash tools/field-test.sh              # initialize → 23ツール → 401 → 撮影 → 30秒放置 → 監査
                                        # → READ時書込み拒否 → 対話: WRITEへ → 書込み11本往復
                                        # ＋対象ガード → OFF確認
 SKIP_IDLE=1 bash tools/field-test.sh   # 30秒放置（event page観察）を飛ばす
@@ -275,7 +266,7 @@ hostとportは `RINKA_HOST` / `RINKA_PORT` に従う（既定 `127.0.0.1:8765`�
 | --- | --- | --- |
 | L1 host到達 | ローカル `http://$RINKA_HOST:$RINKA_PORT/mcp` にHTTP応答があるか | hostプロセスがいない（トグルOFF/未spawn） |
 | L2 トークン | 正トークン＋許可Originで `ping` → 200 | トークン不一致（再生成後のspawnし直し忘れ等） |
-| L3 handshake | `initialize` 応答の serverInfo ＋ `tools/list` の件数（22本） | MCP層の異常（応答があればほぼ正常） |
+| L3 handshake | `initialize` 応答の serverInfo ＋ `tools/list` の件数（23本） | MCP層の異常（応答があればほぼ正常） |
 | L4 funnel/証明書 | funnel URLへの到達 ＋ `*.ts.net` の証明書残日数（Let's Encrypt 90日・14日未満は要注意） | funnel閉鎖/証明書更新トラブル |
 | L5 Vibe Work側 | 目視チェックリスト（会話ページ再読込＋再承認・登録URL/Bearer・list_connector_tools件数・トグルOFF→ON） | server側セッション喪失（0 tools の既知事例あり） |
 
@@ -285,7 +276,7 @@ L1〜L4が緑で繋がらない場合、第一容疑は **L5（Vibe Work側の�
 
 ```sh
 node --experimental-strip-types --no-warnings test/run-tests.ts      # 既存110テスト（node:test / node:assert）
-node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別20テスト（A1構造化error・B2 consent・C1 page_key）
+node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別25テスト（A1構造化error・B2 consent・C1 page_key・C2 fetch_page）
 node --experimental-strip-types --no-warnings test/distribution-tests.ts  # B0/B1/B2 privacy・Firefox 140・PNG・XPIの12テスト
 node --experimental-strip-types --no-warnings tools/build-icons.ts         # store用PNG生成（commitしない）
 bash tools/ts-style-check.sh                                         # 構文規約のgrep機械検査。exit 0 = 規約どおり

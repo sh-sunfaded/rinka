@@ -93,6 +93,18 @@ export type FetchUrlResult = {
   body: string;
 };
 
+/** fetch_page の応答（C2）。ページ本人のfetchだけを使い、要求と応答のoriginをbackendでも照合する。 */
+export type FetchPageResult = {
+  tab: TabInfo;
+  url: string;
+  method: "GET" | "HEAD";
+  responseUrl: string;
+  status: number;
+  ok: boolean;
+  contentType: string;
+  body: string;
+};
+
 /** read_storage の応答（v0.4.4）。exists=falseのときvalueはnull。包装は tools.ts の wrapUntrusted。 */
 export type StorageValue = {
   tab: TabInfo;
@@ -149,6 +161,8 @@ export type Backend = {
   /** 拡張fetchでのURL取得（GET/HEAD・cookie込み・仕様会議第5回）。送り先originは自開タブ限定をaddon側で強制。
    *  HTTP statusはそのまま返す（401等もエラーにしない）。bodyはaddon側で100k字スライス済み・バイト上限はhost側。 */
   fetchUrl: (url: string, method: "GET" | "HEAD", headers: HttpHeader[]) => Promise<FetchUrlResult>;
+  /** C2: 指定タブと同一originへ、ページのprincipalでGET/HEADする。拡張fetchへのfallbackはない。 */
+  fetchPage: (tabId: number, url: string, method: "GET" | "HEAD") => Promise<FetchPageResult>;
   /** 指定タブのlocalStorageからキー1つの値（v0.4.4。scripting拒否時のfetchフォールバックは不可＝honest error）。 */
   readStorage: (tabId: number, key: string) => Promise<StorageValue>;
 
