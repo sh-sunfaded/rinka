@@ -1,5 +1,5 @@
 /**
- * rinka native-host/src/tools.ts — MCPツール21本の定義と実行（読み取り10＋書込み10＋マクロ1）。
+ * rinka native-host/src/tools.ts — MCPツール22本の定義と実行（読み取り10＋書込み11＋マクロ1）。
  *
  * v0.4.7（2026-12-14 page_fill contenteditable対応）:
  *   - page_fill が contenteditable 要素にも入力できるようにした（extension/background.js の fillFunc）。
@@ -50,15 +50,15 @@
  */
 
 import { requireCapability } from "./capabilities.ts";
-import { isFillFieldResult, isMacroStep, isRecord, isTabInfo } from "./types.ts";
-import type { Backend, BackendMode, MacroExpect, MacroStep } from "./types.ts";
+import { isFillFieldResult, isMacroStep, isPageKey, isRecord, isTabInfo, PAGE_KEYS } from "./types.ts";
+import type { Backend, BackendMode, MacroExpect, MacroStep, PageKey } from "./types.ts";
 import type { Config } from "./config.ts";
 import type { Audit } from "./audit.ts";
 
 export type ToolDef = {
   name: string;
   description: string;
-  inputSchema: { type: "object"; properties: Record<string, unknown>; required?: string[] };
+  inputSchema: { type: "object"; properties: Record<string, unknown>; required?: string[]; additionalProperties?: boolean };
 };
 
 export type ToolDeps = {
@@ -351,11 +351,29 @@ export const TOOLS: ToolDef[] = [
     },
   },
 
+  {
+    name: "page_key",
+    description:
+      "指定タブのdocument.activeElementへ、固定13語彙（Enter/Tab/Escape/矢印/Home/End/PageUp/PageDown/Backspace/Delete）のkeydownとkeyupを1〜20回合成します。" +
+      "modifier組み合わせ・F5等のbrowser reserved shortcut・任意文字列・任意JSは受付けません。" +
+      "合成イベントはisTrusted:falseなので、ページ側handlerは動いてもform送信・文字編集・browser既定動作を保証しません。" + WRITE_NOTE,
+    inputSchema: {
+      type: "object",
+      properties: {
+        tabId: { type: "integer", description: "list_tabs で得た tabId" },
+        key: { type: "string", enum: [...PAGE_KEYS], description: "合成する固定語彙のkey" },
+        times: { type: "integer", minimum: 1, maximum: 20, description: "keydown/keyupの回数（既定1）" },
+      },
+      required: ["tabId", "key"],
+      additionalProperties: false,
+    },
+  },
+
   // ---- v3 マクロ ----
   {
     name: "run_macro",
     description:
-      "既存20工具の呼び出し列をマクロとして受付、静的検査の後host内で連続実行します（ステップ1〜20・新しい能力は足しません）。" +
+      "既存21工具の呼び出し列をマクロとして受付、静的検査の後host内で連続実行します（ステップ1〜20・新しい能力は足しません）。" +
       "タブは open_tab ステップが束縛したラベル（t1等）で参照します（argsへのtabId直指定は不可。書込み先は常にこのマクロで開いた自開タブに閉じます）。" +
       "書込みを含むステップはWRITE状態（バッジW）でのみ実行できます（modeガード・対象ガード・監査はステップ毎に既存経路でそのまま作動）。" +
       "dryRun は既定trueで静的検査のみ。実行は dryRun:false を明示してください。" +
@@ -374,7 +392,7 @@ export const TOOLS: ToolDef[] = [
           items: {
             type: "object",
             properties: {
-              call: { type: "string", description: "実行するツール名（既存20工具のみ。run_macroは指定不可）" },
+              call: { type: "string", description: "実行するツール名（既存21工具のみ。run_macroは指定不可）" },
               tab: { type: "string", description: "open_tab=これから束縛する新規ラベル。その他=参照ラベル" },
               args: { type: "object", description: "ツール引数（tabIdは含めない。tabラベルで参照）" },
               expect: { type: "object", description: "期待値（urlContains/textはread_tabのみ、valueLengthsはpage_fillのみ。単位は結果のvalueLength＝文字数。監査に残る同名欄はバイト数で別単位）" },
@@ -401,6 +419,7 @@ const WRITE_TOOLS: ReadonlySet<string> = new Set([
   "page_click",
   "page_fill",
   "page_scroll",
+  "page_key",
 ]);
 
 export const isKnownTool = (name: string): boolean => {
@@ -542,7 +561,8 @@ export type ValidatedTool =
   | { tool: "go_forward"; tabId: number }
   | { tool: "page_click"; tabId: number; target: { selector: string } | { x: number; y: number } }
   | { tool: "page_fill"; tabId: number; fields: { selector: string; value: string }[] }
-  | { tool: "page_scroll"; tabId: number; direction: "up" | "down"; amount: number };
+  | { tool: "page_scroll"; tabId: number; direction: "up" | "down"; amount: number }
+  | { tool: "page_key"; tabId: number; key: PageKey; times: number };
 
 export const validateToolArgs = (name: string, rawArgs: unknown, config: Config): ValidatedTool => {
   const args = isRecord(rawArgs) ? rawArgs : {};
@@ -722,6 +742,21 @@ export const validateToolArgs = (name: string, rawArgs: unknown, config: Config)
     return { tool: "page_scroll", tabId, direction, amount: amountArg };
   }
 
+  if (name === "page_key") {
+    const allowed = new Set(["tabId", "key", "times"]);
+    for (const key of Object.keys(args)) {
+      if (!allowed.has(key)) throw new Error(`page_key: modifier・browser reserved shortcut・未知の引数は受付けません: ${key}`);
+    }
+    const tabId = requireTabId(args);
+    const key = args.key;
+    if (!isPageKey(key)) throw new Error("page_key: key は固定13語彙で指定してください（F5等のbrowser reserved shortcutは不可）");
+    const timesArg = args.times === undefined ? 1 : args.times;
+    if (typeof timesArg !== "number" || !Number.isInteger(timesArg) || timesArg < 1 || timesArg > 20) {
+      throw new Error("page_key: times は1〜20の整数で指定してください");
+    }
+    return { tool: "page_key", tabId, key, times: timesArg };
+  }
+
   throw new Error(`未知のツールです: ${name}`);
 };
 
@@ -864,6 +899,12 @@ const execTool = async (v: ValidatedTool, deps: ToolDeps): Promise<Record<string
     return { tab: r.tab, scrollY: r.scrollY };
   }
 
+  if (v.tool === "page_key") {
+    const r = await deps.backend.pageKey(v.tabId, v.key, v.times);
+    deps.audit.record("page_key", { tabId: v.tabId, key: v.key, times: v.times }, { write: true, url: r.tab.url });
+    return { tab: r.tab, key: r.key, times: r.times };
+  }
+
   throw new Error(`未知のツールです: ${v.tool}`);
 };
 
@@ -873,7 +914,7 @@ const execTool = async (v: ValidatedTool, deps: ToolDeps): Promise<Record<string
 
 const MACRO_MAX_STEPS = 20;
 const MACRO_LABEL_RE = /^[A-Za-z][A-Za-z0-9_]{0,15}$/;
-/** マクロのcallに書けるのは既存20工具のみ（run_macroの再帰指定は静的拒否）。 */
+/** マクロのcallに書けるのは既存21工具のみ（run_macroの再帰指定は静的拒否）。 */
 const MACRO_STEP_TOOLS: ReadonlySet<string> = new Set([...TOOL_NAMES].filter((n) => n !== "run_macro"));
 /** tabId を取る工具（マクロでは tab ラベルでの参照が必須。tabId直指定は静的拒否）。 */
 const MACRO_TAB_TOOLS: ReadonlySet<string> = new Set([
@@ -893,6 +934,7 @@ const MACRO_TAB_TOOLS: ReadonlySet<string> = new Set([
   "page_click",
   "page_fill",
   "page_scroll",
+  "page_key",
 ]);
 /** expectを付けられる工具（遷移系の応答は操作前スナップショットのため期待値評価に使わない）。 */
 const MACRO_EXPECT_TOOLS: ReadonlySet<string> = new Set(["read_tab", "page_fill"]);
@@ -939,7 +981,7 @@ const parseMacro = (rawSteps: unknown, config: Config): MacroStep[] => {
     }
     const where = `steps[${i}]`;
     if (!MACRO_STEP_TOOLS.has(raw.call)) {
-      throw new Error(`${where} の call は既存20工具のみ指定できます（実測: ${raw.call}。run_macro は再帰指定できません）`);
+      throw new Error(`${where} の call は既存21工具のみ指定できます（実測: ${raw.call}。run_macro は再帰指定できません）`);
     }
     if (raw.args.tabId !== undefined) {
       throw new Error(`${where} の args に tabId は指定できません（tab ラベルで参照してください）`);

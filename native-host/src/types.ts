@@ -117,6 +117,16 @@ export type FillFieldResult = {
   valueLength: number;
 };
 
+export type PageKey = "Enter" | "Tab" | "Escape" | "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "Home" | "End" | "PageUp" | "PageDown" | "Backspace" | "Delete";
+
+export const PAGE_KEYS: readonly PageKey[] = [
+  "Enter", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+  "Home", "End", "PageUp", "PageDown", "Backspace", "Delete",
+];
+
+export const isPageKey = (value: unknown): value is PageKey =>
+  typeof value === "string" && PAGE_KEYS.some((key) => key === value);
+
 export type Backend = {
   /** addonから通知されたoptional data collection consent。初期値は空（fail-closed）。 */
   getCapabilities: () => DataCollectionCapability[];
@@ -163,6 +173,8 @@ export type Backend = {
   pageFill: (tabId: number, fields: FillField[], sudo: { fill: boolean; urls: string[] }) => Promise<{ tab: TabInfo; fields: FillFieldResult[] }>;
   /** scroll。tab = 実行前採取。scrollY = 実行後のスクロール位置。 */
   pageScroll: (tabId: number, direction: "up" | "down", amount: number) => Promise<{ tab: TabInfo; scrollY: number }>;
+  /** C1: 固定語彙の合成key。modifierとbrowser reserved shortcutは受付ない。 */
+  pageKey: (tabId: number, key: PageKey, times: number) => Promise<{ tab: TabInfo; key: PageKey; times: number }>;
 };
 
 // ---- 形状ガード（as断言の代替。全下流はこれで絞り込んだ型だけを使う） ----

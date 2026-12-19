@@ -20,6 +20,7 @@ var WRITE_CMDS = new Set([
   "page/click",
   "page/fill",
   "page/scroll",
+  "page/key",
 ]);
 
 var WRITE_MODE_GUIDE =
@@ -164,6 +165,25 @@ function requireFetchOrigin(targetUrl, origins) {
   throw new Error(FETCH_ORIGIN_GUIDE);
 }
 
+const PAGE_KEYS = [
+  "Enter", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+  "Home", "End", "PageUp", "PageDown", "Backspace", "Delete",
+];
+
+/** C1: host・addon・in-pageの3段で同じ語彙を強制する。modifier含む未知argは存在自体を拒否。 */
+function requirePageKeyArgs(args) {
+  if (typeof args !== "object" || args === null || Array.isArray(args)) throw new Error("page_key: 引数が不正です");
+  const allowed = new Set(["tabId", "key", "times"]);
+  for (const name of Object.keys(args)) {
+    if (!allowed.has(name)) throw new Error("page_key: modifier・browser reserved shortcut・未知の引数は受付けません: " + name);
+  }
+  if (typeof args.tabId !== "number" || !Number.isInteger(args.tabId)) throw new Error("page_key: tabId は整数で指定してください");
+  if (typeof args.key !== "string" || !PAGE_KEYS.includes(args.key)) throw new Error("page_key: key は固定13語彙で指定してください（F5等のbrowser reserved shortcutは不可）");
+  const times = args.times === undefined ? 1 : args.times;
+  if (typeof times !== "number" || !Number.isInteger(times) || times < 1 || times > 20) throw new Error("page_key: times は1〜20の整数で指定してください");
+  return { tabId: args.tabId, key: args.key, times };
+}
+
 globalThis.rinkaGuards = {
   WRITE_CMDS,
   WRITE_MODE_GUIDE,
@@ -180,4 +200,5 @@ globalThis.rinkaGuards = {
   FETCH_ORIGIN_GUIDE,
   fetchHeaders,
   requireFetchOrigin,
+  requirePageKeyArgs,
 };

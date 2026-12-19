@@ -1,6 +1,6 @@
 # rinka（燐火）
 
-Firefox を [Vibe Work](https://vibe.mistral.ai) の Custom MCP Connector に繋ぐ橋。ツールバーアイコン1つで **OFF / READ / WRITE の3状態を循環切替**（OFF→READ→WRITE→OFF）し、AIから自分のブラウザへの読み取り・操作を状態で制御する。READ（バッジON・琥珀）の間は読み取り10ツール、WRITE（バッジW・赤）の間だけ書き込み10ツールが呼べる。書き込みは即時実行・取り消せず、WRITEは放置で自動的にREADへ落ちる。このほかに、既存20工具の呼び出し列を一括実行するマクロ `run_macro` がある（下記）。
+Firefox を [Vibe Work](https://vibe.mistral.ai) の Custom MCP Connector に繋ぐ橋。ツールバーアイコンで **OFF / READ / WRITE の3状態を循環切替**し、AIからブラウザへの読み取り・操作を状態で制御する。READは読み取り10工具、WRITEは書き込み11工具。書込みは即時実行・取消し不可で、放置するとREADへ自動で戻る。既存21工具を連続実行するマクロ `run_macro` もある（下記）。
 
 ## 特長
 
@@ -26,7 +26,7 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 - READ→WRITEはプロセスを増やさない状態切替。アドオンが `{t:"mode", v:"write"}` をhostへ通知し、対象ガードを初期化（WRITE突入時のアクティブタブ1枚のみ書込み可に・突入時のoriginを記録して固定）して、タイマーを開始する。WRITE→READはタイマー（`RINKA_WRITE_TIMEOUT_SECONDS`、既定1800秒・書込みcmd毎にリセット）で自動落下。
 - ページ読み取りは innerText（依存ゼロ・SPA対応）。
 
-## ツール21本（読み取り10＋書き込み10＋マクロ1）
+## ツール22本（読み取り10＋書き込み11＋マクロ1）
 
 ### 読み取り（READ/WRITE両状態で可）
 
@@ -56,14 +56,15 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 | `page_click` | CSSセレクタ（一意ヒット必須）または座標でクリック |
 | `page_fill` | フォーム一括入力（input/textarea/select/contenteditable・1〜20欄・全欄事前検査で1欄不合格なら全欄不実行）。optional同意はB2参照 |
 | `page_scroll` | 主フレームをスクロール（up/down・1〜10000px） |
+| `page_key` | 固定13語彙のkeyをactiveElementへ1〜20回合成。modifier・F5・任意JS/文字列は拒否。`isTrusted:false`で送信/編集/既定動作は保証外 |
 
 ### マクロ（受付は両状態で可・実行はステップ毎のガードに従う）
 
 | ツール | 内容 |
 | --- | --- |
-| `run_macro` | 既存20工具の呼び出し列をhost内で連続実行（ステップ1〜20・`dryRun` 既定true） |
+| `run_macro` | 既存21工具の呼び出し列をhost内で連続実行（ステップ1〜20・`dryRun` 既定true） |
 
-- **データであってコードでない**: ステップの `call` は既知20工具名のみ（`run_macro` 自身の再帰は静的拒否）。マクロは新しい能力を足さない（`page_evaluate` は作らない）
+- **データであってコードでない**: ステップの `call` は既知21工具名のみ（`run_macro` 自身の再帰は静的拒否）。マクロは新しい能力を足さない（`page_evaluate` は作らない）
 - **ラベル参照**: タブは `open_tab` ステップが束縛したラベル（`"tab": "t1"`）でのみ参照でき、`args` への `tabId` 直指定は受付拒否。書込み先は常にこのマクロで開いた自開タブに閉じる
 - **受付時の静的検査**: ラベルの束縛順序・期待値の語彙・各ステップ引数を、実行前に全部検査する。`dryRun` 既定trueはこの検査のみ（実行は `dryRun:false` を明示）
 - **実行は既存経路**: modeガード・対象ガード・固定リミッタ・B2強制・監査はステップ毎に作動する（READ時の書込みはそのステップで停止）
@@ -94,7 +95,7 @@ READ工具 `fetch_url` にも対象ガードと同型のorigin限定がある: �
 
 ## 既知の限界
 
-- `page_click` / `page_fill` は**合成イベント**（`isTrusted:false`）。bot検査するサイトは動かないことがある
+- `page_click` / `page_fill` / `page_key` は**合成イベント**（`isTrusted:false`）。bot検査するサイトは動かないことがある
 - `go_back` / `go_forward` の遷移先は事前検証不能（session history APIが無いため）
 - ページ側ハンドラが入力途中でフォームを送信する場合、`page_fill` はそれを止められない
 - `page_fill` のcontenteditable投入は `document.execCommand` を使う（信頼イベントとして `beforeinput`/`input` を発火し、ProseMirror 等のリッチエディタに拾われる）。`execCommand` が `false` を返す環境ではフォールバック（全選択→`textContent` 直接置換→`beforeinput`/`input` 合成）に切り替わる
@@ -230,7 +231,7 @@ Origin許可リスト（Vibe Workウェブ版対応）: http層はOriginが loca
 実環境の疎通・観察点を1コマンドで回す（要 curl + jq）:
 
 ```sh
-bash tools/field-test.sh              # initialize → 21ツール → 401 → 撮影 → 30秒放置 → 監査
+bash tools/field-test.sh              # initialize → 22ツール → 401 → 撮影 → 30秒放置 → 監査
                                        # → READ時書込み拒否 → 対話: WRITEへ → 書込み10本往復
                                        # ＋対象ガード → OFF確認
 SKIP_IDLE=1 bash tools/field-test.sh   # 30秒放置（event page観察）を飛ばす
@@ -274,7 +275,7 @@ hostとportは `RINKA_HOST` / `RINKA_PORT` に従う（既定 `127.0.0.1:8765`�
 | --- | --- | --- |
 | L1 host到達 | ローカル `http://$RINKA_HOST:$RINKA_PORT/mcp` にHTTP応答があるか | hostプロセスがいない（トグルOFF/未spawn） |
 | L2 トークン | 正トークン＋許可Originで `ping` → 200 | トークン不一致（再生成後のspawnし直し忘れ等） |
-| L3 handshake | `initialize` 応答の serverInfo ＋ `tools/list` の件数（21本） | MCP層の異常（応答があればほぼ正常） |
+| L3 handshake | `initialize` 応答の serverInfo ＋ `tools/list` の件数（22本） | MCP層の異常（応答があればほぼ正常） |
 | L4 funnel/証明書 | funnel URLへの到達 ＋ `*.ts.net` の証明書残日数（Let's Encrypt 90日・14日未満は要注意） | funnel閉鎖/証明書更新トラブル |
 | L5 Vibe Work側 | 目視チェックリスト（会話ページ再読込＋再承認・登録URL/Bearer・list_connector_tools件数・トグルOFF→ON） | server側セッション喪失（0 tools の既知事例あり） |
 

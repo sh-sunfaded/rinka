@@ -15,7 +15,7 @@
 import { fromAddonError, makeError } from "./errors.ts";
 import { normalizeCapabilities } from "./capabilities.ts";
 import { isFillFieldResult, isHistoryRow, isProbeElement, isRecord, isSelectInfo, isTabInfo, isTableInfo } from "./types.ts";
-import type { Backend, BackendMode, DataCollectionCapability, FetchUrlResult, FillField, FillFieldResult, HistoryRow, HttpHeader, ProbeElement, SelectInfo, StorageValue, TabInfo, TableInfo } from "./types.ts";
+import type { Backend, BackendMode, DataCollectionCapability, FetchUrlResult, FillField, FillFieldResult, HistoryRow, HttpHeader, PageKey, ProbeElement, SelectInfo, StorageValue, TabInfo, TableInfo } from "./types.ts";
 
 export const BACKEND_CALL_TIMEOUT_MS = 15000;
 
@@ -258,6 +258,14 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
       const r = await callRecord("page/scroll", { tabId, direction, amount }, "rinka: fail-closed（スクロールできません）");
       if (!isTabInfo(r.tab)) throw new Error("rinka: fail-closed（タブ情報が不正です）");
       return { tab: r.tab, scrollY: typeof r.scrollY === "number" ? r.scrollY : 0 };
+    },
+
+    pageKey: async (tabId: number, key: PageKey, times: number): Promise<{ tab: TabInfo; key: PageKey; times: number }> => {
+      const r = await callRecord("page/key", { tabId, key, times }, "rinka: fail-closed（キーを合成できません）");
+      if (!isTabInfo(r.tab) || r.tab.tabId !== tabId || r.key !== key || r.times !== times) {
+        throw new Error("rinka: fail-closed（page_keyの応答が要求と一致しません）");
+      }
+      return { tab: r.tab, key, times };
     },
   };
 };

@@ -16,7 +16,7 @@
 # 見る点: initialize / tools/list(21) / list_tabs / 401 / screenshot（活性・非活性・サイズ）/
 #         read_tab wrapper / search_history / event page持続 / READ時書込み拒否 /
 #         v3マクロ（READ静的検査dryRun・READ読み取り実行・READ書込みstep停止・WRITE open→close往復・監査受付1行）/
-#         WRITE書込み10本往復（open→click→back→forward→navigate→reload→scroll→fill→close）/
+#         WRITE書込み往復（open→click→back→forward→navigate→reload→scroll→key→fill→close）/
 #         対象ガード（非活性ユーザータブ拒否）/ 監査write:1+url / OFF＝プロセス消失 / 監査本文なし
 # WRITE自動落ちの観察はRINKA_WRITE_TIMEOUT_SECONDS（既定1800）が絡むためFirefox起動時に
 # 環境変数を与える必要がある。デフォルトでは検証しない（下の注記参照）。
@@ -81,7 +81,7 @@ NAME="$(j "$R" -r '.result.serverInfo.name // empty')"
 R="$(req '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')"
 _JQX_FALLBACK=0
 N="$(j "$R" '.result.tools | length')"
-[[ "$N" == "21" ]] && ok "tools/list: 21ツール（読み取り10＋書込み10＋マクロ1）" || { fail "tools/listが21ツールでない($N)"; head_ "$R"; }
+[[ "$N" == "22" ]] && ok "tools/list: 22ツール（読み取り10＋書込み11＋マクロ1）" || { fail "tools/listが22ツールでない($N)"; head_ "$R"; }
 
 # ---- 3. list_tabs（活性と非活性のIDを採る） ----
 R="$(req '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_tabs","arguments":{}}}')"
@@ -379,6 +379,12 @@ if [[ "$LOADED" == "1" ]]; then
     fi
   fi
 fi
+
+# 12g'. C1 page_key: 固定語彙の合成イベントを1往復（実Firefox観察点）
+R="$(req "{\"jsonrpc\":\"2.0\",\"id\":118,\"method\":\"tools/call\",\"params\":{\"name\":\"page_key\",\"arguments\":{\"tabId\":$SELF_ID,\"key\":\"ArrowDown\",\"times\":1}}}")"
+printf '%s' "$R" | grep -q '"key":"ArrowDown"' && ok "page_key: ArrowDownの合成イベント往復" || { fail "page_keyが失敗"; head_ "$R"; }
+R="$(req "{\"jsonrpc\":\"2.0\",\"id\":119,\"method\":\"tools/call\",\"params\":{\"name\":\"page_key\",\"arguments\":{\"tabId\":$SELF_ID,\"key\":\"F5\"}}}")"
+printf '%s' "$R" | grep -q '"isError":true' && ok "page_key: F5等のreserved keyは拒否" || { fail "page_keyのF5拒否が不在"; head_ "$R"; }
 
 # 12h'. v3: run_macro（WRITE・dryRun:false）: open_tab→close_tab のラベル往復を実行
 #   ※ マクロ内にopen_tab直後のpage_scrollを入れない理由: tabs.create直後は遷移コミット前

@@ -434,3 +434,5 @@ test("B2 background: 同意なしのfetch/fillは実APIへ到達せず、付与�
   assert.equal(env.calls.fetch, 2);
   assert.equal(env.calls.script, 3);
 });
+
+await import("./c1-feature-tests.ts");

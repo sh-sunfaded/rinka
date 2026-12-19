@@ -26,7 +26,7 @@ import { startServer, tokenMatches } from "../native-host/src/http.ts";
 import type { RunningServer } from "../native-host/src/http.ts";
 import { buildXpi, buildExtensionXpi, readCentralDirectory, verifyStored } from "../tools/build-xpi.ts";
 import { isRecord } from "../native-host/src/types.ts";
-import type { Backend, BackendMode, FillField, HttpHeader } from "../native-host/src/types.ts";
+import type { Backend, BackendMode, FillField, HttpHeader, PageKey } from "../native-host/src/types.ts";
 import type { ToolDeps } from "../native-host/src/tools.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -157,6 +157,10 @@ const createFakeBackend = (): Backend & { mode: BackendMode; seen: string[] } =>
     pageScroll: async (tabId: number, direction: "up" | "down", amount: number) => {
       fake.seen.push(`scroll:${tabId}:${direction}:${amount}`);
       return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, scrollY: 600 };
+    },
+    pageKey: async (tabId: number, key: PageKey, times: number) => {
+      fake.seen.push(`key:${tabId}:${key}:${times}`);
+      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, key, times };
     },
   };
   return fake;
@@ -332,8 +336,8 @@ const toolDeps2 = (backend: Backend, cfg: Partial<Config> = {}): ToolDeps => {
   return { config: testConfig(cfg), audit: createAudit(join(tmp, "tools-audit.jsonl"), fixedClock), backend, now: () => 0 };
 };
 
-test("tools: 21ツール定義（読み取り10＋書込み10＋マクロ1）", () => {
-  assert.equal(TOOLS.length, 21);
+test("tools: 22ツール定義（読み取り10＋書込み11＋マクロ1）", () => {
+  assert.equal(TOOLS.length, 22);
   assert.deepEqual(
     TOOLS.map((t) => t.name),
     [
@@ -341,7 +345,7 @@ test("tools: 21ツール定義（読み取り10＋書込み10＋マクロ1）", 
       "page_probe", "table_read", "wait_tab", "fetch_url", "read_storage",
       "open_tab", "close_tab", "activate_tab",
       "navigate_tab", "reload_tab", "go_back", "go_forward",
-      "page_click", "page_fill", "page_scroll",
+      "page_click", "page_fill", "page_scroll", "page_key",
       "run_macro",
     ],
   );
@@ -629,7 +633,7 @@ test("tools: fetch_url — READ工具（WRITE工具でない・macroのcallに�
 
 test("tools v2: READ状態の書込みは二次ガードで拒否（WRITE案内）", async () => {
   const deps = toolDeps(); // FakeBackend.mode = "read"
-  for (const name of ["open_tab", "close_tab", "activate_tab", "navigate_tab", "reload_tab", "go_back", "go_forward", "page_click", "page_fill", "page_scroll"]) {
+  for (const name of ["open_tab", "close_tab", "activate_tab", "navigate_tab", "reload_tab", "go_back", "go_forward", "page_click", "page_fill", "page_scroll", "page_key"]) {
     await assert.rejects(callTool(name, { tabId: 7, url: "https://example.invalid/x" }, deps), /WRITE/, `${name}: READでは拒否すべき`);
   }
 });
@@ -777,7 +781,7 @@ test("mcp: ping / tools/list", async () => {
   const l = await handleRpcMessage({ jsonrpc: "2.0", id: 3, method: "tools/list" }, mcpDeps);
   assert.ok(isRpcOk(l));
   assert.ok(l !== null);
-  assert.equal(expectArray(l.result.tools, "tools").length, 21);
+  assert.equal(expectArray(l.result.tools, "tools").length, 22);
 });
 
 test("mcp: 通知はnull（HTTP層が202）", async () => {
@@ -1152,7 +1156,7 @@ test("macro: 静的検査の拒否系（上限・未知call・再帰・tabId直�
   const tooMany: unknown[] = [];
   for (let i = 0; i < 21; i += 1) tooMany.push({ call: "list_tabs", args: {} });
   await assert.rejects(callTool("run_macro", { steps: tooMany }, deps), /1〜20/, "21件は拒否");
-  await assert.rejects(callTool("run_macro", { steps: [{ call: "page_evaluate", args: {} }] }, deps), /既存20工具のみ/, "未知callは拒否");
+  await assert.rejects(callTool("run_macro", { steps: [{ call: "page_evaluate", args: {} }] }, deps), /既存21工具のみ/, "未知callは拒否");
   await assert.rejects(callTool("run_macro", { steps: [{ call: "run_macro", args: { steps: [] } }] }, deps), /再帰/, "run_macro再帰は拒否");
   await assert.rejects(callTool("run_macro", { steps: [{ call: "read_tab", tab: "t1", args: {} }] }, deps), /未束縛/, "未束縛ラベルは拒否");
   await assert.rejects(callTool("run_macro", { steps: [
@@ -1313,13 +1317,13 @@ const gState = (mode: string, selfTabs: number[], entryId: number | null, entryO
 });
 
 test("guards: API面（純関数群の一括公開・browser API不使用・importなし・決定的）", () => {
-  for (const k of ["WRITE_CMDS", "WRITE_MODE_GUIDE", "TARGET_GUIDE", "ENTRY_ORIGIN_GUIDE", "FETCH_ORIGIN_GUIDE", "msg", "tabInfo", "requireHttpUrl", "requireHttpTab", "guardWrite", "originOf", "requireEntryOrigin", "sudoUrlAllowed", "fetchHeaders", "requireFetchOrigin"]) {
+  for (const k of ["WRITE_CMDS", "WRITE_MODE_GUIDE", "TARGET_GUIDE", "ENTRY_ORIGIN_GUIDE", "FETCH_ORIGIN_GUIDE", "msg", "tabInfo", "requireHttpUrl", "requireHttpTab", "guardWrite", "originOf", "requireEntryOrigin", "sudoUrlAllowed", "fetchHeaders", "requireFetchOrigin", "requirePageKeyArgs"]) {
     assert.ok(k in GUARDS, `rinkaGuardsが ${k} を持つこと`);
   }
   const cmds: unknown = GUARDS.WRITE_CMDS;
   if (!(cmds instanceof Set)) throw fail("WRITE_CMDS");
-  assert.equal(cmds.size, 10, "WRITE_CMDSは10 cmd");
-  assert.ok(cmds.has("page/fill") && cmds.has("tabs/open"));
+  assert.equal(cmds.size, 11, "WRITE_CMDSは11 cmd");
+  assert.ok(cmds.has("page/fill") && cmds.has("tabs/open") && cmds.has("page/key"));
   assert.ok(guardsSrc.includes("globalThis.rinkaGuards"), "globalThisへの一括公開がある");
   assert.ok(!guardsSrc.includes("browser."), "browser APIを触らない純関数のみ");
   assert.ok(!/^import /m.test(guardsSrc), "依存ゼロ（importしない）");

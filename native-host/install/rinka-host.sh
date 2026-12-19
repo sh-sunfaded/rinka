@@ -156,7 +156,7 @@ if [[ "${1:-}" == "diagnose" ]]; then
     fi
     list_body="$(curl -s --max-time 8 -X POST "${authhdr[@]}" -H 'Origin: https://chat.mistral.ai' -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' "$local_url" 2>/dev/null)" || list_body=""
     ntools="$(printf '%s' "$list_body" | grep -o '"name":"' | wc -l || true)"
-    echo "L3 tools/list: ${ntools} 本（21本なら正常）"
+    echo "L3 tools/list: ${ntools} 本（22本なら正常）"
     if [[ "$ntools" -lt 21 ]]; then
       echo "  → host側のツールカタログが減っています（コード異常。応答: ${list_body:-空}）"
       exit 1

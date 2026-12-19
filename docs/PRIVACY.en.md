@@ -2,7 +2,7 @@
 
 This document maps what the Firefox extension, native host, MCP responses, local files, and external connection paths read, where they send it, and where it remains.
 
-The scope is the **current v0.4.7 + A1/B0/B1/B2 implementation** and features planned for v0.5.0. Do not confuse the sections labeled "Current implementation" and "Planned (not implemented)". A planned feature does not mean that rinka currently collects that data.
+The scope is the **current v0.4.7 + A1/B0/B1/B2/C1 implementation** and features planned for v0.5.0. Do not confuse the sections labeled "Current implementation" and "Planned (not implemented)". A planned feature does not mean that rinka currently collects that data.
 
 Japanese: [PRIVACY.ja.md](PRIVACY.ja.md)
 
@@ -29,6 +29,8 @@ The current manifest declares `browsingActivity`, `websiteContent`, and `website
 **B2 enforces optional consent.** `personallyIdentifyingInfo` is the opt-in for all of `page_fill`, because the host cannot reliably determine from a selector alone whether a field is a password field. `authenticationInfo` is the opt-in for case-insensitive `Authorization` headers in `fetch_url` and for `page_fill` on hosts where `RINKA_SUDO_FILL` is enabled. Other fetch headers retain their existing behavior and gain no new toggle in this change.
 
 The `options_ui` page has two checkboxes, both OFF by default. Their change handlers are user gestures that call `browser.permissions.request` / `remove({data_collection: [...]})`. Rinka does not duplicate the state in its own storage; Firefox's permission state is authoritative. The background page rereads `permissions.getAll()` when ready, when permissions change, and immediately before sensitive commands, then sends only capability names to the host. The host starts with no capabilities and enforces `requireCapability` before backend calls. The extension also rechecks immediately before real fetches and fills.
+
+`page_key` is a WRITE tool that dispatches `keydown`/`keyup` for a fixed 13-key vocabulary to `document.activeElement`, 1 to 20 times. Modifiers, browser reserved shortcuts such as F5, arbitrary JavaScript, and arbitrary strings are rejected at the host, addon, and in-page layers. Synthetic events have `isTrusted:false`; even when a page handler runs, form submission, text editing, and browser default actions are not guaranteed. The audit records tab ID, key, count, write flag, and pre-execution URL, never page body text.
 
 Real `run_macro` steps use the same `callTool` path and enforcement. A `dryRun` performs static validation only and collects no data, so it does not require optional consent. Capability checks and audit records do not contain header values or fill values. B2 does not add toggles ahead of implementation for sessionStorage, cookies, IndexedDB, or `fetch_page`.
 
@@ -78,7 +80,7 @@ Data on Vibe Work, Tailscale, a proxy, or `cron_relay` requires that service's c
 
 ## Planned (not implemented)
 
-The following are design inputs for v0.5.0 and later. They are **not implemented in the current v0.4.7 + A1/B0/B1/B2**, and this section does not say that these values are collected now. Every implementing change must update the code, manifest, this document, and `test/distribution-tests.ts` together.
+The following are design inputs for v0.5.0 and later. Only features **not implemented in the current v0.4.7 + A1/B0/B1/B2/C1** are listed, and this section does not say that these values are collected now. Every implementing change must update the code, manifest, this document, and `test/distribution-tests.ts` together.
 
 - **sessionStorage**: Use the same model as the current specified-key `localStorage` read: read only the value for a user-specified key. Do not make enumeration of all keys the default.
 - **Cookies**: Cover only values readable through `document.cookie`. Do not read HttpOnly cookies and do not add the `cookies API` or cookie-related permissions.

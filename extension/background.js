@@ -240,6 +240,31 @@ function scrollFunc(direction, amount) {
   }
 }
 
+/** C1: 任意JS・任意文字列ではなく、固定13 keyのkeydown/keyupだけをactiveElementへ合成する。
+ * KeyboardEventのisTrustedはfalse。page handlerは動いてもform送信・文字編集・browser既定動作を保証しない。
+ */
+function keyFunc(key, times) {
+  try {
+    const allowed = [
+      "Enter", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+      "Home", "End", "PageUp", "PageDown", "Backspace", "Delete",
+    ];
+    if (!allowed.includes(key)) return { ok: false, error: "page_key:固定語彙外のkeyです" };
+    if (typeof times !== "number" || !Number.isInteger(times) || times < 1 || times > 20) {
+      return { ok: false, error: "page_key:timesは1〜20の整数です" };
+    }
+    const element = document.activeElement;
+    if (!element || typeof element.dispatchEvent !== "function") return { ok: false, error: "page_key:activeElementがありません" };
+    for (let i = 0; i < times; i += 1) {
+      element.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      element.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true, cancelable: true }));
+    }
+    return { ok: true, key, times };
+  } catch (e) {
+    return { ok: false, error: e && e.message ? e.message : String(e) };
+  }
+}
+
 // select選択肢の列挙。上限: 8select・各50option・各文字列60字（超分は「…」付きで切る。
 // valueを切ったものはpage_fillのselect事前検査に通り得ないため、長い値は元のselectを絞って使う運用）
 function selectsFunc(selector) {
@@ -684,6 +709,15 @@ async function handleReq(m) {
     rinkaGuards.requireEntryOrigin(args.tabId, tab.url, writeState());
     const r = await runInPage(args.tabId, scrollFunc, [args.direction, args.amount]);
     return { tab: rinkaGuards.tabInfo(tab), scrollY: r.scrollY };
+  }
+  if (cmd === "page/key") {
+    rinkaGuards.guardWrite(cmd, args, writeState());
+    const keyArgs = rinkaGuards.requirePageKeyArgs(args);
+    const tab = await browser.tabs.get(keyArgs.tabId);
+    rinkaGuards.requireHttpTab(tab);
+    rinkaGuards.requireEntryOrigin(keyArgs.tabId, tab.url, writeState());
+    const r = await runInPage(keyArgs.tabId, keyFunc, [keyArgs.key, keyArgs.times]);
+    return { tab: rinkaGuards.tabInfo(tab), key: r.key, times: r.times };
   }
 
   throw new Error(`未知のcmd: ${cmd}`);

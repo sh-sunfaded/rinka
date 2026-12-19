@@ -2,7 +2,7 @@
 
 この文書は、Firefox拡張・native host・MCP応答・ローカルファイル・外部接続経路について、何を読み、どこへ渡し、どこに残すかを対応づける。
 
-対象は **v0.4.7 + A1/B0/B1/B2** の現行実装と、v0.5.0で計画中の機能である。各節の「現在の実装」と「予定（未実装）」を混同しないこと。予定機能を、現在すでに収集しているとは読めない。
+対象は **v0.4.7 + A1/B0/B1/B2/C1** の現行実装と、v0.5.0で計画中の機能である。各節の「現在の実装」と「予定（未実装）」を混同しないこと。予定機能を、現在すでに収集しているとは読めない。
 
 English: [PRIVACY.en.md](PRIVACY.en.md)
 
@@ -14,7 +14,7 @@ English: [PRIVACY.en.md](PRIVACY.en.md)
 | --- | --- | --- | --- | --- |
 | browsing activity | タブID・URL・タイトル、履歴検索語と検索結果、ナビゲーション先 | `list_tabs`、`search_history`、タブ操作時 | native host、MCPを呼んだVibe Work | 監査ログにURL・検索語などが残り得る |
 | website content / activity | ページ本文、select選択肢、要素・表、スクリーンショット、待機条件、fetch応答本文 | 各READ工具と`fetch_url`の実行時 | native host、MCPを呼んだVibe Work | 取得した本文・画像は監査ログへ書かない |
-| フォーム入力と書込み | URL、selector、クリック対象、`page_fill`の値 | WRITE工具の実行時 | Firefoxの対象ページ、結果はVibe Workへ | 値そのものではなくフィールド数と値のバイト長を記録 |
+| フォーム入力と書込み | URL、selector、クリック対象、`page_fill`の値、`page_key`のkeyと回数 | WRITE工具の実行時 | Firefoxの対象ページ、結果はVibe Workへ | fill値そのものではなくフィールド数と値のバイト長、keyと回数を記録 |
 | storage | 現在は指定キーの`localStorage`値1件だけ | `read_storage`の実行時 | native host、MCPを呼んだVibe Work | 値は記録せず、タブIDとキー名を記録 |
 | fetchヘッダーとcookie | `Authorization`を含む任意header、ブラウザが`credentials: "include"`で送るcookie | `fetch_url`、およびREADのfetch fallback時 | 指定した対象origin | header値は記録せず、名前とバイト長を記録 |
 | マクロ | 現在は`run_macro`リクエストに含めるinline steps | 実行・dryRun時 | native host、各stepの結果はVibe Workへ | 名前・ステップ数・dryRunだけを記録し、steps本文は記録しない |
@@ -29,6 +29,8 @@ English: [PRIVACY.en.md](PRIVACY.en.md)
 **B2でoptional同意の強制を実装済みである。** `personallyIdentifyingInfo`は`page_fill`全体を既定OFFにする同意として扱う。hostがselectorだけからpassword欄を確実に判定できないため、fail-closedでfill全体を対象にする。`authenticationInfo`は、`fetch_url`のcase-insensitiveな`Authorization` headerと、`RINKA_SUDO_FILL`有効hostの`page_fill`を既定OFFにする同意として扱う。他のfetch headerは従来どおりで、この変更では新たなtoggleを追加しない。
 
 `options_ui`の`options.html`は2つのcheckboxを持ち、変更というuser gestureから`browser.permissions.request` / `remove({data_collection: [...]})`を呼ぶ。独自storageは使わず、Firefoxのpermission状態を正本にする。backgroundはready時・permission変更時・機微cmd実行直前に`permissions.getAll()`を再読し、hostへcapability名だけを通知する。hostは初期値を空にし、backend呼出し前に`requireCapability`で強制する。addonも実fetch・fillの直前で再検査する。
+
+`page_key`は固定13語彙の`keydown`/`keyup`を`document.activeElement`へ1〜20回合成するWRITE工具である。modifier・F5等のbrowser reserved shortcut・任意JS/任意文字列はhost・addon・in-pageの3段で拒否する。合成イベントは`isTrusted:false`で、ページ側handlerが動いてもform送信・文字編集・browser既定動作を保証しない。監査にはtab ID・key・回数・write・実行前URLを記録し、ページ本文は記録しない。
 
 `run_macro`の実stepも同じ`callTool`経由で強制する。`dryRun`は静的検査だけでデータを収集しないため、optional同意を要求しない。capability検査・監査へheader値やfill値を書かない。sessionStorage・cookie・IndexedDB・`fetch_page`にはtoggleを先行追加しない。
 
@@ -78,7 +80,7 @@ Vibe Work、Tailscale、proxy、`cron_relay`側のデータは、各サービス
 
 ## 予定（未実装）
 
-以下はv0.5.0以降の設計入力である。**現在のv0.4.7 + A1/B0/B1/B2では未実装**であり、現時点でこれらの値を収集しているという説明ではない。実装する変更では、コード・manifest・この文書・`test/distribution-tests.ts`を同じ変更で更新する。
+以下はv0.5.0以降の設計入力である。**現在のv0.4.7 + A1/B0/B1/B2/C1では未実装**の機能だけを列挙しており、現時点でこれらの値を収集しているという説明ではない。実装する変更では、コード・manifest・この文書・`test/distribution-tests.ts`を同じ変更で更新する。
 
 - **sessionStorage**: 現在の指定キーの`localStorage`と同じく、利用者が指定したキーの値だけをREADする設計とする。キー一覧の全面取得を既定にしない。
 - **cookie**: `document.cookie`で読める値だけを対象とする。HttpOnly cookieは読まず、`cookies API`もcookie関連permissionも追加しない。
