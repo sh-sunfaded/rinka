@@ -205,7 +205,7 @@ Origin許可リスト（Vibe Workウェブ版対応）: http層はOriginが loca
    ```
    生成したxpiを AMO の Developer Hub（addons.mozilla.org/developers）で「Submit a New Add-on」から自己配布（unlisted）として提出し、返ってくるMozilla署名済みxpiをダウンロードする。web-extは使わない（依存ゼロを維持）。署名済みxpiはFirefoxへドラッグ＆ドロップ（または about:addons の歯車から「ファイルからアドオンをインストール」）で恒久installし、about:addons → rinka → 「権限」で「すべてのウェブサイトのデータへのアクセス」を許可する（恒久install直後の1回だけ）。
 
-   なおFirefox 140以降ではinstall時にデータ収集の同意も出る: rinkaはページ情報（URL・本文・スクリーンショット）をブラウザ外のnative hostへ渡すため、manifestの `data_collection_permissions` に `browsingActivity` と `websiteContent` を申告してある（2025-11以降の新規拡張はこの申告が検証必須。ページデータは自機から出ないが、Mozillaの定義は「アドオンかローカルブラウザの外へ扱われるデータ」まで収集と数えるため「none」にはできない）。
+   Firefox 140以降ではinstall時にデータ収集の同意も出る。manifestの `data_collection_permissions` には `browsingActivity` と `websiteContent` を申告済み（native hostへ渡すデータもMozillaの収集定義に含まれるため）。FunnelやHTTPS proxy経由ではURL・本文・スクリーンショット等が自機から外部へ送信される。詳細は [JA](docs/PRIVACY.ja.md) / [EN](docs/PRIVACY.en.md) を参照。
 
 2. **rinka.jsonを登録し直す**（拡張IDを `rinka@example.invalid` からGUIDへ変更したため、旧rinka.jsonのままではFirefoxが接続を弾く）
    ```sh
@@ -281,6 +281,7 @@ L1〜L4が緑で繋がらない場合、第一容疑は **L5（Vibe Work側の�
 ```sh
 node --experimental-strip-types --no-warnings test/run-tests.ts      # 既存110テスト（node:test / node:assert）
 node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別suite（A1構造化error）
+node --experimental-strip-types --no-warnings test/distribution-tests.ts  # B0 privacy文書とmanifestの一致検査
 bash tools/ts-style-check.sh                                         # 構文規約のgrep機械検査。exit 0 = 規約どおり
 ```
 

@@ -1,0 +1,89 @@
+# rinka プライバシーとデータ棚卸し
+
+この文書は、Firefox拡張・native host・MCP応答・ローカルファイル・外部接続経路について、何を読み、どこへ渡し、どこに残すかを対応づける。
+
+対象は **v0.4.7 + A1** の現行実装と、v0.5.0で計画中の機能である。各節の「現在の実装」と「予定（未実装）」を混同しないこと。予定機能を、現在すでに収集しているとは読めない。
+
+English: [PRIVACY.en.md](PRIVACY.en.md)
+
+## 現在の実装
+
+### データ棚卸し
+
+| データ | 具体例 | 読む・送る時点 | 主な送信先 | ローカルへの残り方 |
+| --- | --- | --- | --- | --- |
+| browsing activity | タブID・URL・タイトル、履歴検索語と検索結果、ナビゲーション先 | `list_tabs`、`search_history`、タブ操作時 | native host、MCPを呼んだVibe Work | 監査ログにURL・検索語などが残り得る |
+| website content / activity | ページ本文、select選択肢、要素・表、スクリーンショット、待機条件、fetch応答本文 | 各READ工具と`fetch_url`の実行時 | native host、MCPを呼んだVibe Work | 取得した本文・画像は監査ログへ書かない |
+| フォーム入力と書込み | URL、selector、クリック対象、`page_fill`の値 | WRITE工具の実行時 | Firefoxの対象ページ、結果はVibe Workへ | 値そのものではなくフィールド数と値のバイト長を記録 |
+| storage | 現在は指定キーの`localStorage`値1件だけ | `read_storage`の実行時 | native host、MCPを呼んだVibe Work | 値は記録せず、タブIDとキー名を記録 |
+| fetchヘッダーとcookie | `Authorization`を含む任意header、ブラウザが`credentials: "include"`で送るcookie | `fetch_url`、およびREADのfetch fallback時 | 指定した対象origin | header値は記録せず、名前とバイト長を記録 |
+| マクロ | 現在は`run_macro`リクエストに含めるinline steps | 実行・dryRun時 | native host、各stepの結果はVibe Workへ | 名前・ステップ数・dryRunだけを記録し、steps本文は記録しない |
+| ローカルファイルと設定 | Bearer token、環境変数、native messaging登録、監査ログ | host起動・工具実行時 | tokenはMCP認証に使用 | 下の「保存と削除」を参照 |
+
+`fetch_url`のheader値は、Vibe Workからの引数としてnative hostとFirefox拡張も経由し、指定した対象originへ送る。cookieはFirefoxがcookie設定に従って対象originへ付与し得る。fetch応答本文はMCP結果としてVibe Workへ戻る。
+
+`websiteContent`には、URLだけではなくページ由来の本文・要素・画像・storage値が含まれる。`browsingActivity`には、タブや履歴に関する操作情報が含まれる。現行manifestの`data_collection_permissions.required`は、この2カテゴリの`browsingActivity`と`websiteContent`である。
+
+### ブラウザ外へ渡る流れ
+
+1. Firefox拡張は、要求されたタブ情報・ページデータ・操作結果をnative hostへ渡す。
+2. native hostは`POST /mcp`のMCP応答を作る。既定URLは`http://127.0.0.1:8765/mcp`で、Bearer tokenとOrigin検査を使う。
+3. Vibe Workが工具を呼ぶと、引数と結果がVibe Workへ届く。これにはURL、ページ本文、スクリーンショット、履歴結果、storage値が含まれ得る。
+4. Vibe Workウェブ版からFunnelやproxy経由で接続する場合、これらのページデータは**自機から外部へ送信**される。ローカルのnative hostへ渡した時点で処理は終わらない。
+
+### 監査ログの境界
+
+既定の監査ログは`~/.config/rinka/audit.jsonl`である。ツールがページから取得した本文・スクリーンショット・storage値・`page_fill`の値・fetch header値は記録しない設計である。
+
+ただし、引数として渡されたURL、履歴検索語、selector、`wait_tab`の`textContains`などは記録され得る。文字列は200字で切り、書込み系には実行前URLを付ける。したがって「監査ログにページ由来の文字列が一切入らない」とは言えない。
+
+## 外部接続経路
+
+### Tailscale Funnel（リモート接続の推奨経路）
+
+`tailscale funnel --bg 8765`を使うと、Vibe Workウェブ版からのMCPリクエストがTailscale経由で自機のhostへ届く。Bearer tokenを含むリクエスト引数は外部から自機へ届き、ページデータを含む工具結果は逆方向に流れて自機から外部へ送信される。
+
+Funnelを閉じればこの経路は使えなくなる。TailscaleとVibe Work側の接続metadata・内容の保持期間は、このrepoでは制御できない。各サービスの設定と削除手段を確認すること。
+
+### 汎用HTTPS proxy
+
+Funnelを使わない汎用HTTPS proxyも、利用者が明示的に設定した場合の経路である。TLSとBearer認証を必須とし、運営者へ、Bearer token・ページ本文・header値をaccess logへ残さない契約と設定を確認してから使うこと。
+
+このrepoはproxy側のログ設定を検査も削除もできない。「HTTPSだから内容が残らない」とは考えないこと。
+
+### cron_relay
+
+`cron_relay`はconnector登録を維持するための選択肢であり、ページデータの上流到達経路の代替ではない。登録維持だけに使い、工具結果の送信経路を兼ねない構成を基本とする。登録にBearer tokenを渡す設定なら、そのrelayにもtokenが届くことを利用者が確認すること。
+
+## 保存と削除
+
+| 対象 | 既定場所と保護 | 保持・削除 |
+| --- | --- | --- |
+| Bearer token | `~/.config/rinka/token`。ファイルは0600相当の権限を要求。環境変数や`RINKA_TOKEN_PATH`で変更可能 | host停止後にファイルを削除し、tokenを再生成すれば旧tokenを無効化できる。環境変数に置いた場合はその環境からも削除 |
+| 監査ログ | `~/.config/rinka/audit.jsonl`。新規作成時は0600 | 64KB（65,536バイト）に達すると`.1`へローテーションし、世代は1つ。`RINKA_AUDIT_PATH`で変更可能。host停止後に本体と`.1`を削除 |
+| Native messaging登録 | Firefoxが拡張とhostを接続するための登録ファイルとhost launcher | アンインストール時は登録ファイルとlauncherも削除 |
+| 保存マクロ | 現在は作らない。inline stepsは永続保存せず、リクエストと実行時メモリで扱う | 将来の`~/.config/rinka/macros.json`は下の予定節を参照 |
+
+ローテーションやファイル削除は、バックアップ、Copy-on-Write filesystem、SSDの残存データまで確実に消去することを保証しない。Firefox側の履歴・cookie・site dataはrinkaの監査ログとは別で、Firefoxの設定から管理する。
+
+Vibe Work、Tailscale、proxy、`cron_relay`側のデータは、各サービスのconnector削除・セッション削除・ログ削除手段で管理する。ローカルファイルを消しても、すでに送信済みの遠隔側データまで消えるとは限らない。
+
+## 予定（未実装）
+
+以下はv0.5.0以降の設計入力である。**現在のv0.4.7 + A1では未実装**であり、現時点でこれらの値を収集しているという説明ではない。実装する変更では、コード・manifest・この文書・`test/distribution-tests.ts`を同じ変更で更新する。
+
+- **sessionStorage**: 現在の指定キーの`localStorage`と同じく、利用者が指定したキーの値だけをREADする設計とする。キー一覧の全面取得を既定にしない。
+- **cookie**: `document.cookie`で読める値だけを対象とする。HttpOnly cookieは読まず、`cookies API`もcookie関連permissionも追加しない。
+- **IndexedDB**: 利用者が指定したDB・store・keyの1件だけをREADする。不存在DBを新規作成せず、全storeの走査を既定にしない。
+- **保存マクロ**: `~/.config/rinka/macros.json`を0600のローカルplaintextで保存する案である。fill値やtokenが入り得るため、保存・一覧・実行時のMCP送信・削除を実装前に明示する。現在このファイルは作らない。
+- **Options / capability**: 追加の読み取り能力はopt-inと権限表示で導入する。既定で新しいデータカテゴリを収集しない。
+
+AMOのdata collection taxonomyについて、required/optionalの最終classificationは**B1**で決定する。B0の時点では現行の2項目を変えず、予定機能を実装済みの収集項目へ先行記載しない。
+
+## 利用者の制御
+
+- ツールバーアイコンでOFFへすれば、拡張はnative hostを停止する。
+- READ/WRITEを分け、WRITEでは対象origin・sudo allowlist・自動落下を併用する。
+- Firefoxのhost permissionと、各工具へ渡すURL・キー・headerを必要最小限にする。
+- リモート接続を使わないならFunnelとproxyを閉じ、`127.0.0.1`のローカル接続だけにする。
+- 不要になったtoken、監査ログ、保存マクロ、connector登録を上の手順で削除する。

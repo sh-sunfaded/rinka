@@ -1,0 +1,89 @@
+# rinka privacy and data inventory
+
+This document maps what the Firefox extension, native host, MCP responses, local files, and external connection paths read, where they send it, and where it remains.
+
+The scope is the **current v0.4.7 + A1 implementation** and features planned for v0.5.0. Do not confuse the sections labeled "Current implementation" and "Planned (not implemented)". A planned feature does not mean that rinka currently collects that data.
+
+Japanese: [PRIVACY.ja.md](PRIVACY.ja.md)
+
+## Current implementation
+
+### Data inventory
+
+| Data | Examples | When it is read or sent | Main recipients | Local retention |
+| --- | --- | --- | --- | --- |
+| Browsing activity | Tab IDs, URLs, titles, history queries and results, navigation destinations | `list_tabs`, `search_history`, and tab operations | Native host and the Vibe Work client calling MCP | URLs and queries can remain in the audit log |
+| Website content / activity | Page text, select options, elements, tables, screenshots, wait conditions, fetch response bodies | READ tools and `fetch_url` | Native host and the Vibe Work client calling MCP | Collected text and images are not written to the audit log |
+| Form input and writes | URLs, selectors, click targets, `page_fill` values | WRITE tool execution | The target page in Firefox, with results returned to Vibe Work | Field counts and value byte lengths, not the values themselves |
+| Storage | Currently one `localStorage` value for a specified key only | `read_storage` execution | Native host and the Vibe Work client calling MCP | The tab ID and key name, not the value |
+| Fetch headers and cookies | Arbitrary headers including `Authorization`, and cookies sent by the browser with `credentials: "include"` | `fetch_url` and the READ fetch fallback | The specified target origin | Header names and byte lengths, not header values |
+| Macros | Currently inline steps supplied in a `run_macro` request | Execution or dry run | Native host; each step result goes to Vibe Work | Name, step count, and dryRun only, not the step bodies |
+| Local files and configuration | Bearer token, environment variables, native messaging registration, audit log | Host startup and tool execution | The token is used for MCP authentication | See "Retention and deletion" |
+
+For `fetch_url`, header values arrive as Vibe Work arguments, pass through the native host and Firefox extension, and are sent to the specified target origin. Firefox can attach cookies to the target request according to its cookie settings. The fetch response body returns to Vibe Work in the MCP result.
+
+`websiteContent` includes page-derived text, elements, images, and storage values, not only URLs. `browsingActivity` includes tab and history operation data. The current manifest declares exactly these two categories, `browsingActivity` and `websiteContent`, in `data_collection_permissions.required`.
+
+### Flows outside the browser
+
+1. The Firefox extension passes requested tab data, page data, and operation results to the native host.
+2. The native host creates `POST /mcp` MCP responses. The default URL is `http://127.0.0.1:8765/mcp`, protected by a Bearer token and Origin checks.
+3. When Vibe Work calls a tool, its arguments and results reach Vibe Work. These can include URLs, page text, screenshots, history results, and storage values.
+4. When the Vibe Work web client connects through Funnel or a proxy, this page data **leaves this machine** for an external service. Passing data to the local native host is not the end of the flow.
+
+### Audit log boundary
+
+The default audit log is `~/.config/rinka/audit.jsonl`. The design does not record page text collected by a tool, screenshots, storage values, `page_fill` values, or fetch header values.
+
+However, arguments can be recorded, including URLs, history queries, selectors, and `wait_tab` `textContains` values. Strings are truncated to 200 characters, and write operations include the URL captured before execution. Therefore, do not claim that no page-derived string can ever appear in the audit log.
+
+## External connection paths
+
+### Tailscale Funnel (recommended remote path)
+
+`tailscale funnel --bg 8765` lets the Vibe Work web client reach the local host through Tailscale. Request arguments, including the Bearer token, travel from the external client to this machine. Tool results, including page data, flow in the reverse direction and leave this machine for the external client.
+
+Closing Funnel disables this path. This repository cannot control how long Tailscale or Vibe Work retains connection metadata or content. Check each service's settings and deletion controls.
+
+### Generic HTTPS proxy
+
+A generic HTTPS proxy is another path only when the user explicitly configures one. Require TLS and Bearer authentication, and confirm with the operator that Bearer tokens, page text, and header values will not be retained in access logs before using it.
+
+This repository can neither inspect nor delete proxy-side logs. HTTPS alone does not mean that content is not retained.
+
+### cron_relay
+
+`cron_relay` is an option for maintaining connector registration. It is not a substitute upstream path for page data. Keep it limited to registration maintenance rather than also using it for tool results. If the registration configuration gives it the Bearer token, confirm that the relay receives that token.
+
+## Retention and deletion
+
+| Item | Default location and protection | Retention and deletion |
+| --- | --- | --- |
+| Bearer token | `~/.config/rinka/token`. The file must have 0600-equivalent permissions. Environment variables and `RINKA_TOKEN_PATH` can change this | Stop the host, delete the file, and regenerate the token to invalidate the old one. Also remove it from any environment where it was placed |
+| Audit log | `~/.config/rinka/audit.jsonl`. New files are created as 0600 | At 64KB (65,536 bytes), it rotates to `.1` and keeps one generation. `RINKA_AUDIT_PATH` can change the path. Stop the host, then delete the main file and `.1` |
+| Native messaging registration | Registration file and host launcher that connect Firefox to the host | Remove the registration file and launcher when uninstalling |
+| Saved macros | Not created currently. Inline steps are not persisted; they exist in the request and runtime memory | See the planned `~/.config/rinka/macros.json` below |
+
+Rotation and file deletion do not guarantee secure erasure from backups, Copy-on-Write filesystems, or SSD residual data. Firefox history, cookies, and site data are separate from the rinka audit log and are managed through Firefox settings.
+
+Data on Vibe Work, Tailscale, a proxy, or `cron_relay` requires that service's connector, session, and log deletion controls. Deleting local files does not necessarily delete data already sent to a remote service.
+
+## Planned (not implemented)
+
+The following are design inputs for v0.5.0 and later. They are **not implemented in the current v0.4.7 + A1**, and this section does not say that these values are collected now. Every implementing change must update the code, manifest, this document, and `test/distribution-tests.ts` together.
+
+- **sessionStorage**: Use the same model as the current specified-key `localStorage` read: read only the value for a user-specified key. Do not make enumeration of all keys the default.
+- **Cookies**: Cover only values readable through `document.cookie`. Do not read HttpOnly cookies and do not add the `cookies API` or cookie-related permissions.
+- **IndexedDB**: Read one record for a user-specified database, store, and key. Do not create a missing database and do not make scanning every store the default.
+- **Saved macros**: The proposal is local plaintext in `~/.config/rinka/macros.json` with mode 0600. Fill values and tokens can be present, so storage, listing, MCP transmission during use, and deletion must be explicit before implementation. This file is not created currently.
+- **Options / capability**: Introduce additional read capabilities through opt-in and visible permissions. Do not collect a new data category by default.
+
+The final required/optional classification for the AMO data collection taxonomy remains **B1**. B0 keeps the current two declarations unchanged and does not list planned features early as implemented collection categories.
+
+## User controls
+
+- Switch the toolbar icon to OFF to stop the extension's native host.
+- Separate READ and WRITE, and combine WRITE with target-origin checks, the sudo allowlist, and automatic fallback.
+- Minimize Firefox host permissions and the URLs, keys, and headers passed to each tool.
+- To avoid remote connections, close Funnel and proxies and use only the `127.0.0.1` local connection.
+- Delete unneeded tokens, audit logs, saved macros, and connector registrations using the steps above.
