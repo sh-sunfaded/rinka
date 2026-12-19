@@ -2,7 +2,7 @@
 
 This document maps what the Firefox extension, native host, MCP responses, local files, and external connection paths read, where they send it, and where it remains.
 
-The scope is the **current v0.4.7 + A1/B0/B1 implementation** and features planned for v0.5.0. Do not confuse the sections labeled "Current implementation" and "Planned (not implemented)". A planned feature does not mean that rinka currently collects that data.
+The scope is the **current v0.4.7 + A1/B0/B1/B2 implementation** and features planned for v0.5.0. Do not confuse the sections labeled "Current implementation" and "Planned (not implemented)". A planned feature does not mean that rinka currently collects that data.
 
 Japanese: [PRIVACY.ja.md](PRIVACY.ja.md)
 
@@ -26,9 +26,11 @@ For `fetch_url`, header values arrive as Vibe Work arguments, pass through the n
 
 The current manifest declares `browsingActivity`, `websiteContent`, and `websiteActivity` in `data_collection_permissions.required`, and `personallyIdentifyingInfo` and `authenticationInfo` in `optional`. The former optional category can cover personal data in page text. The latter can cover Authorization headers, passwords, and tokens. Because rinka sends no telemetry, crash reports, or product improvement metrics, it does not declare the technical and interaction metrics category. Structured errors returned directly in response to a tool call are not telemetry.
 
-**B1 finalizes the declarations and options-page guidance only. Enforcement of optional consent remains B2.** The current `fetch_url` can send an Authorization header supplied by the caller, and `page_fill` can handle passwords or other authentication information. Until B2 makes corresponding features default OFF, requests `browser.permissions.request({data_collection: [...]})` from a user gesture, and enforces the capability in the native host with `requireCapability`, an optional declaration must not be treated as consent or access control already in place.
+**B2 enforces optional consent.** `personallyIdentifyingInfo` is the opt-in for all of `page_fill`, because the host cannot reliably determine from a selector alone whether a field is a password field. `authenticationInfo` is the opt-in for case-insensitive `Authorization` headers in `fetch_url` and for `page_fill` on hosts where `RINKA_SUDO_FILL` is enabled. Other fetch headers retain their existing behavior and gain no new toggle in this change.
 
-The `options_ui` registered in B1 points to `options.html`, a static page containing the declarations, this not-yet-enforced boundary, and links to the JA/EN privacy documents. It has no script and sends or stores no settings. Capability toggles and host-side enforcement remain in B2.
+The `options_ui` page has two checkboxes, both OFF by default. Their change handlers are user gestures that call `browser.permissions.request` / `remove({data_collection: [...]})`. Rinka does not duplicate the state in its own storage; Firefox's permission state is authoritative. The background page rereads `permissions.getAll()` when ready, when permissions change, and immediately before sensitive commands, then sends only capability names to the host. The host starts with no capabilities and enforces `requireCapability` before backend calls. The extension also rechecks immediately before real fetches and fills.
+
+Real `run_macro` steps use the same `callTool` path and enforcement. A `dryRun` performs static validation only and collects no data, so it does not require optional consent. Capability checks and audit records do not contain header values or fill values. B2 does not add toggles ahead of implementation for sessionStorage, cookies, IndexedDB, or `fetch_page`.
 
 ### Flows outside the browser
 
@@ -76,20 +78,19 @@ Data on Vibe Work, Tailscale, a proxy, or `cron_relay` requires that service's c
 
 ## Planned (not implemented)
 
-The following are design inputs for v0.5.0 and later. They are **not implemented in the current v0.4.7 + A1/B0/B1**, and this section does not say that these values are collected now. Every implementing change must update the code, manifest, this document, and `test/distribution-tests.ts` together.
+The following are design inputs for v0.5.0 and later. They are **not implemented in the current v0.4.7 + A1/B0/B1/B2**, and this section does not say that these values are collected now. Every implementing change must update the code, manifest, this document, and `test/distribution-tests.ts` together.
 
 - **sessionStorage**: Use the same model as the current specified-key `localStorage` read: read only the value for a user-specified key. Do not make enumeration of all keys the default.
 - **Cookies**: Cover only values readable through `document.cookie`. Do not read HttpOnly cookies and do not add the `cookies API` or cookie-related permissions.
 - **IndexedDB**: Read one record for a user-specified database, store, and key. Do not create a missing database and do not make scanning every store the default.
 - **Saved macros**: The proposal is local plaintext in `~/.config/rinka/macros.json` with mode 0600. Fill values and tokens can be present, so storage, listing, MCP transmission during use, and deletion must be explicit before implementation. This file is not created currently.
-- **Options / capability**: Introduce additional read capabilities through opt-in and visible permissions. Do not collect a new data category by default.
-
-B1 finalizes the required/optional classification. **B2** will make corresponding optional features default OFF, request permission from a user gesture with `browser.permissions.request`, and enforce the capability in the native host with `requireCapability`. Only then will this document describe consent and access control as enforced. Planned features are not listed early as implemented collection categories.
+Introduce additional read capabilities through opt-in and visible permissions in the same change. Do not collect a new data category by default. **B2 enforces consent only for the current `page_fill` and `Authorization` header features. It does not add consent toggles ahead of the planned features above.**
 
 ## User controls
 
 - Switch the toolbar icon to OFF to stop the extension's native host.
 - Separate READ and WRITE, and combine WRITE with target-origin checks, the sudo allowlist, and automatic fallback.
 - Minimize Firefox host permissions and the URLs, keys, and headers passed to each tool.
+- On the Options page, enable only the optional consent needed for the `page_fill` or `Authorization` header features you use, and switch it off when no longer needed. Both are OFF by default.
 - To avoid remote connections, close Funnel and proxies and use only the `127.0.0.1` local connection.
 - Delete unneeded tokens, audit logs, saved macros, and connector registrations using the steps above.

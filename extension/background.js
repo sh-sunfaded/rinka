@@ -15,6 +15,7 @@
  *   addon→host: {t:"resp", id, ok:bool, result|error, errorCode?, rawCause?}
  *               （大容量もこの1形。host側の32MBフレーム上限が防衛）
  *               / {t:"mode", v:"read"|"write"}
+ *               / {t:"capabilities", dataCollection:[...]}（B2: Firefoxのoptional同意状態）
  *
  * ガード（仕様書v1.1 §3。純関数は guards.js＝rinkaGuards。Node側テスト対象）:
  *   一次mode  : このファイル。rinkaGuards.WRITE_CMDS は mode==="write" でなければ拒否
@@ -46,6 +47,7 @@
 let port = null; // browser.runtime.Port
 let live = false;
 let mode = "read"; // "read" | "write" — host側modeガードと同一情報のaddon側一次
+let dataCollection = []; // B2: Firefoxのoptional同意。読込失敗時も空＝拒否
 let writeTimeoutSec = 1800; // hostから {t:"cfg"} で上書きされる（RINKA_WRITE_TIMEOUT_SECONDS）
 let writeTimer = null; // WRITE自動落ちタイマー
 let selfTabs = new Set(); // WRITE区間中にrinkaがopen_tabした自開タブ
@@ -61,6 +63,25 @@ let openedTabOrigins = new Map(); // tabId → open/navigate時のargs.urlのori
 /** WRITE系cmdの検査に渡すaddon状態のスナップショット（guards.js純関数は外部状態を触らない）。 */
 function writeState() {
   return { mode, selfTabs, entryActiveTabId, entryActiveTabOrigin };
+}
+
+/** B2: Firefoxの同意状態をhostへ通知する。portが無いOFF間は通知せず、次回readyで再読する。 */
+function sendCapabilities() {
+  if (port) {
+    try { port.postMessage({ t: "capabilities", dataCollection: [...dataCollection] }); } catch { /* host落ち。onDisconnectが後処理する */ }
+  }
+}
+
+async function refreshCapabilities() {
+  dataCollection = await rinkaCapabilities.read(browser.permissions);
+  sendCapabilities();
+  return dataCollection;
+}
+
+/** 機微cmdの実行直前にも再読し、options変更の通知遅延を同意済みへ倒さない。 */
+async function requireDataCollection(capability) {
+  await refreshCapabilities();
+  rinkaCapabilities.require(dataCollection, capability);
 }
 
 /** in-page実行の共通化。scripting拒否だけを構造化し、func自身の検査errorは従来文言のまま返す。 */
@@ -528,6 +549,10 @@ async function handleReq(m) {
     rinkaGuards.requireHttpUrl(args.url);
     const method = args.method === "HEAD" ? "HEAD" : "GET";
     const headers = rinkaGuards.fetchHeaders(args.headers);
+    // B2: header名だけをcase-insensitiveに見て、値は検査・記録しない。通常headerは従来通り。
+    if (headers.some((h) => h.name.toLowerCase() === "authorization")) {
+      await requireDataCollection("authenticationInfo");
+    }
     const tabs = await browser.tabs.query({});
     const origins = [];
     for (const t of tabs) {
@@ -637,6 +662,9 @@ async function handleReq(m) {
   }
   if (cmd === "page/fill") {
     rinkaGuards.guardWrite(cmd, args, writeState());
+    // B2: hostがselectorからpassword欄を確実に判定できないため、fill全体をopt-inにする。
+    await requireDataCollection("personallyIdentifyingInfo");
+    if (args.sudoFill === true) await requireDataCollection("authenticationInfo");
     const tab = await browser.tabs.get(args.tabId);
     rinkaGuards.requireHttpTab(tab);
     rinkaGuards.requireEntryOrigin(args.tabId, tab.url, writeState());
@@ -727,6 +755,7 @@ async function onPortMessage(m) {
   if (m.t === "ready") {
     live = true;
     setBadge(mode === "write" ? "write" : "read");
+    await refreshCapabilities();
     return;
   }
   if (m.t === "cfg") {
@@ -757,6 +786,7 @@ async function onPortMessage(m) {
 function onDisconnect() {
   port = null;
   live = false;
+  dataCollection = [];
   // hostプロセスはFirefoxにkillされる。WRITE状態なら二次的な落下処理（状態のみ初期化）
   mode = "read";
   if (writeTimer !== null) {
@@ -774,6 +804,13 @@ browser.tabs.onRemoved.addListener((tabId) => {
   openedTabs.delete(tabId); // 自開タブがユーザー側で閉じられたらorigin正本からも外す
   openedTabOrigins.delete(tabId);
 });
+
+// B2: options pageとFirefox設定の両方からの変更を、hostへ即時反映する。
+browser.runtime.onMessage.addListener((m) => {
+  if (m && typeof m === "object" && m.t === "capabilities/refresh") void refreshCapabilities();
+});
+browser.permissions.onAdded.addListener(() => { void refreshCapabilities(); });
+browser.permissions.onRemoved.addListener(() => { void refreshCapabilities(); });
 
 browser.action.onClicked.addListener(async () => {
   if (port) {

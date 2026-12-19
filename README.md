@@ -40,7 +40,7 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 | `page_probe` | セレクタに一致する要素を列挙（tag/id/class/text/href/src/value/checked/矩形/中心座標/可視性の固定欄のみ。srcはimg/script/iframe等の該当タグのみ非null。checkedはinput[type=checkbox/radio]のみ真偽値でラジオ・チェック欄の選択状態を機械検収できる（v0.4.5）。valueはinput[type=password]では`***`にマスクされ平文は返らない（v0.4.6）。任意JSは実行しない。page_clickのx/yや実class・hrefの調査用） | 50要素・class上位5・各文言60字・64KB |
 | `table_read` | 表（table）の構造を列挙（headers/rows/行数。rowspan/colspanは平置きの既知限界） | 8表・各50行×30欄・64KB |
 | `wait_tab` | タブが条件を満たすまで待つ（urlContains/textContainsの先着。タイムアウトはmatched=nullでエラーにしない） | 500ms間隔・既定5秒・上限10秒 |
-| `fetch_url` | 指定URLを拡張fetchでGET/HEAD取得（cookie込み・CORS免除。送り先はrinkaがopen_tabで開いたタブと同一origin限定・対象外は拒否。headersでAuthorization等を渡せるが値は監査に残らない。HTTP 401/403等はエラーでなく本文付きで返る） | headers 10件・本文100k字スライス後64KB |
+| `fetch_url` | 指定URLを拡張fetchでGET/HEAD取得（cookie込み・CORS免除。送り先はrinkaがopen_tabで開いたタブと同一origin限定・対象外は拒否。`Authorization`はB2の同意まで既定拒否。値は監査に残らない。HTTP 401/403等はエラーでなく本文付きで返る） | headers 10件・本文100k字スライス後64KB |
 | `read_storage` | 指定タブのlocalStorageからキー1つの値を読み取り（キー名は既知前提。fetchフォールバック不可。値は監査に残らずキー名のみ記録。READ工具・v0.4.4） | key 1〜200字・値100k字スライス後64KB |
 
 ### 書き込み（WRITE状態のみ・即時実行）
@@ -54,7 +54,7 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 | `reload_tab` | 再読み込み（bypassCache可） |
 | `go_back` / `go_forward` | 履歴を1つ戻る/進む（戻り先は事前検証不能・既知限界） |
 | `page_click` | CSSセレクタ（一意ヒット必須）または座標でクリック |
-| `page_fill` | フォーム一括入力（input/textarea/select/contenteditable・1〜20欄・全欄事前検査で1欄不合格なら全欄不実行） |
+| `page_fill` | フォーム一括入力（input/textarea/select/contenteditable・1〜20欄・全欄事前検査で1欄不合格なら全欄不実行）。optional同意はB2参照 |
 | `page_scroll` | 主フレームをスクロール（up/down・1〜10000px） |
 
 ### マクロ（受付は両状態で可・実行はステップ毎のガードに従う）
@@ -66,7 +66,7 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 - **データであってコードでない**: ステップの `call` は既知20工具名のみ（`run_macro` 自身の再帰は静的拒否）。マクロは新しい能力を足さない（`page_evaluate` は作らない）
 - **ラベル参照**: タブは `open_tab` ステップが束縛したラベル（`"tab": "t1"`）でのみ参照でき、`args` への `tabId` 直指定は受付拒否。書込み先は常にこのマクロで開いた自開タブに閉じる
 - **受付時の静的検査**: ラベルの束縛順序・期待値の語彙・各ステップ引数を、実行前に全部検査する。`dryRun` 既定trueはこの検査のみ（実行は `dryRun:false` を明示）
-- **実行は既存経路**: modeガード・対象ガード・固定リミッタ・監査はステップ毎に作動する（READ時に書込みステップへ当たると、そのステップでWRITE案内文言と共に停止）
+- **実行は既存経路**: modeガード・対象ガード・固定リミッタ・B2強制・監査はステップ毎に作動する（READ時の書込みはそのステップで停止）
 - **fail_fast固定**: 失敗ステップ・期待値不一致で即停止し部分レポートを返す。予算（`RINKA_MACRO_BUDGET_SECONDS`・既定300秒）を超えても打ち切り
 - **期待値（expect）**: 語彙は `urlContains` / `text`（read_tab）と `valueLengths`（page_fill）のみで、当該ステップの結果欄とだけ照合する。遷移系の応答は操作前スナップショットのため期待値評価に使わない
 - **監査**: 受付1行（名前・ステップ数・dryRunのみ）＋ステップ毎の既存監査行。実行時はレポート末尾に `list_tabs` の結果を同梱する（整合確認）
@@ -140,6 +140,10 @@ addon と native host の間で、利用者向け `message` と診断用 `rawCau
 
 分類の優先順位は loading → viewer → permission → fetch。JSON viewer と権限不足が同じ生文言を返す実測があるため、viewer 判定には `permissions.contains` も併用し、URL 末尾だけでは判定しない。権限案内は `HOST_PERMISSION_DENIED` だけに出す。MCP は従来の `content[0].text` と `isError: true` を保ち、構造化エラーのときだけ `structuredContent.error` に `{code, message, rawCause}` を追加する。従来の文字列エラーには追加しない。
 
+## Optional data collection consent（B2）
+
+`page_fill`は`personallyIdentifyingInfo`、`fetch_url`の`Authorization` headerとsudo hostの`page_fill`は`authenticationInfo`のoptional同意まで**既定OFF**である。Options pageのcheckbox変更というuser gestureから`browser.permissions.request` / `remove`を呼び、Firefoxのpermission状態を正本にする。hostは初期値を空にしてbackend呼出し前に`requireCapability`、addonも実行直前に`permissions.getAll()`を再読して二重強制する。`run_macro`の実stepも同じ経路で、データを収集しない`dryRun`は同意不要である。他のheaderは従来どおりで、未実装のstorage・cookie・IndexedDB・`fetch_page`へtoggleを先行追加しない。詳細は[JA](docs/PRIVACY.ja.md) / [EN](docs/PRIVACY.en.md)を参照。
+
 ## セキュリティ設計（8箇条）
 
 1. **露出**: OFF＝プロセス消失（Firefoxがkill）。使用時以外は listen する者自体がいない
@@ -188,7 +192,7 @@ Origin許可リスト（Vibe Workウェブ版対応）: http層はOriginが loca
 
 4. **host権限を1回だけ許可する**: Firefox MV3は `host_permissions` を optional 扱いにするため、未許可の間は本文読み取り・screenshot・書込みin-page操作が拒否される。`about:addons` → rinka → 「権限」で「すべてのウェブサイトのデータへのアクセス」を有効化する。
 
-5. **READする**: ツールバーのrinkaアイコンをクリック。バッジ `ON`（琥珀）。もう1回クリックで `W`（赤）＝WRITE。
+5. **READする**: ツールバーのrinkaアイコンをクリック。バッジ `ON`（琥珀）。もう1回クリックで `W`（赤）＝WRITE。`page_fill`と`Authorization`はOptions pageで使う時だけoptional同意をONにする（既定OFF）。
 
 6. **Vibe Workに登録**: Custom MCP Connector のURLに `http://127.0.0.1:8765/mcp`、ヘッダー `Authorization: Bearer <トークン>`。リモート（Vibe Workウェブ版）から繋ぐ場合は `tailscale funnel --bg 8765` でhttps化したURL `https://<tailnet>.ts.net/mcp` を使い、用が済んだら Funnel を閉じる（露出は使用時のみ）。
 繋がらない時は `rinka-host.sh check` で原因を1コマンドで断定できる（下記「接続が切れた時の点検」）。
@@ -205,7 +209,7 @@ Origin許可リスト（Vibe Workウェブ版対応）: http層はOriginが loca
    ```
    生成したxpiを AMO の Developer Hub（addons.mozilla.org/developers）で「Submit a New Add-on」から自己配布（unlisted）として提出し、返ってくるMozilla署名済みxpiをダウンロードする。web-extは使わない（依存ゼロを維持）。署名済みxpiはFirefoxへドラッグ＆ドロップ（または about:addons の歯車から「ファイルからアドオンをインストール」）で恒久installし、about:addons → rinka → 「権限」で「すべてのウェブサイトのデータへのアクセス」を許可する（恒久install直後の1回だけ）。
 
-   Firefox 140の申告: required=`browsingActivity`・`websiteContent`・`websiteActivity`、optional=`personallyIdentifyingInfo`・`authenticationInfo`。optional機能の既定OFF・user gesture同意・host強制は**B2待ち**。Funnelやproxyではページデータが自機から外部へ送信される。詳細は[JA](docs/PRIVACY.ja.md) / [EN](docs/PRIVACY.en.md)とoptions pageを参照。
+   Firefox 140の申告: required=`browsingActivity`・`websiteContent`・`websiteActivity`、optional=`personallyIdentifyingInfo`・`authenticationInfo`。B2でoptional機能は既定OFF、Optionsのuser gesture同意とhost/addonの二重強制が有効。Funnelやproxyではページデータが自機から外部へ送信される。詳細は[JA](docs/PRIVACY.ja.md) / [EN](docs/PRIVACY.en.md)とOptions pageを参照。
 
 2. **rinka.jsonを登録し直す**（拡張IDを `rinka@example.invalid` からGUIDへ変更したため、旧rinka.jsonのままではFirefoxが接続を弾く）
    ```sh
@@ -280,8 +284,8 @@ L1〜L4が緑で繋がらない場合、第一容疑は **L5（Vibe Work側の�
 
 ```sh
 node --experimental-strip-types --no-warnings test/run-tests.ts      # 既存110テスト（node:test / node:assert）
-node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別suite（A1構造化error）
-node --experimental-strip-types --no-warnings test/distribution-tests.ts  # B0/B1 privacy・Firefox 140・PNG・XPIの一致検査
+node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別15テスト（A1構造化error・B2 consent）
+node --experimental-strip-types --no-warnings test/distribution-tests.ts  # B0/B1/B2 privacy・Firefox 140・PNG・XPIの12テスト
 node --experimental-strip-types --no-warnings tools/build-icons.ts         # store用PNG生成（commitしない）
 bash tools/ts-style-check.sh                                         # 構文規約のgrep機械検査。exit 0 = 規約どおり
 ```

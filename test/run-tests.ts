@@ -83,6 +83,8 @@ const createFakeBackend = (): Backend & { mode: BackendMode; seen: string[] } =>
     mode: "read",
     seen: [],
     getMode: (): BackendMode => fake.mode,
+    // 既存110件はB2前の成功経路を回帰検査する。既定OFFの証明はfeature-tests側の空capabilityで行う。
+    getCapabilities: () => ["personallyIdentifyingInfo", "authenticationInfo"],
     listTabs: async () => ({ tabs: [{ tabId: 7, url: "https://example.invalid/a", title: "例A", active: true }] }),
     readTab: async (tabId: number) => ({ tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, text: "本文SECRETTEXT-MARKERだよ" }),
     screenshot: async (tabId: number) => ({ tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, base64: "QUJDRA==" }),
@@ -1463,18 +1465,19 @@ test("ext: background.jsのpage_probe checked欄実装の静的検査（v0.4.5�
   assert.ok(toolsSrc.includes("checkedはinput[type=checkbox/radio]のみ真偽値"), "page_probe説明にcheckedの言及がある");
 });
 
-test("guards: xpi配布物とmanifest: guards.js/errors.jsが入り、background.scriptsはguards→errors→backgroundの順", () => {
+test("guards: xpi配布物とmanifest: guards/errors/capabilitiesがbackgroundより先に読まれる", () => {
   const manifestRaw: unknown = JSON.parse(readFileSync(join(ROOT, "extension", "manifest.json"), "utf8"));
   const manifest = expectRecord(manifestRaw, "manifest");
   const bgField = expectRecord(manifest.background, "background");
   const scripts = expectArray(bgField.scripts, "scripts");
-  assert.deepEqual(scripts, ["guards.js", "errors.js", "background.js"], "guards.jsとerrors.jsが先に読み込まれる");
+  assert.deepEqual(scripts, ["guards.js", "errors.js", "capabilities.js", "background.js"], "共有scriptがbackgroundより先に読み込まれる");
   const outPath = buildExtensionXpi(ROOT, join(tmp, "xpi-guards"));
   const records = readCentralDirectory(readFileSync(outPath));
   assert.deepEqual(
     records.map((r) => r.name),
     [
-      "manifest.json", "options.html", "guards.js", "errors.js", "background.js", "icons/icon.svg",
+      "manifest.json", "options.html", "options.css", "capabilities.js", "options.js",
+      "guards.js", "errors.js", "background.js", "icons/icon.svg",
       "icons/icon-16.png", "icons/icon-32.png", "icons/icon-48.png",
       "icons/icon-64.png", "icons/icon-96.png", "icons/icon-128.png",
     ],

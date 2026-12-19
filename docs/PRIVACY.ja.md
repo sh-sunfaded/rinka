@@ -2,7 +2,7 @@
 
 この文書は、Firefox拡張・native host・MCP応答・ローカルファイル・外部接続経路について、何を読み、どこへ渡し、どこに残すかを対応づける。
 
-対象は **v0.4.7 + A1/B0/B1** の現行実装と、v0.5.0で計画中の機能である。各節の「現在の実装」と「予定（未実装）」を混同しないこと。予定機能を、現在すでに収集しているとは読めない。
+対象は **v0.4.7 + A1/B0/B1/B2** の現行実装と、v0.5.0で計画中の機能である。各節の「現在の実装」と「予定（未実装）」を混同しないこと。予定機能を、現在すでに収集しているとは読めない。
 
 English: [PRIVACY.en.md](PRIVACY.en.md)
 
@@ -26,9 +26,11 @@ English: [PRIVACY.en.md](PRIVACY.en.md)
 
 現行manifestの`data_collection_permissions.required`は`browsingActivity`・`websiteContent`・`websiteActivity`の3項目、`optional`は`personallyIdentifyingInfo`・`authenticationInfo`の2項目である。`personallyIdentifyingInfo`にはページ本文等に含まれる個人情報、`authenticationInfo`にはAuthorization header・password・token等の認証情報が該当し得る。telemetry・crash report・product improvement metricsを送らないため、技術・操作metricsの分類は申告しない。工具呼び出しへの直接応答である構造化errorをtelemetryとは混同しない。
 
-**B1はtaxonomyの申告とoptions pageの案内までであり、optional同意の強制はB2待ちである。** 現在の`fetch_url`はAuthorization header等を指定でき、`page_fill`はpassword等の認証情報を扱い得る。B2で、optional分類に対応する機能を既定OFFにし、user gestureで`browser.permissions.request({data_collection: [...]})`を実行し、native hostの`requireCapability`でも強制するまで、optional申告を同意済み・アクセス制御済みとはみなさない。
+**B2でoptional同意の強制を実装済みである。** `personallyIdentifyingInfo`は`page_fill`全体を既定OFFにする同意として扱う。hostがselectorだけからpassword欄を確実に判定できないため、fail-closedでfill全体を対象にする。`authenticationInfo`は、`fetch_url`のcase-insensitiveな`Authorization` headerと、`RINKA_SUDO_FILL`有効hostの`page_fill`を既定OFFにする同意として扱う。他のfetch headerは従来どおりで、この変更では新たなtoggleを追加しない。
 
-B1で登録した`options_ui`の`options.html`は、申告分類・現在の未強制の境界・JA/EN privacy文書への導線を持つ静的pageである。scriptを持たず、設定値の送信や保存をしない。能力toggleとhost側強制はB2へ残す。
+`options_ui`の`options.html`は2つのcheckboxを持ち、変更というuser gestureから`browser.permissions.request` / `remove({data_collection: [...]})`を呼ぶ。独自storageは使わず、Firefoxのpermission状態を正本にする。backgroundはready時・permission変更時・機微cmd実行直前に`permissions.getAll()`を再読し、hostへcapability名だけを通知する。hostは初期値を空にし、backend呼出し前に`requireCapability`で強制する。addonも実fetch・fillの直前で再検査する。
+
+`run_macro`の実stepも同じ`callTool`経由で強制する。`dryRun`は静的検査だけでデータを収集しないため、optional同意を要求しない。capability検査・監査へheader値やfill値を書かない。sessionStorage・cookie・IndexedDB・`fetch_page`にはtoggleを先行追加しない。
 
 ### ブラウザ外へ渡る流れ
 
@@ -76,20 +78,19 @@ Vibe Work、Tailscale、proxy、`cron_relay`側のデータは、各サービス
 
 ## 予定（未実装）
 
-以下はv0.5.0以降の設計入力である。**現在のv0.4.7 + A1/B0/B1では未実装**であり、現時点でこれらの値を収集しているという説明ではない。実装する変更では、コード・manifest・この文書・`test/distribution-tests.ts`を同じ変更で更新する。
+以下はv0.5.0以降の設計入力である。**現在のv0.4.7 + A1/B0/B1/B2では未実装**であり、現時点でこれらの値を収集しているという説明ではない。実装する変更では、コード・manifest・この文書・`test/distribution-tests.ts`を同じ変更で更新する。
 
 - **sessionStorage**: 現在の指定キーの`localStorage`と同じく、利用者が指定したキーの値だけをREADする設計とする。キー一覧の全面取得を既定にしない。
 - **cookie**: `document.cookie`で読める値だけを対象とする。HttpOnly cookieは読まず、`cookies API`もcookie関連permissionも追加しない。
 - **IndexedDB**: 利用者が指定したDB・store・keyの1件だけをREADする。不存在DBを新規作成せず、全storeの走査を既定にしない。
 - **保存マクロ**: `~/.config/rinka/macros.json`を0600のローカルplaintextで保存する案である。fill値やtokenが入り得るため、保存・一覧・実行時のMCP送信・削除を実装前に明示する。現在このファイルは作らない。
-- **Options / capability**: 追加の読み取り能力はopt-inと権限表示で導入する。既定で新しいデータカテゴリを収集しない。
-
-B1でrequired/optionalのclassificationを確定した。残りの**B2**では、optional分類に対応する機能の既定OFF、user gestureによる`browser.permissions.request`、native hostの`requireCapability`強制を実装し、その完了をもって同意とアクセス制御を強制済みへ更新する。予定機能を実装済みの収集項目へ先行記載しない。
+追加の読み取り能力を実装するときは、opt-inと権限表示を同じ変更で導入する。既定で新しいデータカテゴリを収集しない。**B2は現行の`page_fill`と`Authorization` headerだけを強制済みへ更新しており、上の予定機能へ同意toggleを先行追加したものではない。**
 
 ## 利用者の制御
 
 - ツールバーアイコンでOFFへすれば、拡張はnative hostを停止する。
 - READ/WRITEを分け、WRITEでは対象origin・sudo allowlist・自動落下を併用する。
 - Firefoxのhost permissionと、各工具へ渡すURL・キー・headerを必要最小限にする。
+- Options pageで、使う`page_fill`・`Authorization` headerに対応するoptional同意だけをONにし、不要になったらOFFへ戻す。既定は両方OFFである。
 - リモート接続を使わないならFunnelとproxyを閉じ、`127.0.0.1`のローカル接続だけにする。
 - 不要になったtoken、監査ログ、保存マクロ、connector登録を上の手順で削除する。

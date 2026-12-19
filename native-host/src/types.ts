@@ -103,6 +103,9 @@ export type StorageValue = {
 
 export type BackendMode = "read" | "write";
 
+/** Firefox 140 optional data collection。B2で強制する2分類だけを既知とする。 */
+export type DataCollectionCapability = "personallyIdentifyingInfo" | "authenticationInfo";
+
 /** page_fill の入力欄（1..20）。valueの監査記録は長さのみ（家規5）。 */
 export type FillField = {
   selector: string;
@@ -115,6 +118,8 @@ export type FillFieldResult = {
 };
 
 export type Backend = {
+  /** addonから通知されたoptional data collection consent。初期値は空（fail-closed）。 */
+  getCapabilities: () => DataCollectionCapability[];
   /** タブ一覧。privateウィンドウは manifest の incognito:not_allowed により不可視。 */
   listTabs: () => Promise<{ tabs: TabInfo[] }>;
   /** 指定タブの本文（innerText・maxCharsはbackend側で計算済み）。via="fetch"はscripting拒否時のfetchフォールバック経由（仕様会議第4回・無印=scripting）。 */

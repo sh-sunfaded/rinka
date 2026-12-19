@@ -3,6 +3,7 @@
  *
  * host→addon: {t:"req", id, cmd, args} / {t:"cfg", writeTimeoutSec}
  * addon→host: {t:"resp", id, ok:bool, result|error, errorCode?, rawCause?} / {t:"mode", v:"read"|"write"}
+ *             / {t:"capabilities", dataCollection:[...]}（B2。初期値は空でfail-closed）
  * - 家規: 要求は15秒で打ち切る（MCP応答を無限吊りにしない）
  * - 家規: 応答の形が不正なら fail-closed（寛容に解釈しない）
  * - 大容量（screenshot）も1メッセージで流す。32MBフレーム上限（native.ts）が防衛になる
@@ -12,8 +13,9 @@
  */
 
 import { fromAddonError, makeError } from "./errors.ts";
+import { normalizeCapabilities } from "./capabilities.ts";
 import { isFillFieldResult, isHistoryRow, isProbeElement, isRecord, isSelectInfo, isTabInfo, isTableInfo } from "./types.ts";
-import type { Backend, BackendMode, FetchUrlResult, FillField, FillFieldResult, HistoryRow, HttpHeader, ProbeElement, SelectInfo, StorageValue, TabInfo, TableInfo } from "./types.ts";
+import type { Backend, BackendMode, DataCollectionCapability, FetchUrlResult, FillField, FillFieldResult, HistoryRow, HttpHeader, ProbeElement, SelectInfo, StorageValue, TabInfo, TableInfo } from "./types.ts";
 
 export const BACKEND_CALL_TIMEOUT_MS = 15000;
 
@@ -29,6 +31,7 @@ export type AddonBackend = Backend & { onMessage: (o: unknown) => void };
 export const createAddonBackend = (send: (o: Record<string, unknown>) => void): AddonBackend => {
   let idSeq = 0;
   let mode: BackendMode = "read"; // addon の {t:"mode"} 通知で追従（初期はread）
+  let dataCollection: DataCollectionCapability[] = []; // consent通知が届くまで空＝全optional機能を拒否
   const pending = new Map<number, Pending>();
 
   const call = (cmd: string, args: Record<string, unknown>, failClosed: string): Promise<Record<string, unknown>> => {
@@ -58,10 +61,15 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
 
   return {
     getMode: (): BackendMode => mode,
+    getCapabilities: (): DataCollectionCapability[] => [...dataCollection],
 
     /** アドオンからの応答1件（index.ts がフレーム解釈して渡す）。 */
     onMessage: (o: unknown): void => {
       if (!isRecord(o)) return;
+      if (o.t === "capabilities") {
+        dataCollection = normalizeCapabilities(o.dataCollection);
+        return;
+      }
       if (o.t === "mode") {
         mode = o.v === "write" ? "write" : "read"; // 寛容に解釈しない（read以外はread）
         // mode通知は pending に影響しない（進行中の呼び出しはそのまま待つ）

@@ -49,6 +49,7 @@
  * 構文規約: as断言不使用（args/fields は形状ガード＋typeof絞り込みで受ける）。
  */
 
+import { requireCapability } from "./capabilities.ts";
 import { isFillFieldResult, isMacroStep, isRecord, isTabInfo } from "./types.ts";
 import type { Backend, BackendMode, MacroExpect, MacroStep } from "./types.ts";
 import type { Config } from "./config.ts";
@@ -174,7 +175,7 @@ export const TOOLS: ToolDef[] = [
     description:
       "指定URLを拡張fetchで取得します（GET/HEAD・cookie込み・CORS免除・host権限内。仕様会議第5回）。" +
       "送り先はrinkaがopen_tabで開いたタブと同一originに限定されます（対象外originは拒否）。" +
-      "headers で Authorization 等を渡せますが、値は監査ログに残りません（名前と長さのみ）。" +
+      "headers で Authorization 等を渡せますが、authenticationInfo のoptional同意が既定OFFで、Firefoxのrinkaオプションで許可するまで拒否します。値は監査ログに残りません（名前と長さのみ）。" +
       "HTTPエラーstatus（401/403等）はエラーにせず本文付きで返ります。ネットワーク失敗のみエラー。" +
       "読み取りなのでREAD/WRITE両状態で可。" +
       UNTRUSTED_NOTE,
@@ -314,7 +315,7 @@ export const TOOLS: ToolDef[] = [
     description:
       "指定タブ内のフォーム欄へ一括入力します（input/textarea/selectに加え、contenteditable要素（contenteditable=\"true\"・ProseMirror等のリッチエディタ含む）にも入力できます・1〜20欄）。全欄を事前検査し、1欄でも不正なら1欄も実行しません。" +
       "contenteditableへの投入はfocus→全選択→execCommand(\"insertText\")で行い、非対応環境ではフォールバック（直接置換＋beforeinput/input合成）に切り替わります。" +
-      "ページ側ハンドラの中途送信は保証外。password欄はsudo設定（RINKA_SUDO_FILL）が許可したときのみ入力可能。値は監査に残りません。" +
+      "ページ側ハンドラの中途送信は保証外。personallyIdentifyingInfo のoptional同意が既定OFFで、Firefoxのrinkaオプションで許可するまで拒否します。sudo設定（RINKA_SUDO_FILL）が有効なhostでは authenticationInfo の同意も必要です。password欄はsudo設定が許可したときのみ入力可能。値は監査に残りません。" +
       WRITE_NOTE,
     inputSchema: {
       type: "object",
@@ -1078,6 +1079,24 @@ const runMacro = async (args: Record<string, unknown>, deps: ToolDeps): Promise<
   return { dryRun: false, ok: true, steps: report, tabs: finalTabs.tabs };
 };
 
+/** B2: 検証済み引数だけを見て、backend呼出し前にoptional consentを強制する。値は読まない。 */
+const requireToolCapabilities = (name: string, args: Record<string, unknown>, deps: ToolDeps): void => {
+  if (name === "fetch_url") {
+    const headers = args.headers;
+    if (Array.isArray(headers) && headers.some((header) =>
+      isRecord(header) && typeof header.name === "string" && header.name.toLowerCase() === "authorization"
+    )) {
+      requireCapability(deps.backend, "authenticationInfo");
+    }
+  }
+  if (name === "page_fill") {
+    // selectorからpassword欄をhostが確実に判定できないため、fill全体をpersonal infoの同意対象にする。
+    requireCapability(deps.backend, "personallyIdentifyingInfo");
+    // sudo hostではpassword fillが有効な構成なので、auth同意もfill全体へ要求する（fail-closed）。
+    if (deps.config.sudoFill) requireCapability(deps.backend, "authenticationInfo");
+  }
+};
+
 export const callTool = async (name: string, rawArgs: unknown, deps: ToolDeps): Promise<Record<string, unknown>> => {
   const args = isRecord(rawArgs) ? rawArgs : {};
   if (name === "run_macro") {
@@ -1089,5 +1108,7 @@ export const callTool = async (name: string, rawArgs: unknown, deps: ToolDeps): 
   if (isWriteTool(name)) {
     requireWriteMode(deps);
   }
-  return execTool(validateToolArgs(name, args, deps.config), deps);
+  const validated = validateToolArgs(name, args, deps.config);
+  requireToolCapabilities(name, validated, deps);
+  return execTool(validated, deps);
 };

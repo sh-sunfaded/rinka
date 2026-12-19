@@ -1,6 +1,6 @@
 /**
  * rinka test/distribution-tests.ts: 配布・privacy文書と実装の一致検査。
- * B0: data inventory。B1: Firefox 140 consent・options・PNG icons。
+ * B0: data inventory。B1: Firefox 140 consent・PNG icons。B2: options・capability強制。
  * 既存 suite とは独立に実行する。
  *
  * 実行: node --experimental-strip-types --no-warnings test/distribution-tests.ts
@@ -110,7 +110,7 @@ test("B0/B1: manifestのdata collection申告と文書が一致する", () => {
     for (const category of [...required, ...optional]) {
       assert.ok(text.includes(category), `${path}に${category}がありません`);
     }
-    assert.ok(text.includes("B2"), `${path}にoptional同意の強制がB2へ残っている旨がありません`);
+    assert.ok(text.includes("B2"), `${path}にB2のoptional同意強制の説明がありません`);
   }
 });
 
@@ -206,18 +206,24 @@ test("B1: Firefox 140・data collection taxonomy・technicalAndInteraction非申
   }
 });
 
-test("B1: options_uiと、登録・privacy導線を持つ静的options.htmlを配布する", () => {
+test("B2: options_uiがuser gestureの同意toggleとprivacy導線を配布する", () => {
   const manifest = expectRecord(JSON.parse(read("extension/manifest.json")), "manifest");
   const options = expectRecord(manifest.options_ui, "options_ui");
   assert.equal(options.page, "options.html");
   assert.equal(options.open_in_tab, true);
   const html = read("extension/options.html");
-  assert.ok(html.length > 0, "extension/options.htmlがありません");
   requireTerms(html, [
-    "data_collection_permissions", "browsingActivity", "websiteContent", "websiteActivity",
-    "personallyIdentifyingInfo", "authenticationInfo", "B2", "PRIVACY.ja.md", "PRIVACY.en.md",
+    "browsingActivity", "websiteContent", "websiteActivity", "personallyIdentifyingInfo", "authenticationInfo",
+    "既定OFF", "PRIVACY.ja.md", "PRIVACY.en.md", 'src="capabilities.js"', 'src="options.js"',
   ], "options.html");
-  assert.ok(!/<script\b/i.test(html), "最小options pageへscriptを入れないこと");
+  assert.ok(!/<script\b[^>]*>/i.test(html.replace(/<script\s+src="(?:capabilities|options)\.js"><\/script>/g, "")), "inline scriptを入れないこと");
+  assert.equal((html.match(/type="checkbox"/g) ?? []).length, 2);
+  assert.ok(!/type="checkbox"[^>]*checked/i.test(html), "checkboxのHTML既定をONにしないこと");
+  const script = read("extension/options.js");
+  requireTerms(script, ["addEventListener(\"change\"", "rinkaCapabilities.set", "browser.permissions", "capabilities/refresh"], "options.js");
+  assert.ok(!script.includes("innerHTML"), "options.jsへinnerHTMLを使わないこと");
+  assert.ok(!script.includes("browser.storage"), "独自storageへ同意状態を複製しないこと");
+  requireTerms(read("extension/capabilities.js"), ["permissionsApi.request", "permissionsApi.remove", "permissionsApi.getAll"], "capabilities.js");
 });
 
 test("B1: PNGはsourceにcommitせず、XPI生成時のCRC・decode・非空pixelを検査する", async () => {
@@ -283,7 +289,7 @@ test("B1: 純Nodeのicon generatorが一時directoryへ決定論的に生成す�
   }
 });
 
-test("B1: XPIへoptionsとmanifest PNGを含め、2回buildがbyte一致する", () => {
+test("B1/B2: XPIへoptions・capabilitiesとmanifest PNGを含め、2回buildがbyte一致する", () => {
   const outA = mkdtempSync(join(tmpdir(), "rinka-b1-a-"));
   const outB = mkdtempSync(join(tmpdir(), "rinka-b1-b-"));
   const pathA = buildExtensionXpi(ROOT, outA);
@@ -293,7 +299,8 @@ test("B1: XPIへoptionsとmanifest PNGを含め、2回buildがbyte一致する",
   assert.ok(xpiA.equals(xpiB), "XPIの2回buildが非決定論的です");
   const names = readCentralDirectory(xpiA).map((record) => record.name);
   assert.deepEqual(names, [
-    "manifest.json", "options.html", "guards.js", "errors.js", "background.js", "icons/icon.svg",
+    "manifest.json", "options.html", "options.css", "capabilities.js", "options.js",
+    "guards.js", "errors.js", "background.js", "icons/icon.svg",
     ...PNG_SIZES.map((size) => `icons/icon-${size}.png`),
   ]);
 });
