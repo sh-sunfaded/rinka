@@ -232,7 +232,7 @@ Origin許可リスト（Vibe Workウェブ版対応）: http層はOriginが loca
 
 ```sh
 bash tools/field-test.sh              # initialize → 22ツール → 401 → 撮影 → 30秒放置 → 監査
-                                       # → READ時書込み拒否 → 対話: WRITEへ → 書込み10本往復
+                                       # → READ時書込み拒否 → 対話: WRITEへ → 書込み11本往復
                                        # ＋対象ガード → OFF確認
 SKIP_IDLE=1 bash tools/field-test.sh   # 30秒放置（event page観察）を飛ばす
 ```
@@ -285,7 +285,7 @@ L1〜L4が緑で繋がらない場合、第一容疑は **L5（Vibe Work側の�
 
 ```sh
 node --experimental-strip-types --no-warnings test/run-tests.ts      # 既存110テスト（node:test / node:assert）
-node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別15テスト（A1構造化error・B2 consent）
+node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別20テスト（A1構造化error・B2 consent・C1 page_key）
 node --experimental-strip-types --no-warnings test/distribution-tests.ts  # B0/B1/B2 privacy・Firefox 140・PNG・XPIの12テスト
 node --experimental-strip-types --no-warnings tools/build-icons.ts         # store用PNG生成（commitしない）
 bash tools/ts-style-check.sh                                         # 構文規約のgrep機械検査。exit 0 = 規約どおり
