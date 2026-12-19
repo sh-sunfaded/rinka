@@ -15,7 +15,7 @@
  *   addon→host: {t:"resp", id, ok:bool, result|error, errorCode?, rawCause?}
  *               （大容量もこの1形。host側の32MBフレーム上限が防衛）
  *               / {t:"mode", v:"read"|"write"}
- *               / {t:"capabilities", dataCollection:[...]}（B2: Firefoxのoptional同意状態）
+ *               / {t:"capabilities", dataCollection:[...], storageAreas:[...]}（B2/C3: 同意状態）
  *
  * ガード（仕様書v1.1 §3。純関数は guards.js＝rinkaGuards。Node側テスト対象）:
  *   一次mode  : このファイル。rinkaGuards.WRITE_CMDS は mode==="write" でなければ拒否
@@ -48,6 +48,8 @@ let port = null; // browser.runtime.Port
 let live = false;
 let mode = "read"; // "read" | "write" — host側modeガードと同一情報のaddon側一次
 let dataCollection = []; // B2: Firefoxのoptional同意。読込失敗時も空＝拒否
+let storageAreas = []; // C3: local/session別同意。読込失敗時も空＝拒否
+let capabilityRefreshGeneration = 0; // 古い非同期読込が新しい同意stateを上書きしないための単調generation
 let writeTimeoutSec = 1800; // hostから {t:"cfg"} で上書きされる（RINKA_WRITE_TIMEOUT_SECONDS）
 let writeTimer = null; // WRITE自動落ちタイマー
 let selfTabs = new Set(); // WRITE区間中にrinkaがopen_tabした自開タブ
@@ -68,20 +70,50 @@ function writeState() {
 /** B2: Firefoxの同意状態をhostへ通知する。portが無いOFF間は通知せず、次回readyで再読する。 */
 function sendCapabilities() {
   if (port) {
-    try { port.postMessage({ t: "capabilities", dataCollection: [...dataCollection] }); } catch { /* host落ち。onDisconnectが後処理する */ }
+    try { port.postMessage({ t: "capabilities", dataCollection: [...dataCollection], storageAreas: [...storageAreas] }); } catch { /* host落ち。onDisconnectが後処理する */ }
   }
 }
 
 async function refreshCapabilities() {
-  dataCollection = await rinkaCapabilities.read(browser.permissions);
+  const generation = ++capabilityRefreshGeneration;
+  const nextDataCollection = await rinkaCapabilities.read(browser.permissions);
+  const nextStorageAreas = await rinkaCapabilities.readStorageAreas(browser.storage);
+  // 先に開始した読込が後から完了しても、新しい同意stateを古い値で上書きさせない。
+  if (generation !== capabilityRefreshGeneration) return null;
+  dataCollection = nextDataCollection;
+  storageAreas = nextStorageAreas;
   sendCapabilities();
-  return dataCollection;
+  return { dataCollection: [...dataCollection], storageAreas: [...storageAreas] };
 }
 
 /** 機微cmdの実行直前にも再読し、options変更の通知遅延を同意済みへ倒さない。 */
 async function requireDataCollection(capability) {
-  await refreshCapabilities();
-  rinkaCapabilities.require(dataCollection, capability);
+  const snapshot = await refreshCapabilities();
+  if (snapshot === null) throw new Error("rinka: 同意状態が更新中です。再実行してください");
+  rinkaCapabilities.require(snapshot.dataCollection, capability);
+}
+
+/** C3: 選択areaの最新同意をin-page実行の直前に再読する。通知遅延を許可へ倒さない。 */
+async function requireStorageAreaConsent(area) {
+  const snapshot = await refreshCapabilities();
+  if (snapshot === null) throw new Error("rinka: 同意状態が更新中です。再実行してください");
+  rinkaCapabilities.requireStorageArea(snapshot.storageAreas, area);
+}
+
+/** C3: hostと同一の厳格な引数検査。area省略だけをlocalへ正規化し、未知argは拒否する。 */
+function requireStorageArgs(args) {
+  if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("read_storage: 引数の形が不正です");
+  const allowed = new Set(["tabId", "key", "area"]);
+  for (const key of Object.keys(args)) {
+    if (!allowed.has(key)) throw new Error(`read_storage: 未知の引数は受付けません: ${key}`);
+  }
+  if (typeof args.tabId !== "number" || !Number.isInteger(args.tabId)) throw new Error("read_storage: tabIdは整数です");
+  if (typeof args.key !== "string" || args.key.length === 0 || args.key.length > 200) {
+    throw new Error("read_storage: keyは1〜200字の文字列です");
+  }
+  const area = args.area === undefined ? "local" : args.area;
+  if (area !== "local" && area !== "session") throw new Error("read_storage: areaはlocalまたはsessionです");
+  return { tabId: args.tabId, key: args.key, area };
 }
 
 /** in-page実行の共通化。scripting拒否だけを構造化し、func自身の検査errorは従来文言のまま返す。 */
@@ -410,21 +442,23 @@ function tablesFunc(selector, limit) {
   }
 }
 
-// localStorage読み取り（read_storage）。キー1つの値のみ（キー一覧は出さない・任意JSは実行しない）。
-// scriptingが拒否されるタブでは失敗する（fetchフォールバック不可: localStorageはfetchでは読めない。
-// 失敗はrunInPageのhonest errorで返す）。100k字スライスはread_tabと同じ安全網。
-// バイト上限（RINKA_READ_MAX_BYTES）はhost側で1点強制。
-function storageFunc(key) {
+// C3: local/sessionStorage読み取り（read_storage）。キー1つの値のみで、一覧・書込み・任意JSは行わない。
+// areaはbackgroundでも検査済みだが、in-pageでも固定語彙だけを受理する。戻り値のkey/areaはbackendが要求と照合する。
+// scriptingが拒否されるタブではfetchフォールバックせずhonest error。100k字スライスとhostのバイト上限を併用する。
+function storageFunc(key, area) {
   var MAX_CHARS = 100000;
   try {
-    var v = window.localStorage.getItem(key);
+    if (typeof key !== "string" || key.length === 0 || key.length > 200 || (area !== "local" && area !== "session")) {
+      return { ok: false, error: "read_storage: keyまたはareaが不正です" };
+    }
+    var v = area === "session" ? window.sessionStorage.getItem(key) : window.localStorage.getItem(key);
     if (v === null) {
-      return { ok: true, value: null, exists: false, truncated: false };
+      return { ok: true, key: key, area: area, value: null, exists: false, truncated: false };
     }
     var truncated = v.length > MAX_CHARS;
-    return { ok: true, value: truncated ? v.slice(0, MAX_CHARS) : v, exists: true, truncated: truncated };
+    return { ok: true, key: key, area: area, value: truncated ? v.slice(0, MAX_CHARS) : v, exists: true, truncated: truncated };
   } catch (e) {
-    return { ok: false, error: "localStorage の読み取りが拒否されました（" + (e && e.message ? e.message : String(e)) + "）。タブの権限・cookie設定・コンテキストを確認してください" };
+    return { ok: false, error: area + "Storage の読み取りが拒否されました（" + (e && e.message ? e.message : String(e)) + "）。タブの権限・cookie設定・コンテキストを確認してください" };
   }
 }
 
@@ -587,10 +621,25 @@ async function handleReq(m) {
     };
   }
   if (cmd === "storage/get") {
-    // READ系（v0.4.4・仕様会議第6回）。fetchフォールバックは不可（localStorageはfetchで読めない）
-    const tab = await browser.tabs.get(args.tabId);
-    const r = await runInPage(args.tabId, storageFunc, [args.key]);
-    return { tab: rinkaGuards.tabInfo(tab), value: r.value, exists: r.exists === true, truncated: r.truncated === true };
+    // C3: 引数検査→対象tab取得→選択areaの同意再読→MAIN world実行の順。同意取消しは実行前に止まる。
+    const storageArgs = requireStorageArgs(args);
+    const tab = await browser.tabs.get(storageArgs.tabId);
+    await requireStorageAreaConsent(storageArgs.area);
+    const r = await runInPage(storageArgs.tabId, storageFunc, [storageArgs.key, storageArgs.area], "MAIN");
+    if (r.key !== storageArgs.key || r.area !== storageArgs.area || typeof r.value !== "string" && r.value !== null || typeof r.exists !== "boolean" || typeof r.truncated !== "boolean") {
+      throw new Error("read_storage: in-page応答が要求と一致しません");
+    }
+    if (r.exists === false && (r.value !== null || r.truncated) || r.exists === true && typeof r.value !== "string") {
+      throw new Error("read_storage: in-page応答のexists/value/truncatedが矛盾しています");
+    }
+    return {
+      tab: rinkaGuards.tabInfo(tab),
+      key: storageArgs.key,
+      area: storageArgs.area,
+      value: r.value,
+      exists: r.exists,
+      truncated: r.truncated,
+    };
   }
   if (cmd === "tabs/wait") {
     // 条件待ち（urlContains/textContains の先着・500ms間隔でpoll）。host側で検査済みだが
@@ -885,7 +934,9 @@ async function onPortMessage(m) {
 function onDisconnect() {
   port = null;
   live = false;
+  capabilityRefreshGeneration += 1; // OFF後の遅延読込を無効化する
   dataCollection = [];
+  storageAreas = [];
   // hostプロセスはFirefoxにkillされる。WRITE状態なら二次的な落下処理（状態のみ初期化）
   mode = "read";
   if (writeTimer !== null) {
@@ -910,6 +961,13 @@ browser.runtime.onMessage.addListener((m) => {
 });
 browser.permissions.onAdded.addListener(() => { void refreshCapabilities(); });
 browser.permissions.onRemoved.addListener(() => { void refreshCapabilities(); });
+if (browser.storage && browser.storage.onChanged) {
+  browser.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName === "local" && changes && Object.values(rinkaCapabilities.STORAGE_KEYS).some((key) => changes[key])) {
+      void refreshCapabilities();
+    }
+  });
+}
 
 browser.action.onClicked.addListener(async () => {
   if (port) {

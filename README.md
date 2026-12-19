@@ -42,7 +42,7 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 | `wait_tab` | タブが条件を満たすまで待つ（urlContains/textContainsの先着。タイムアウトはmatched=nullでエラーにしない） | 500ms間隔・既定5秒・上限10秒 |
 | `fetch_url` | 指定URLを拡張fetchでGET/HEAD取得（cookie込み・CORS免除。送り先はrinkaがopen_tabで開いたタブと同一origin限定・対象外は拒否。`Authorization`はB2の同意まで既定拒否。値は監査に残らない。HTTP 401/403等はエラーでなく本文付きで返る） | headers 10件・本文100k字スライス後64KB |
 | `fetch_page` | 指定タブのページ本人のfetchで同一originのURLをGET/HEAD取得（C2。`credentials:"include"`・`redirect:"error"`固定。CORS/CSP/cookie規則を迂回せず、拡張fetchへのfallbackなし。`authenticationInfo`の同意まで既定拒否。任意header・userinfo・POSTは拒否） | 本文100k字スライス後64KB |
-| `read_storage` | 指定タブのlocalStorageからキー1つの値を読み取り（キー名は既知前提。fetchフォールバック不可。値は監査に残らずキー名のみ記録。READ工具・v0.4.4） | key 1〜200字・値100k字スライス後64KB |
+| `read_storage` | 指定タブのlocalStorage/sessionStorageからキー1つの値を読み取り（C3。`area:"local"|"session"`、省略時local。area別既定OFF同意。一覧・fetch fallback不可。値は監査に残らずtabId/key/areaのみ記録） | key 1〜200字・値100k字スライス後64KB |
 
 ### 書き込み（WRITE状態のみ・即時実行）
 
@@ -107,7 +107,7 @@ C2の `fetch_page` はこれと別経路で、対象タブのページ本人（p
 - `fetch_url` の自開タブ記録（openedTabs）はアドオンの再読込で消える（fail-closed。`open_tab` から開き直せば復帰）
 - `fetch_url` はGET/HEADのみ。POST/PUT等の変更系検査は対象外
 - `fetch_page` はページのCORS/CSP/cookie規則に従うため、同一originでも応答を読めないことがある。redirectは拒否され、HEADは本文を読まない
-- `read_storage` はlocalStorageのみで、sessionStorage/cookie/IndexedDBは対象外。キーの一覧も出ない（キー名を知っている前提）。JSON/PDFビューア等のscripting拒否タブではfetchフォールバック無しで失敗する（localStorageはfetchで読めないため。honest error）
+- `read_storage` はlocalStorage/sessionStorageのみで、cookie/IndexedDBは対象外。キーの一覧も出ない（キー名を知っている前提）。JSON/PDFビューア等のscripting拒否タブではfetchフォールバック無しで失敗する（honest error）
 - `run_macro` の応答サイズに上限は無い。`screenshot` を含むステップを多数並べると応答が巨大になる（1枚が既定4MBまで。撮影は通常 単体工具で呼ぶ）。`read_tab` もステップ数 × 64KBまで積み上がる
 - `run_macro` は1リクエスト内で完走する。funnel経由の潜時（1呼び5〜15秒）がステップ数に効くため、大きいマクロはクライアント側の応答タイムアウトに掛かり得る（実行自体は済んでおり監査に記録が残る。届かないのは部分レポートの側）
 
@@ -132,9 +132,9 @@ addon と native host の間で、利用者向け `message` と診断用 `rawCau
 
 分類の優先順位は loading → viewer → permission → fetch。JSON viewer と権限不足が同じ生文言を返す実測があるため、viewer 判定には `permissions.contains` も併用し、URL 末尾だけでは判定しない。権限案内は `HOST_PERMISSION_DENIED` だけに出す。MCP は従来の `content[0].text` と `isError: true` を保ち、構造化エラーのときだけ `structuredContent.error` に `{code, message, rawCause}` を追加する。従来の文字列エラーには追加しない。
 
-## Optional data collection consent（B2）
+## Optional data collection consent（B2/C3）
 
-`page_fill`は`personallyIdentifyingInfo`、`fetch_url`の`Authorization` header・sudo hostの`page_fill`・C2の`fetch_page`全体は`authenticationInfo`のoptional同意まで**既定OFF**である。Options pageのcheckbox変更というuser gestureから`browser.permissions.request` / `remove`を呼び、Firefoxのpermission状態を正本にする。hostは初期値を空にしてbackend・監査の前に`requireCapability`、addonも実行直前に`permissions.getAll()`を再読して二重強制する。`run_macro`の実stepも同じ経路で、データを収集しない`dryRun`は同意不要である。他のheaderは従来どおりで、未実装のsessionStorage・cookie・IndexedDBへtoggleを先行追加しない。詳細は[JA](docs/PRIVACY.ja.md) / [EN](docs/PRIVACY.en.md)を参照。
+`page_fill`と`fetch_url`の`Authorization` header・sudo hostの`page_fill`・`fetch_page`はB2のoptional同意まで既定OFF、Firefoxのpermission状態が正本である。C3の`read_storage`は`area:"local"|"session"`（省略時`local`）へ分け、Options pageの4 checkboxのうち2つが`browser.storage.local`の`rinkaStorageArea.local` / `rinkaStorageArea.session`を独立した既定OFF booleanで保存する。hostはbackend・監査の前、addonはMAIN world実行の直前にarea別同意を再検査し、切断時はaddon側の同意stateを清す。macroの`dryRun`は同意不要、実stepは必要。監査はtabId・key・areaだけで値を記録しない。cookie/IndexedDBにはtoggleを先行追加しない。詳細は[JA](docs/PRIVACY.ja.md) / [EN](docs/PRIVACY.en.md)を参照。
 
 ## セキュリティ設計（8箇条）
 
@@ -276,7 +276,7 @@ L1〜L4が緑で繋がらない場合、第一容疑は **L5（Vibe Work側の�
 
 ```sh
 node --experimental-strip-types --no-warnings test/run-tests.ts      # 既存110テスト（node:test / node:assert）
-node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別25テスト（A1構造化error・B2 consent・C1 page_key・C2 fetch_page）
+node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別31テスト（A1・B2・C1 page_key・C2 fetch_page・C3 read_storage）
 node --experimental-strip-types --no-warnings test/distribution-tests.ts  # B0/B1/B2 privacy・Firefox 140・PNG・XPIの12テスト
 node --experimental-strip-types --no-warnings tools/build-icons.ts         # store用PNG生成（commitしない）
 bash tools/ts-style-check.sh                                         # 構文規約のgrep機械検査。exit 0 = 規約どおり

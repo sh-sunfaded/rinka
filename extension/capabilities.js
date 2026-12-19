@@ -1,5 +1,6 @@
-/* rinka: Firefox 140 optional data collection consent の共通helper。
- * options.js と background.js が共有する。独自storageを持たず、Firefoxのpermission状態を正本にする。
+/* rinka: Firefox 140 optional data collection consent とC3 storage area consent の共通helper。
+ * options.js と background.js が共有する。Firefoxのpermission状態を正本にし、storage areaごとの同意だけを
+ * extension storageの rinkaStorageArea.local／rinkaStorageArea.session へ保存する。ページstorageの値は決して保存しない。
  * 読込失敗・未知値は空へ倒す（fail-closed）。
  */
 
@@ -44,5 +45,52 @@
     return { changed, granted };
   };
 
-  globalThis.rinkaCapabilities = { NAMES, GUIDES, isCapability, normalize, read, require, set };
+  const STORAGE_AREAS = ["local", "session"];
+  const STORAGE_KEYS = {
+    local: "rinkaStorageArea.local",
+    session: "rinkaStorageArea.session",
+  };
+  const STORAGE_GUIDES = {
+    local: "rinka: localStorageの読み取りは既定OFFです。rinkaオプションで localStorage を許可してください",
+    session: "rinka: sessionStorageの読み取りは既定OFFです。rinkaオプションで sessionStorage を許可してください",
+  };
+
+  const isStorageArea = (value) => STORAGE_AREAS.includes(value);
+
+  const normalizeStorageAreas = (value) => {
+    if (!Array.isArray(value)) return [];
+    const out = [];
+    for (const area of value) {
+      if (isStorageArea(area) && !out.includes(area)) out.push(area);
+    }
+    return out;
+  };
+
+  const readStorageAreas = async (storageApi) => {
+    try {
+      const stored = await storageApi.local.get(Object.values(STORAGE_KEYS));
+      if (!stored || typeof stored !== "object") return [];
+      return STORAGE_AREAS.filter((area) => stored[STORAGE_KEYS[area]] === true);
+    } catch {
+      return [];
+    }
+  };
+
+  const requireStorageArea = (granted, area) => {
+    if (!isStorageArea(area)) throw new Error(`rinka: 未知のstorage areaです: ${String(area)}`);
+    if (!normalizeStorageAreas(granted).includes(area)) throw new Error(STORAGE_GUIDES[area]);
+  };
+
+  /** area別のkeyへbooleanだけを保存し、他areaの同時更新を上書きしない。ページstorageの値は保存しない。 */
+  const setStorageArea = async (storageApi, area, enabled) => {
+    if (!isStorageArea(area)) throw new Error(`rinka: 未知のstorage areaです: ${String(area)}`);
+    await storageApi.local.set({ [STORAGE_KEYS[area]]: enabled === true });
+    return readStorageAreas(storageApi);
+  };
+
+  globalThis.rinkaCapabilities = {
+    NAMES, GUIDES, isCapability, normalize, read, require, set,
+    STORAGE_AREAS, STORAGE_KEYS, STORAGE_GUIDES, isStorageArea,
+    normalizeStorageAreas, readStorageAreas, requireStorageArea, setStorageArea,
+  };
 })();

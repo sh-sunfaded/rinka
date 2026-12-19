@@ -13,9 +13,9 @@
  */
 
 import { fromAddonError, makeError } from "./errors.ts";
-import { normalizeCapabilities } from "./capabilities.ts";
+import { normalizeCapabilities, normalizeStorageAreas } from "./capabilities.ts";
 import { isFillFieldResult, isHistoryRow, isProbeElement, isRecord, isSelectInfo, isTabInfo, isTableInfo } from "./types.ts";
-import type { Backend, BackendMode, DataCollectionCapability, FetchPageResult, FetchUrlResult, FillField, FillFieldResult, HistoryRow, HttpHeader, PageKey, ProbeElement, SelectInfo, StorageValue, TabInfo, TableInfo } from "./types.ts";
+import type { Backend, BackendMode, DataCollectionCapability, FetchPageResult, FetchUrlResult, FillField, FillFieldResult, HistoryRow, HttpHeader, PageKey, ProbeElement, SelectInfo, StorageArea, StorageValue, TabInfo, TableInfo } from "./types.ts";
 
 export const BACKEND_CALL_TIMEOUT_MS = 15000;
 
@@ -44,6 +44,7 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
   let idSeq = 0;
   let mode: BackendMode = "read"; // addon の {t:"mode"} 通知で追従（初期はread）
   let dataCollection: DataCollectionCapability[] = []; // consent通知が届くまで空＝全optional機能を拒否
+  let storageAreas: StorageArea[] = []; // C3: area通知が届くまで空＝local/sessionとも拒否
   const pending = new Map<number, Pending>();
 
   const call = (cmd: string, args: Record<string, unknown>, failClosed: string): Promise<Record<string, unknown>> => {
@@ -74,12 +75,14 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
   return {
     getMode: (): BackendMode => mode,
     getCapabilities: (): DataCollectionCapability[] => [...dataCollection],
+    getStorageAreas: (): StorageArea[] => [...storageAreas],
 
     /** アドオンからの応答1件（index.ts がフレーム解釈して渡す）。 */
     onMessage: (o: unknown): void => {
       if (!isRecord(o)) return;
       if (o.t === "capabilities") {
         dataCollection = normalizeCapabilities(o.dataCollection);
+        storageAreas = normalizeStorageAreas(o.storageAreas);
         return;
       }
       if (o.t === "mode") {
@@ -208,12 +211,16 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
       return { tab: r.tab, url, method, responseUrl: r.responseUrl, status: r.status, ok: r.ok, contentType: r.contentType, body: r.body };
     },
 
-    readStorage: async (tabId: number, key: string): Promise<StorageValue> => {
-      const r = await callRecord("storage/get", { tabId, key }, "rinka: fail-closed（localStorageを取得できません）");
-      if (!isTabInfo(r.tab)) throw new Error("rinka: fail-closed（タブ情報が不正です）");
-      if (typeof r.value !== "string" && r.value !== null) throw new Error("rinka: fail-closed（localStorage値の応答形が不正です）");
-      if (typeof r.exists !== "boolean" || typeof r.truncated !== "boolean") {
-        throw new Error("rinka: fail-closed（localStorage値の応答形が不正です）");
+    readStorage: async (tabId: number, key: string, area: StorageArea): Promise<StorageValue> => {
+      const r = await callRecord("storage/get", { tabId, key, area }, `rinka: fail-closed（${area}Storageを取得できません）`);
+      if (!isTabInfo(r.tab) || r.tab.tabId !== tabId || r.key !== key || r.area !== area) {
+        throw new Error("rinka: fail-closed（read_storageの応答が要求と一致しません）");
+      }
+      if (typeof r.value !== "string" && r.value !== null || typeof r.exists !== "boolean" || typeof r.truncated !== "boolean") {
+        throw new Error("rinka: fail-closed（read_storage値の応答形が不正です）");
+      }
+      if (r.exists === false && (r.value !== null || r.truncated) || r.exists === true && typeof r.value !== "string") {
+        throw new Error("rinka: fail-closed（read_storageのexists/value/truncatedが矛盾しています）");
       }
       return { tab: r.tab, value: r.value, exists: r.exists, truncated: r.truncated };
     },

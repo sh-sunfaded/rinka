@@ -437,3 +437,4 @@ test("B2 background: 同意なしのfetch/fillは実APIへ到達せず、付与�
 
 await import("./c1-feature-tests.ts");
 await import("./c2-feature-tests.ts");
+await import("./c3-feature-tests.ts");

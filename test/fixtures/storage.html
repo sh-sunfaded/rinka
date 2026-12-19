@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <title>rinka read_storage C3 検証用フィクスチャ</title>
+  <style>
+    body { font-family: sans-serif; margin: 2rem auto; max-width: 720px; line-height: 1.6; }
+    button { margin: 0.25rem; padding: 0.5rem 0.8rem; }
+    output { display: block; padding: 0.5rem; background: #f4f4f4; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>rinka read_storage C3 検証</h1>
+  <p>
+    このディレクトリで <code>python3 -m http.server 8000</code> を起動し、
+    <code>http://127.0.0.1:8000/storage.html</code> を開く。file: では検証しない。
+  </p>
+  <p>
+    同じキー <code>rinka-ft-storage</code> に、localStorage へ <code>local-secret</code>、
+    sessionStorage へ <code>session-secret</code> を保存する。実在のtokenや個人情報は使わない。
+  </p>
+  <button id="setup" type="button">local/session の検証値を設定</button>
+  <button id="clear" type="button">検証値を削除</button>
+  <output id="status" aria-live="polite"></output>
+  <h2>Firefox観察の順序</h2>
+  <ol>
+    <li>rinka Options の localStorage と sessionStorage を両方 OFF にする。</li>
+    <li>上のボタンで検証値を設定し、このタブの tabId を <code>tools/field-test.sh</code> へ伝える。</li>
+    <li>スクリプトの案内に従って、local だけ ON、両方 ON、local だけ OFF、両方 OFF へ切り替える。</li>
+  </ol>
+  <p>sessionStorage はこのタブのtabセッションに固有。別タブへ同じ値が共有されないことも確認する。</p>
+  <script>
+    "use strict";
+    const KEY = "rinka-ft-storage";
+    const status = document.getElementById("status");
+    const show = () => {
+      status.textContent = "localStorage: " + String(localStorage.getItem(KEY)) +
+        "\nsessionStorage: " + String(sessionStorage.getItem(KEY));
+    };
+    document.getElementById("setup").addEventListener("click", () => {
+      localStorage.setItem(KEY, "local-secret");
+      sessionStorage.setItem(KEY, "session-secret");
+      show();
+    });
+    document.getElementById("clear").addEventListener("click", () => {
+      localStorage.removeItem(KEY);
+      sessionStorage.removeItem(KEY);
+      show();
+    });
+    show();
+  </script>
+</body>
+</html>

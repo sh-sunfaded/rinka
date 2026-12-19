@@ -208,28 +208,33 @@ test("B1: Firefox 140・data collection taxonomy・technicalAndInteraction非申
   }
 });
 
-test("B2: options_uiがuser gestureの同意toggleとprivacy導線を配布する", () => {
+test("B2/C3: options_uiがuser gestureの同意toggleとarea別storage同意を配布する", () => {
   const manifest = expectRecord(JSON.parse(read("extension/manifest.json")), "manifest");
   const options = expectRecord(manifest.options_ui, "options_ui");
   assert.equal(options.page, "options.html");
   assert.equal(options.open_in_tab, true);
+  const permissions = manifest.permissions;
+  assert.ok(Array.isArray(permissions), "permissionsは配列であること");
+  assert.ok(permissions.includes("storage"), "storage area consentにはstorage permissionが必要");
+  assert.ok(!permissions.includes("cookies"), "C3でcookies permissionを追加しないこと");
   const html = read("extension/options.html");
   requireTerms(html, [
     "browsingActivity", "websiteContent", "websiteActivity", "personallyIdentifyingInfo", "authenticationInfo",
+    "localStorage", "sessionStorage", "rinkaStorageArea.local", "rinkaStorageArea.session",
     "既定OFF", "PRIVACY.ja.md", "PRIVACY.en.md", 'src="capabilities.js"', 'src="options.js"',
   ], "options.html");
   assert.ok(!/<script\b[^>]*>/i.test(html.replace(/<script\s+src="(?:capabilities|options)\.js"><\/script>/g, "")), "inline scriptを入れないこと");
-  assert.equal((html.match(/type="checkbox"/g) ?? []).length, 2);
+  assert.equal((html.match(/type="checkbox"/g) ?? []).length, 4);
   assert.ok(!/type="checkbox"[^>]*checked/i.test(html), "checkboxのHTML既定をONにしないこと");
   const script = read("extension/options.js");
-  requireTerms(script, ["addEventListener(\"change\"", "rinkaCapabilities.set", "browser.permissions", "capabilities/refresh"], "options.js");
+  requireTerms(script, ["addEventListener(\"change\"", "rinkaCapabilities.set", "rinkaCapabilities.setStorageArea", "browser.permissions", "browser.storage", "capabilities/refresh"], "options.js");
   assert.ok(!script.includes("innerHTML"), "options.jsへinnerHTMLを使わないこと");
-  assert.ok(!script.includes("browser.storage"), "独自storageへ同意状態を複製しないこと");
-  requireTerms(read("extension/capabilities.js"), ["permissionsApi.request", "permissionsApi.remove", "permissionsApi.getAll"], "capabilities.js");
-  requireTerms(read("README.md"), ["fetch_page", "23本", "C2"], "README.md");
+  const addonCapabilities = read("extension/capabilities.js");
+  requireTerms(addonCapabilities, ["permissionsApi.request", "permissionsApi.remove", "permissionsApi.getAll", "readStorageAreas", "requireStorageArea", "setStorageArea"], "capabilities.js");
+  requireTerms(read("README.md"), ["fetch_page", "23本", "C2", "C3", "sessionStorage"], "README.md");
   requireTerms(read("extension/options.html"), ["fetch_page", "同一origin"], "options.html");
-  requireTerms(read("extension/capabilities.js"), ["fetch_page"], "capabilities.js");
-  requireTerms(read("native-host/src/capabilities.ts"), ["fetch_page"], "native-host/src/capabilities.ts");
+  requireTerms(addonCapabilities, ["fetch_page"], "capabilities.js");
+  requireTerms(read("native-host/src/capabilities.ts"), ["fetch_page", "localStorage", "sessionStorage"], "native-host/src/capabilities.ts");
 });
 
 test("B1: PNGはsourceにcommitせず、XPI生成時のCRC・decode・非空pixelを検査する", async () => {

@@ -83,8 +83,9 @@ const createFakeBackend = (): Backend & { mode: BackendMode; seen: string[] } =>
     mode: "read",
     seen: [],
     getMode: (): BackendMode => fake.mode,
-    // 既存110件はB2前の成功経路を回帰検査する。既定OFFの証明はfeature-tests側の空capabilityで行う。
+    // 既存110件はB2/C3前の成功経路を回帰検査する。既定OFFの証明はfeature-tests側の空consentで行う。
     getCapabilities: () => ["personallyIdentifyingInfo", "authenticationInfo"],
+    getStorageAreas: () => ["local", "session"],
     listTabs: async () => ({ tabs: [{ tabId: 7, url: "https://example.invalid/a", title: "例A", active: true }] }),
     readTab: async (tabId: number) => ({ tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, text: "本文SECRETTEXT-MARKERだよ" }),
     screenshot: async (tabId: number) => ({ tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, base64: "QUJDRA==" }),
@@ -127,7 +128,7 @@ const createFakeBackend = (): Backend & { mode: BackendMode; seen: string[] } =>
         body: method === "HEAD" ? "" : "本文SECRETPAGEFETCH-MARKERだよ",
       };
     },
-    readStorage: async (tabId: number, key: string) => {
+    readStorage: async (tabId: number, key: string, area: "local" | "session") => {
       fake.seen.push(`storage:${tabId}:${key}`);
       if (key === "absent") return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, value: null, exists: false, truncated: false };
       return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, value: `値SECRETSTORAGE-MARKER(${key})`, exists: true, truncated: false };
@@ -1468,9 +1469,10 @@ test("ext: background.jsのread_storage/src実装の静的検査", () => {
   const bg = readFileSync(join(ROOT, "extension", "background.js"), "utf8");
   assert.ok(bg.includes('cmd === "storage/get"'), "storage/getのcmdハンドラがある");
   assert.ok(bg.includes("localStorage.getItem"), "localStorage.getItemで読む（getItemのみで書かない）");
-  assert.ok(!bg.includes("localStorage.setItem"), "localStorageへの書込みは無い");
+  assert.ok(bg.includes("sessionStorage.getItem"), "sessionStorage.getItemで読む（getItemのみで書かない）");
+  assert.ok(!bg.includes("localStorage.setItem") && !bg.includes("sessionStorage.setItem"), "page storageへの書込みは無い");
   assert.ok(bg.includes("SRC_TAGS"), "page_probeのsrc欄はSRC_TAGSで該当タグを限定している");
-  assert.ok(bg.includes("runInPage(args.tabId, storageFunc"), "storage/getはrunInPage経由");
+  assert.ok(bg.includes("runInPage(storageArgs.tabId, storageFunc"), "storage/getはarea付きでrunInPage経由");
 });
 
 test("ext: background.jsのpage_probe checked欄実装の静的検査（v0.4.5・仕様会議第7回）", () => {

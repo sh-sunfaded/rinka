@@ -4,7 +4,7 @@
  * header値・fill値はここを通さない。capability名だけを扱う。
  */
 
-import type { Backend, DataCollectionCapability } from "./types.ts";
+import type { Backend, DataCollectionCapability, StorageArea } from "./types.ts";
 
 export const CAPABILITY_GUIDE: Record<DataCollectionCapability, string> = {
   personallyIdentifyingInfo: "rinka: page_fillは既定OFFです。Firefoxのrinkaオプションで personallyIdentifyingInfo（フォーム入力）を許可してください",
@@ -27,4 +27,27 @@ export const normalizeCapabilities = (value: unknown): DataCollectionCapability[
 /** backend呼出しの直前で使う。未許可ならbackendへrequestを送る前に例外を出す。 */
 export const requireCapability = (backend: Pick<Backend, "getCapabilities">, capability: DataCollectionCapability): void => {
   if (!backend.getCapabilities().includes(capability)) throw new Error(CAPABILITY_GUIDE[capability]);
+};
+
+/** C3: local/sessionの同意だけを扱う。page storageのkey名とvalueはhostへ通知しない。 */
+export const STORAGE_AREA_GUIDE: Record<StorageArea, string> = {
+  local: "rinka: localStorageの読み取りは既定OFFです。rinkaオプションで localStorage を許可してください",
+  session: "rinka: sessionStorageの読み取りは既定OFFです。rinkaオプションで sessionStorage を許可してください",
+};
+
+export const isStorageArea = (value: unknown): value is StorageArea => value === "local" || value === "session";
+
+export const normalizeStorageAreas = (value: unknown): StorageArea[] => {
+  if (!Array.isArray(value)) return [];
+  const out: StorageArea[] = [];
+  for (const item of value) {
+    if (isStorageArea(item) && !out.includes(item)) out.push(item);
+  }
+  return out;
+};
+
+/** 選択areaの同意をbackend・監査の前で強制する。未許可と未知areaは拒否する。 */
+export const requireStorageArea = (backend: Pick<Backend, "getStorageAreas">, area: StorageArea): void => {
+  if (!isStorageArea(area)) throw new Error(`rinka: 未知のstorage areaです: ${String(area)}`);
+  if (!backend.getStorageAreas().includes(area)) throw new Error(STORAGE_AREA_GUIDE[area]);
 };

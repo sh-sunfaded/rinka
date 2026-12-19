@@ -49,9 +49,9 @@
  * 構文規約: as断言不使用（args/fields は形状ガード＋typeof絞り込みで受ける）。
  */
 
-import { requireCapability } from "./capabilities.ts";
+import { requireCapability, requireStorageArea } from "./capabilities.ts";
 import { isFillFieldResult, isMacroStep, isPageKey, isRecord, isTabInfo, PAGE_KEYS } from "./types.ts";
-import type { Backend, BackendMode, MacroExpect, MacroStep, PageKey } from "./types.ts";
+import type { Backend, BackendMode, MacroExpect, MacroStep, PageKey, StorageArea } from "./types.ts";
 import type { Config } from "./config.ts";
 import type { Audit } from "./audit.ts";
 
@@ -225,15 +225,17 @@ export const TOOLS: ToolDef[] = [
   {
     name: "read_storage",
     description:
-      "指定タブの localStorage からキー1つの値を読み取ります（READ工具・READ/WRITE両状態で可・v0.4.4）。キーの一覧は出ません（キー名を知っている前提の読み取り専用）。scriptingが拒否されるタブ（JSON/PDFビューア等）では失敗します（fetchフォールバック不可: localStorageはfetchで読めないため）。値は監査ログに残りません（キー名のみ記録）。JWT等の機微値が入っていることもあるので取り扱いに注意。" +
+      "指定タブの localStorage または sessionStorage からキー1つの値を読み取ります（C3・READ/WRITE両状態で可）。area は local／session のみで、省略時は local です。area ごとの同意が既定OFFで、rinkaオプションで選択areaを許可するまでbackend呼出し前に拒否します。キーの一覧と書込みはなく、scripting拒否タブではfetchフォールバックもしません。値は監査ログに残さず、tabId・キー名・areaだけを記録します。JWT等の機微値が入っていることもあるので取り扱いに注意。" +
       UNTRUSTED_NOTE,
     inputSchema: {
       type: "object",
       properties: {
         tabId: { type: "integer", description: "list_tabs で得た tabId" },
-        key: { type: "string", description: "localStorageのキー名（1〜200字）" },
+        key: { type: "string", description: "読み取るキー名（1〜200字）" },
+        area: { type: "string", enum: ["local", "session"], description: "読み取りarea（既定local）" },
       },
       required: ["tabId", "key"],
+      additionalProperties: false,
     },
   },
 
@@ -588,7 +590,7 @@ export type ValidatedTool =
   | { tool: "wait_tab"; tabId: number; urlContains: string | null; textContains: string | null; timeoutSec: number }
   | { tool: "fetch_url"; url: string; method: "GET" | "HEAD"; headers: { name: string; value: string }[] }
   | { tool: "fetch_page"; tabId: number; url: string; method: "GET" | "HEAD" }
-  | { tool: "read_storage"; tabId: number; key: string }
+  | { tool: "read_storage"; tabId: number; key: string; area: StorageArea }
   | { tool: "open_tab"; url: string; active: boolean }
   | { tool: "close_tab"; tabId: number }
   | { tool: "activate_tab"; tabId: number }
@@ -712,12 +714,20 @@ export const validateToolArgs = (name: string, rawArgs: unknown, config: Config)
   }
 
   if (name === "read_storage") {
+    const allowed = new Set(["tabId", "key", "area"]);
+    for (const key of Object.keys(args)) {
+      if (!allowed.has(key)) throw new Error(`read_storage: 未知の引数は受付けません: ${key}`);
+    }
     const tabId = requireTabId(args);
     const key = args.key;
     if (typeof key !== "string" || key.length === 0 || key.length > 200) {
       throw new Error("key は1〜200字の文字列で指定してください");
     }
-    return { tool: "read_storage", tabId, key };
+    const area = args.area === undefined ? "local" : args.area;
+    if (area !== "local" && area !== "session") {
+      throw new Error("read_storage: area は local または session で指定してください");
+    }
+    return { tool: "read_storage", tabId, key, area };
   }
 
   if (name === "open_tab") {
@@ -895,9 +905,9 @@ const execTool = async (v: ValidatedTool, deps: ToolDeps): Promise<Record<string
   }
 
   if (v.tool === "read_storage") {
-    // 監査: 家規5のread_storage版。値は絶対に書かない（キー名のみ）
-    deps.audit.record("read_storage", { tabId: v.tabId, key: v.key });
-    const r = await deps.backend.readStorage(v.tabId, v.key);
+    // C3: 監査はtabId・key・areaだけ。値は絶対に書かない。MCP応答shapeは既存のまま維持する。
+    deps.audit.record("read_storage", { tabId: v.tabId, key: v.key, area: v.area });
+    const r = await deps.backend.readStorage(v.tabId, v.key, v.area);
     // 値はページ由来と同じくuntrustedデータ（wrapUntrusted）。バイト上限の唯一の強制点。exists=falseならvalueはnull
     return {
       tab: r.tab,
@@ -1189,8 +1199,13 @@ const runMacro = async (args: Record<string, unknown>, deps: ToolDeps): Promise<
   return { dryRun: false, ok: true, steps: report, tabs: finalTabs.tabs };
 };
 
-/** B2: 検証済み引数だけを見て、backend呼出し前にoptional consentを強制する。値は読まない。 */
+/** B2/C3: 検証済み引数だけを見て、backend呼出し前にoptional・area consentを強制する。値は読まない。 */
 const requireToolCapabilities = (name: string, args: Record<string, unknown>, deps: ToolDeps): void => {
+  if (name === "read_storage") {
+    const area = args.area;
+    if (area !== "local" && area !== "session") throw new Error("read_storage: area が不正です");
+    requireStorageArea(deps.backend, area);
+  }
   if (name === "fetch_page") {
     // ページprincipalでもcookie等のauthentication infoを送るため、工具全体を既定OFFにする。
     requireCapability(deps.backend, "authenticationInfo");

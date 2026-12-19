@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "rinka",
   "version": "0.4.7",
-  "description": "Vibe MCP橋。ツールバーアイコンでOFF/ON/WRITEを循環切替。ONの間はFirefoxの読み取りツール（タブ一覧・本文・select選択肢列挙・要素列挙・表構造・条件待ち・スクリーンショット・履歴検索）、WRITE（バッジW・自動落ちあり）の間は書込みツール（タブ操作・ナビゲーション・クリック・フォーム入力・スクロール）に加えて、ONの間はlocalStorage読み取り工具もVibe Workに貸す（v0.4.4）。",
+  "description": "Vibe MCP橋。ツールバーアイコンでOFF/ON/WRITEを循環切替。ONの間はFirefoxの読み取りツール（タブ一覧・本文・select選択肢列挙・要素列挙・表構造・条件待ち・スクリーンショット・履歴検索）、WRITE（バッジW・自動落ちあり）の間は書込みツール（タブ操作・ナビゲーション・クリック・フォーム入力・スクロール）に加えて、ONの間はlocalStorage/sessionStorage読み取り工具もarea別の既定OFF同意付きでVibe Workに貸す（C3）。",
   "browser_specific_settings": {
     "gecko": {
       "id": "{05d1c7e7-a96a-4750-9202-388d104b2ab6}",
@@ -27,7 +27,7 @@
     "page": "options.html",
     "open_in_tab": true
   },
-  "permissions": ["tabs", "scripting", "history", "nativeMessaging"],
+  "permissions": ["tabs", "scripting", "history", "nativeMessaging", "storage"],
   "host_permissions": ["<all_urls>"],
   "incognito": "not_allowed",
   "icons": {
