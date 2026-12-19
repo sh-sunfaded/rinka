@@ -109,8 +109,8 @@ rinka_field_test_c3() {
   c3_expect_value "session ON" "rinka-ft-storage" "session-secret"
   c3_call 75 "$tab_id" "rinka-ft-absent" "session"
   c3_expect_absent
-  c3_call 76 "$tab_id" "rinka-ft-storage" "cookie"
-  c3_expect_denied "未知area=cookie" "area"
+  c3_call 76 "$tab_id" "rinka-ft-storage" "indexeddb"
+  c3_expect_denied "未知area=indexeddb" "area"
   c3_call 77 "$tab_id" "rinka-ft-storage" "local" "unknown"
   c3_expect_denied "未知argument" "未知の引数"
 

@@ -15,7 +15,7 @@
  *   addon→host: {t:"resp", id, ok:bool, result|error, errorCode?, rawCause?}
  *               （大容量もこの1形。host側の32MBフレーム上限が防衛）
  *               / {t:"mode", v:"read"|"write"}
- *               / {t:"capabilities", dataCollection:[...], storageAreas:[...]}（B2/C3: 同意状態）
+ *               / {t:"capabilities", dataCollection:[...], storageAreas:[...]}（B2/C3/C4: 同意状態）
  *
  * ガード（仕様書v1.1 §3。純関数は guards.js＝rinkaGuards。Node側テスト対象）:
  *   一次mode  : このファイル。rinkaGuards.WRITE_CMDS は mode==="write" でなければ拒否
@@ -48,7 +48,7 @@ let port = null; // browser.runtime.Port
 let live = false;
 let mode = "read"; // "read" | "write" — host側modeガードと同一情報のaddon側一次
 let dataCollection = []; // B2: Firefoxのoptional同意。読込失敗時も空＝拒否
-let storageAreas = []; // C3: local/session別同意。読込失敗時も空＝拒否
+let storageAreas = []; // C3/C4: local/session/cookie別同意。読込失敗時も空＝拒否
 let capabilityRefreshGeneration = 0; // 古い非同期読込が新しい同意stateを上書きしないための単調generation
 let writeTimeoutSec = 1800; // hostから {t:"cfg"} で上書きされる（RINKA_WRITE_TIMEOUT_SECONDS）
 let writeTimer = null; // WRITE自動落ちタイマー
@@ -93,14 +93,14 @@ async function requireDataCollection(capability) {
   rinkaCapabilities.require(snapshot.dataCollection, capability);
 }
 
-/** C3: 選択areaの最新同意をin-page実行の直前に再読する。通知遅延を許可へ倒さない。 */
+/** C3/C4: 選択areaの最新同意をin-page実行の直前に再読する。通知遅延を許可へ倒さない。 */
 async function requireStorageAreaConsent(area) {
   const snapshot = await refreshCapabilities();
   if (snapshot === null) throw new Error("rinka: 同意状態が更新中です。再実行してください");
   rinkaCapabilities.requireStorageArea(snapshot.storageAreas, area);
 }
 
-/** C3: hostと同一の厳格な引数検査。area省略だけをlocalへ正規化し、未知argは拒否する。 */
+/** C3/C4: hostと同一の厳格な引数検査。area省略だけをlocalへ正規化し、未知argは拒否する。 */
 function requireStorageArgs(args) {
   if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("read_storage: 引数の形が不正です");
   const allowed = new Set(["tabId", "key", "area"]);
@@ -112,7 +112,10 @@ function requireStorageArgs(args) {
     throw new Error("read_storage: keyは1〜200字の文字列です");
   }
   const area = args.area === undefined ? "local" : args.area;
-  if (area !== "local" && area !== "session") throw new Error("read_storage: areaはlocalまたはsessionです");
+  if (area !== "local" && area !== "session" && area !== "cookie") throw new Error("read_storage: areaはlocal・session・cookieです");
+  if (area === "cookie" && !/^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,200}$/.test(args.key)) {
+    throw new Error("read_storage: cookieのkeyは1〜200字のASCII tokenです");
+  }
   return { tabId: args.tabId, key: args.key, area };
 }
 
@@ -442,23 +445,48 @@ function tablesFunc(selector, limit) {
   }
 }
 
-// C3: local/sessionStorage読み取り（read_storage）。キー1つの値のみで、一覧・書込み・任意JSは行わない。
+// C3/C4: local/sessionStorageとdocument.cookieの読み取り（read_storage）。1つの値のみで、一覧・書込み・任意JSは行わない。
 // areaはbackgroundでも検査済みだが、in-pageでも固定語彙だけを受理する。戻り値のkey/areaはbackendが要求と照合する。
-// scriptingが拒否されるタブではfetchフォールバックせずhonest error。100k字スライスとhostのバイト上限を併用する。
+// cookieはMAIN worldのdocument.cookieだけを解析する。HttpOnly・cookies API・fetch fallback・decodeは使わない。
+// 同名の重複と、指定nameに=がない要素は値を一意に確定できないためfail-closedで拒否する。
+// scriptingが拒否されるタブではhonest error。100k字スライスとhostのバイト上限を併用する。
 function storageFunc(key, area) {
   var MAX_CHARS = 100000;
   try {
-    if (typeof key !== "string" || key.length === 0 || key.length > 200 || (area !== "local" && area !== "session")) {
+    var validArea = area === "local" || area === "session" || area === "cookie";
+    var validKey = typeof key === "string" && key.length > 0 && key.length <= 200;
+    if (area === "cookie") validKey = validKey && /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,200}$/.test(key);
+    if (!validKey || !validArea) {
       return { ok: false, error: "read_storage: keyまたはareaが不正です" };
     }
-    var v = area === "session" ? window.sessionStorage.getItem(key) : window.localStorage.getItem(key);
+    var v = null;
+    if (area === "cookie") {
+      var raw = document.cookie;
+      if (typeof raw !== "string") return { ok: false, error: "read_storage: document.cookieを文字列として読めません" };
+      var elements = raw.split(";");
+      var found = false;
+      for (var i = 0; i < elements.length; i += 1) {
+        var element = elements[i].replace(/^[ \t]+/, "");
+        if (element === "") continue;
+        var eq = element.indexOf("=");
+        var name = eq === -1 ? element : element.slice(0, eq);
+        if (name !== key) continue;
+        if (eq === -1) return { ok: false, error: "read_storage: 指定したcookie nameに=がない要素があり、値を確定できません" };
+        if (found) return { ok: false, error: "read_storage: 同名cookieが重複しており、値を一意に確定できません" };
+        found = true;
+        v = element.slice(eq + 1);
+      }
+    } else {
+      v = area === "session" ? window.sessionStorage.getItem(key) : window.localStorage.getItem(key);
+    }
     if (v === null) {
       return { ok: true, key: key, area: area, value: null, exists: false, truncated: false };
     }
     var truncated = v.length > MAX_CHARS;
     return { ok: true, key: key, area: area, value: truncated ? v.slice(0, MAX_CHARS) : v, exists: true, truncated: truncated };
   } catch (e) {
-    return { ok: false, error: area + "Storage の読み取りが拒否されました（" + (e && e.message ? e.message : String(e)) + "）。タブの権限・cookie設定・コンテキストを確認してください" };
+    var target = area === "cookie" ? "cookie" : area + "Storage";
+    return { ok: false, error: "read_storage: " + target + " の読み取りが拒否されました（" + (e && e.message ? e.message : String(e)) + "）。タブの権限・cookie設定・コンテキストを確認してください" };
   }
 }
 
@@ -621,7 +649,7 @@ async function handleReq(m) {
     };
   }
   if (cmd === "storage/get") {
-    // C3: 引数検査→対象tab取得→選択areaの同意再読→MAIN world実行の順。同意取消しは実行前に止まる。
+    // C3/C4: 引数検査→対象tab取得→選択areaの同意再読→MAIN world実行の順。同意取消しは実行前に止まる。
     const storageArgs = requireStorageArgs(args);
     const tab = await browser.tabs.get(storageArgs.tabId);
     await requireStorageAreaConsent(storageArgs.area);

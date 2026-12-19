@@ -44,7 +44,7 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
   let idSeq = 0;
   let mode: BackendMode = "read"; // addon の {t:"mode"} 通知で追従（初期はread）
   let dataCollection: DataCollectionCapability[] = []; // consent通知が届くまで空＝全optional機能を拒否
-  let storageAreas: StorageArea[] = []; // C3: area通知が届くまで空＝local/sessionとも拒否
+  let storageAreas: StorageArea[] = []; // C3/C4: area通知が届くまで空＝全area拒否
   const pending = new Map<number, Pending>();
 
   const call = (cmd: string, args: Record<string, unknown>, failClosed: string): Promise<Record<string, unknown>> => {
@@ -212,7 +212,8 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
     },
 
     readStorage: async (tabId: number, key: string, area: StorageArea): Promise<StorageValue> => {
-      const r = await callRecord("storage/get", { tabId, key, area }, `rinka: fail-closed（${area}Storageを取得できません）`);
+      const storageName = area === "cookie" ? "cookie" : `${area}Storage`;
+      const r = await callRecord("storage/get", { tabId, key, area }, `rinka: fail-closed（${storageName}を取得できません）`);
       if (!isTabInfo(r.tab) || r.tab.tabId !== tabId || r.key !== key || r.area !== area) {
         throw new Error("rinka: fail-closed（read_storageの応答が要求と一致しません）");
       }

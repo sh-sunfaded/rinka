@@ -153,7 +153,7 @@ const storageResult = (area = "local") => ({
 
 test("C3 addon capabilities: local/sessionは独立した既定OFFで、booleanだけをarea別keyへ保存する", async () => {
   const capabilities = loadCapabilities();
-  assert.deepEqual(record(capabilities).STORAGE_AREAS, ["local", "session"]);
+  assert.deepEqual(record(capabilities).STORAGE_AREAS.slice(0, 2), ["local", "session"]);
   assert.deepEqual(api(capabilities, "normalizeStorageAreas")(["local", "local", "unknown", "session"]), ["local", "session"]);
   assert.deepEqual(api(capabilities, "normalizeStorageAreas")("local"), []);
   assert.throws(() => api(capabilities, "requireStorageArea")([], "local"), /localStorage/);
@@ -233,7 +233,7 @@ test("C3 host read_storage: area既定・独立同意・厳格な引数・既存
   await callTool("read_storage", { tabId: 7, key: "token", area: "session" }, d);
   assert.equal(seen.length, 2);
   for (const args of [
-    { tabId: 7, key: "token", area: "cookie" },
+    { tabId: 7, key: "token", area: "indexeddb" },
     { tabId: 7, key: "token", extra: true },
     { tabId: 7, key: "" },
     { tabId: 7, key: "x".repeat(201) },
@@ -313,7 +313,7 @@ test("C3 background: local/sessionをMAIN worldで読み、同意取消しと未
   await assert.rejects(Promise.resolve(handle({ cmd: "storage/get", args: { tabId: 7, key: "token", area: "session" } })), /sessionStorage/);
   assert.equal(env.calls.script, 3, "revoked area must stop before in-page execution");
   for (const args of [
-    { tabId: 7, key: "token", area: "cookie" },
+    { tabId: 7, key: "token", area: "indexeddb" },
     { tabId: 7, key: "token", extra: true },
     { tabId: 7, key: "" },
   ]) {

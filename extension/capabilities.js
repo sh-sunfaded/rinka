@@ -1,6 +1,6 @@
-/* rinka: Firefox 140 optional data collection consent とC3 storage area consent の共通helper。
+/* rinka: Firefox 140 optional data collection consent とC3/C4 storage area consent の共通helper。
  * options.js と background.js が共有する。Firefoxのpermission状態を正本にし、storage areaごとの同意だけを
- * extension storageの rinkaStorageArea.local／rinkaStorageArea.session へ保存する。ページstorageの値は決して保存しない。
+ * extension storageの rinkaStorageArea.local／session／cookie へ保存する。ページstorageの値は決して保存しない。
  * 読込失敗・未知値は空へ倒す（fail-closed）。
  */
 
@@ -45,14 +45,16 @@
     return { changed, granted };
   };
 
-  const STORAGE_AREAS = ["local", "session"];
+  const STORAGE_AREAS = ["local", "session", "cookie"];
   const STORAGE_KEYS = {
     local: "rinkaStorageArea.local",
     session: "rinkaStorageArea.session",
+    cookie: "rinkaStorageArea.cookie",
   };
   const STORAGE_GUIDES = {
     local: "rinka: localStorageの読み取りは既定OFFです。rinkaオプションで localStorage を許可してください",
     session: "rinka: sessionStorageの読み取りは既定OFFです。rinkaオプションで sessionStorage を許可してください",
+    cookie: "rinka: document.cookieの読み取りは既定OFFです。rinkaオプションで cookie を許可してください",
   };
 
   const isStorageArea = (value) => STORAGE_AREAS.includes(value);

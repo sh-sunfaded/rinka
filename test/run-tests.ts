@@ -83,9 +83,9 @@ const createFakeBackend = (): Backend & { mode: BackendMode; seen: string[] } =>
     mode: "read",
     seen: [],
     getMode: (): BackendMode => fake.mode,
-    // 既存110件はB2/C3前の成功経路を回帰検査する。既定OFFの証明はfeature-tests側の空consentで行う。
+    // 既存110件はB2/C3/C4前の成功経路を回帰検査する。既定OFFの証明はfeature-tests側の空consentで行う。
     getCapabilities: () => ["personallyIdentifyingInfo", "authenticationInfo"],
-    getStorageAreas: () => ["local", "session"],
+    getStorageAreas: () => ["local", "session", "cookie"],
     listTabs: async () => ({ tabs: [{ tabId: 7, url: "https://example.invalid/a", title: "例A", active: true }] }),
     readTab: async (tabId: number) => ({ tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, text: "本文SECRETTEXT-MARKERだよ" }),
     screenshot: async (tabId: number) => ({ tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, base64: "QUJDRA==" }),
@@ -593,7 +593,7 @@ test("tools: fetch_url — readMaxBytes上限強制（read_tabと同一経路）
   assert.ok(!c.endsWith("\uFFFD"), "末尾の壊れたUTF-8は捨てる");
 });
 
-// ============ 5a5. tools read_storage（仕様会議第6回・READ工具・localStorage読み取り・監査はキー名のみ） ============
+// ============ 5a5. tools read_storage（仕様会議第6回・READ工具・local/session/cookie読み取り・監査はキー名のみ） ============
 
 test("tools: read_storage — wrapperで包む・監査に値を書かない", async () => {
   const logPath = join(tmp, "storage-audit.jsonl");

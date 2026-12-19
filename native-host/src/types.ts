@@ -118,8 +118,8 @@ export type BackendMode = "read" | "write";
 /** Firefox 140 optional data collection。B2で強制する2分類だけを既知とする。 */
 export type DataCollectionCapability = "personallyIdentifyingInfo" | "authenticationInfo";
 
-/** C3: page storageの読み取りarea。cookieとIndexedDBは後続taskまで拒否する。 */
-export type StorageArea = "local" | "session";
+/** C3/C4: page storageの読み取りarea。IndexedDBは後続taskまで拒否する。 */
+export type StorageArea = "local" | "session" | "cookie";
 
 /** page_fill の入力欄（1..20）。valueの監査記録は長さのみ（家規5）。 */
 export type FillField = {
@@ -145,7 +145,7 @@ export const isPageKey = (value: unknown): value is PageKey =>
 export type Backend = {
   /** addonから通知されたoptional data collection consent。初期値は空（fail-closed）。 */
   getCapabilities: () => DataCollectionCapability[];
-  /** C3: addonから通知されたarea別storage consent。初期値は空（fail-closed）。 */
+  /** C3/C4: addonから通知されたarea別storage consent。初期値は空（fail-closed）。 */
   getStorageAreas: () => StorageArea[];
   /** タブ一覧。privateウィンドウは manifest の incognito:not_allowed により不可視。 */
   listTabs: () => Promise<{ tabs: TabInfo[] }>;
@@ -168,7 +168,7 @@ export type Backend = {
   fetchUrl: (url: string, method: "GET" | "HEAD", headers: HttpHeader[]) => Promise<FetchUrlResult>;
   /** C2: 指定タブと同一originへ、ページのprincipalでGET/HEADする。拡張fetchへのfallbackはない。 */
   fetchPage: (tabId: number, url: string, method: "GET" | "HEAD") => Promise<FetchPageResult>;
-  /** C3: 指定タブのlocal/sessionStorageからキー1つの値（scripting拒否時のfetchフォールバックは不可）。 */
+  /** C3/C4: 指定タブのlocal/sessionStorageまたはdocument.cookieから1つの値（fetchフォールバックは不可）。 */
   readStorage: (tabId: number, key: string, area: StorageArea) => Promise<StorageValue>;
 
   // ---- v2 書込み（ここから下は WRITE 状態のみ。mode追跡は {t:"mode"} フレーム） ----

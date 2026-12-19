@@ -1,15 +1,16 @@
-/* rinka options: user gestureからFirefoxのoptional consentとC3 storage area同意を変更する。 */
+/* rinka options: user gestureからFirefoxのoptional consentとC3/C4 storage area同意を変更する。 */
 
 (() => {
   const areaBoxes = [
     { id: "storageLocal", area: "local" },
     { id: "storageSession", area: "session" },
+    { id: "storageCookie", area: "cookie" },
   ];
 
   const statusText = (granted, areas) => {
     const enabled = rinkaCapabilities.NAMES.filter((name) => granted.includes(name));
     const optional = enabled.length === 0 ? "optional同意はありません。" : `optional許可中: ${enabled.join(", ")}`;
-    const storage = areas.length === 0 ? "storage areaは両方OFFです。" : `storage許可中: ${areas.join(", ")}`;
+    const storage = areas.length === 0 ? "storage areaはすべてOFFです。" : `storage許可中: ${areas.join(", ")}`;
     return `${optional}${storage}`;
   };
 

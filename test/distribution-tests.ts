@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, inflateSync } from "node:zlib";
+import { createHash } from "node:crypto";
 import { buildExtensionXpi, readCentralDirectory } from "../tools/build-xpi.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -208,7 +209,7 @@ test("B1: Firefox 140・data collection taxonomy・technicalAndInteraction非申
   }
 });
 
-test("B2/C3: options_uiがuser gestureの同意toggleとarea別storage同意を配布する", () => {
+test("B2/C3/C4: options_uiがuser gestureの同意toggleとarea別storage同意を配布する", () => {
   const manifest = expectRecord(JSON.parse(read("extension/manifest.json")), "manifest");
   const options = expectRecord(manifest.options_ui, "options_ui");
   assert.equal(options.page, "options.html");
@@ -220,21 +221,21 @@ test("B2/C3: options_uiがuser gestureの同意toggleとarea別storage同意を�
   const html = read("extension/options.html");
   requireTerms(html, [
     "browsingActivity", "websiteContent", "websiteActivity", "personallyIdentifyingInfo", "authenticationInfo",
-    "localStorage", "sessionStorage", "rinkaStorageArea.local", "rinkaStorageArea.session",
+    "localStorage", "sessionStorage", "document.cookie", "rinkaStorageArea.local", "rinkaStorageArea.session", "rinkaStorageArea.cookie",
     "既定OFF", "PRIVACY.ja.md", "PRIVACY.en.md", 'src="capabilities.js"', 'src="options.js"',
   ], "options.html");
   assert.ok(!/<script\b[^>]*>/i.test(html.replace(/<script\s+src="(?:capabilities|options)\.js"><\/script>/g, "")), "inline scriptを入れないこと");
-  assert.equal((html.match(/type="checkbox"/g) ?? []).length, 4);
+  assert.equal((html.match(/type="checkbox"/g) ?? []).length, 5);
   assert.ok(!/type="checkbox"[^>]*checked/i.test(html), "checkboxのHTML既定をONにしないこと");
   const script = read("extension/options.js");
   requireTerms(script, ["addEventListener(\"change\"", "rinkaCapabilities.set", "rinkaCapabilities.setStorageArea", "browser.permissions", "browser.storage", "capabilities/refresh"], "options.js");
   assert.ok(!script.includes("innerHTML"), "options.jsへinnerHTMLを使わないこと");
   const addonCapabilities = read("extension/capabilities.js");
   requireTerms(addonCapabilities, ["permissionsApi.request", "permissionsApi.remove", "permissionsApi.getAll", "readStorageAreas", "requireStorageArea", "setStorageArea"], "capabilities.js");
-  requireTerms(read("README.md"), ["fetch_page", "23本", "C2", "C3", "sessionStorage"], "README.md");
+  requireTerms(read("README.md"), ["fetch_page", "23本", "C2", "C3", "C4", "sessionStorage", "document.cookie"], "README.md");
   requireTerms(read("extension/options.html"), ["fetch_page", "同一origin"], "options.html");
   requireTerms(addonCapabilities, ["fetch_page"], "capabilities.js");
-  requireTerms(read("native-host/src/capabilities.ts"), ["fetch_page", "localStorage", "sessionStorage"], "native-host/src/capabilities.ts");
+  requireTerms(read("native-host/src/capabilities.ts"), ["fetch_page", "localStorage", "sessionStorage", "document.cookie"], "native-host/src/capabilities.ts");
 });
 
 test("B1: PNGはsourceにcommitせず、XPI生成時のCRC・decode・非空pixelを検査する", async () => {
@@ -314,4 +315,22 @@ test("B1/B2: XPIへoptions・capabilitiesとmanifest PNGを含め、2回buildが
     "guards.js", "errors.js", "background.js", "icons/icon.svg",
     ...PNG_SIZES.map((size) => `icons/icon-${size}.png`),
   ]);
+});
+
+test("C4: cookieはdocument.cookieだけで、C3のmanifestとFirefox観察手順を固定する", () => {
+  const manifest = read("extension/manifest.json");
+  assert.equal(createHash("sha256").update(manifest).digest("hex"), "d43c744e5f1a2de753cc82c3c6a45a29122e1df439bab0d1d4d4679260f1fc37", "C4 must not change the C3 manifest");
+  const background = read("extension/background.js");
+  requireTerms(background, ["document.cookie", "storageFunc", "cookie"], "background.js");
+  assert.ok(!background.includes("browser.cookies") && !background.includes("cookies.getAll") && !background.includes("cookies.get("), "cookies APIを使わないこと");
+  const field = read("tools/field-test-c4.sh");
+  requireTerms(field, ["C4", "cookie", "Firefox観察", "rinka-ft-cookie"], "tools/field-test-c4.sh");
+  requireTerms(read("tools/field-test.sh"), ["field-test-c4.sh"], "tools/field-test.sh");
+  requireTerms(read("test/fixtures/storage.html"), ["<!DOCTYPE html>", "document.cookie", "rinka-ft-cookie"], "storage.html");
+  requireTerms(read(JA), ["C4", "document.cookie", "HttpOnly", "重複"], JA);
+  requireTerms(read(EN), ["C4", "document.cookie", "HttpOnly", "duplicate"], EN);
+  const forbidden = "実" + "機";
+  for (const path of ["tools/field-test-c4.sh", "test/c4-feature-tests.ts", "test/fixtures/storage.html"]) {
+    assert.ok(!read(path).includes(forbidden), `${path}にはFirefox観察または実ブラウザと書くこと`);
+  }
 });
