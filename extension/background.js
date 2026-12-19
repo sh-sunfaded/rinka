@@ -12,7 +12,8 @@
  *
  * host ←→ addon プロトコル:
  *   host→addon: {t:"req", id, cmd, args} / {t:"ready", port} / {t:"cfg", writeTimeoutSec}
- *   addon→host: {t:"resp", id, ok:bool, result|error}（大容量もこの1形。host側の32MBフレーム上限が防衛）
+ *   addon→host: {t:"resp", id, ok:bool, result|error, errorCode?, rawCause?}
+ *               （大容量もこの1形。host側の32MBフレーム上限が防衛）
  *               / {t:"mode", v:"read"|"write"}
  *
  * ガード（仕様書v1.1 §3。純関数は guards.js＝rinkaGuards。Node側テスト対象）:
@@ -62,25 +63,41 @@ function writeState() {
   return { mode, selfTabs, entryActiveTabId, entryActiveTabOrigin };
 }
 
-/** in-page実行の共通化。 throwingの代わりに {ok:false, error} を返すfuncと組で使う。 */
+/** in-page実行の共通化。scripting拒否だけを構造化し、func自身の検査errorは従来文言のまま返す。 */
 async function runInPage(tabId, func, args) {
   let results;
   try {
     results = await browser.scripting.executeScript({ target: { tabId }, func, args });
   } catch (e) {
-    // Firefox MV3は host_permissions を optional 扱いにする。未許可のタブでは scripting が拒否される。
-    // 仕様会議第4回・文言分岐修正: JSON/PDFビューアのタブも同文言になるため、失敗理由を生文言で出す
-    throw new Error(
-      "in-page実行が拒否されました（" +
-        rinkaGuards.msg(e) +
-        "）。JSON/PDFビューアのタブ、権限不足、または読込未完了が考えられます。権限が未許可なら about:addons → rinka → 「権限」で「すべてのウェブサイトのデータへのアクセス」を許可してください"
-    );
+    let tab = null;
+    try {
+      tab = await browser.tabs.get(tabId);
+    } catch {
+      // タブ自体が消えた場合はrawCauseだけを残し、scripting errorの分類を優先する
+    }
+    throw rinkaErrors.classify(e, await errorContext(tab));
   }
   const r = results && results[0] && results[0].result;
   if (!r || typeof r !== "object" || r.ok !== true) {
     throw new Error(r && typeof r.error === "string" ? r.error : "in-page実行が失敗しました（詳細なし）");
   }
   return r;
+}
+
+/** error分類に必要な最小contextだけを作る。権限確認失敗時はviewerと断定しない。 */
+async function errorContext(tab, fetchCause) {
+  const context = {
+    url: tab ? tab.url || "" : "",
+    status: tab ? tab.status || "" : "",
+    hostPermissionGranted: false,
+  };
+  try {
+    context.hostPermissionGranted = await browser.permissions.contains({ origins: ["<all_urls>"] });
+  } catch {
+    context.hostPermissionGranted = false;
+  }
+  if (fetchCause !== undefined && fetchCause !== null) context.fetchCause = fetchCause;
+  return context;
 }
 
 // ---- in-page関数（自己完結・外部スコープに触らない。executeScriptで直列化されて注入される） ----
@@ -389,8 +406,7 @@ async function handleReq(m) {
       text = results && results[0] && typeof results[0].result === "string" ? results[0].result : "";
       via = "scripting";
     } catch (e) {
-      // 仕様会議第4回・会議決定1: scripting拒否時のみfetchフォールバック。JSON/PDFビューアのタブは
-      // 権限付与済みでもscriptingが注入できない（2026-11-29実測）。会議決定2: cookie込み・host権限内でブラウザ準拠。
+      // 仕様会議第4回・会議決定1: scripting拒否時のみfetchフォールバック。cookie込み・host権限内でブラウザ準拠。
       let fetched = null;
       let fetchErr = null;
       try {
@@ -407,13 +423,8 @@ async function handleReq(m) {
         via = "fetch";
         text = fetched.length > 100000 ? fetched.slice(0, 100000) : fetched;
       } else {
-        throw new Error(
-          "本文の取得が失敗しました（scripting: " +
-            rinkaGuards.msg(e) +
-            " / fetch: " +
-            fetchErr +
-            "）。JSON/PDFビューアのタブ、権限不足、または読込未完了が考えられます。権限が未許可なら about:addons → rinka → 「権限」で「すべてのウェブサイトのデータへのアクセス」を許可してください"
-        );
+        // loading→viewer→permissionがfetch失敗より優先。それ以外だけFETCH_FAILEDにする。
+        throw rinkaErrors.classify(e, await errorContext(tab, fetchErr ?? "fetch failed"));
       }
     }
     return { tab: rinkaGuards.tabInfo(tab), text, via };
@@ -421,13 +432,17 @@ async function handleReq(m) {
   if (cmd === "tabs/capture") {
     if (typeof browser.tabs.captureTab !== "function") {
       // Firefox MV3は host権限が許可されるまで captureTab をAPIに生やさない（2026-11-22 実機で確認）
-      throw new Error(
-        "screenshotが実行できません: <all_urls> host権限が未許可です。about:addons → rinka → 「権限」で「すべてのウェブサイトのデータへのアクセス」を許可してください（1回だけ）"
-      );
+      throw rinkaErrors.makeError("HOST_PERMISSION_DENIED", "screenshot: <all_urls> host permission is not granted");
     }
     const tab = await browser.tabs.get(args.tabId);
-    const dataUrl = await browser.tabs.captureTab(args.tabId);
+    let dataUrl;
+    try {
+      dataUrl = await browser.tabs.captureTab(args.tabId);
+    } catch (e) {
+      throw rinkaErrors.classify(e, await errorContext(tab));
+    }
     const b64 = String(dataUrl).split(",")[1] ?? "";
+    if (b64 === "") throw rinkaErrors.makeError("INJECTION_FAILED", "screenshot: empty capture result");
     return { tab: rinkaGuards.tabInfo(tab), base64: b64 };
   }
   if (cmd === "history/search") {
@@ -496,12 +511,7 @@ async function handleReq(m) {
           });
           found = results && results[0] && results[0].result === true;
         } catch (e) {
-          // 仕様会議第4回・文言分岐修正: 権限案内の決め打ちをやめ、失敗理由を生文言で出す
-          throw new Error(
-            "textContainsの本文照合が失敗しました（" +
-              rinkaGuards.msg(e) +
-              "）。JSON/PDFビューアのタブ、権限不足、または読込未完了が考えられます。権限が未許可なら about:addons → rinka → 「権限」で「すべてのウェブサイトのデータへのアクセス」を許可してください"
-          );
+          throw rinkaErrors.classify(e, await errorContext(tab));
         }
         if (found) {
           return { tab: rinkaGuards.tabInfo(tab), matched: "text", elapsedMs: Date.now() - start };
@@ -534,7 +544,7 @@ async function handleReq(m) {
     try {
       resp = await fetch(args.url, { method, headers: headerMap, credentials: "include" });
     } catch (e) {
-      throw new Error("fetchが失敗しました（" + rinkaGuards.msg(e) + "）。ネットワーク・DNS・オフライン・対象URLの到達性を確認してください");
+      throw rinkaErrors.makeError("FETCH_FAILED", rinkaGuards.msg(e));
     }
     let body = "";
     if (method !== "HEAD") {
@@ -737,7 +747,7 @@ async function onPortMessage(m) {
       const result = await handleReq(m); // 内部でもう一度mode/対象/リミッタを検査（二重だが独立に安全）
       port.postMessage({ t: "resp", id: m.id, ok: true, result });
     } catch (e) {
-      port.postMessage({ t: "resp", id: m.id, ok: false, error: rinkaGuards.msg(e) });
+      port.postMessage({ t: "resp", id: m.id, ok: false, ...rinkaErrors.serialize(e) });
     }
     // 書込みcmd毎に自動落ちタイマーをリセット（成否を問わず。呼び出しがある＝使っている）
     if (isWriteCmd) resetWriteTimer();

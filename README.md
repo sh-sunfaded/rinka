@@ -134,6 +134,12 @@ READ工具 `fetch_url` にも対象ガードと同型のorigin限定がある: �
 6. 回帰確認: `#text-input` と `#sel` への fill が従来どおり成功すること、`select` に存在しない value を入れると拒否されることを確認する
 7. 実サービスでの確認は chat.mistral.ai/work の入力欄（`div.rich-text-editor.ProseMirror`）で `selector: "div.rich-text-editor"` に短いテスト文を入れ、`page_probe` で確認後、クリアして終わる（**送信は絶対に行わない**）
 
+## 構造化エラー（A1）
+
+addon と native host の間で、利用者向け `message` と診断用 `rawCause`（最大500 code point）を分け、`TAB_NOT_LOADED`、`VIEWER_UNSUPPORTED`、`HOST_PERMISSION_DENIED`、`INJECTION_FAILED`、`FETCH_FAILED`、`NATIVE_HOST_UNAVAILABLE` の6種を渡す。
+
+分類の優先順位は loading → viewer → permission → fetch。JSON viewer と権限不足が同じ生文言を返す実測があるため、viewer 判定には `permissions.contains` も併用し、URL 末尾だけでは判定しない。権限案内は `HOST_PERMISSION_DENIED` だけに出す。MCP は従来の `content[0].text` と `isError: true` を保ち、構造化エラーのときだけ `structuredContent.error` に `{code, message, rawCause}` を追加する。従来の文字列エラーには追加しない。
+
 ## セキュリティ設計（8箇条）
 
 1. **露出**: OFF＝プロセス消失（Firefoxがkill）。使用時以外は listen する者自体がいない
@@ -273,8 +279,9 @@ L1〜L4が緑で繋がらない場合、第一容疑は **L5（Vibe Work側の�
 ## 開発
 
 ```sh
-node --experimental-strip-types --no-warnings test/run-tests.ts   # 110テスト（node:test / node:assert）
-bash tools/ts-style-check.sh                                      # 構文規約のgrep機械検査。exit 0 = 規約どおり
+node --experimental-strip-types --no-warnings test/run-tests.ts      # 既存110テスト（node:test / node:assert）
+node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別suite（A1構造化error）
+bash tools/ts-style-check.sh                                         # 構文規約のgrep機械検査。exit 0 = 規約どおり
 ```
 
 テストは標準ライブラリの `node:test` + `node:assert` のみで、自作ハーネスは使わない。FakeBackendによる tools / audit / config 検査、Native Messagingフレーミング、セッションレスHTTP統合、hostをspawnしてアドオン役を演じるE2E（ready → cfg → 401 → initialize → tools/call → READ時書込み拒否 → mode受信 → WRITE書込み往復 → exit 0）までを含む。拡張側ガードの純関数（guards.js: 対象ガード・origin固定・sudo境界照合・URL/タブ検査）も同じ1コマンドでNode側から直接検査し、xpi配布物にguards.jsが入ることも機械検証する。

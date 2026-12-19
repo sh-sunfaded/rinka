@@ -10,6 +10,8 @@
 #   RINKA_FT_URL2     既定 https://example.org/   navigate_tab用
 #   RINKA_FT_FORM_URL 既定 https://httpbin.org/forms/post  page_fill用（[name=custname]/[name=custtel]があること）
 #   FT_WAIT           既定 15  読込コミット待ちの上限秒
+#   RINKA_FT_UNLOADED_TAB_ID / RINKA_FT_JSON_TAB_ID / RINKA_FT_PDF_TAB_ID /
+#   RINKA_FT_PERMISSION_TAB_ID  A1構造化errorの観察対象tabId（未指定なら手動観察案内だけを出す）
 #
 # 見る点: initialize / tools/list(21) / list_tabs / 401 / screenshot（活性・非活性・サイズ）/
 #         read_tab wrapper / search_history / event page持続 / READ時書込み拒否 /
@@ -422,6 +424,49 @@ fi
 # 12k. 補足: WRITE自動落下の観察法（Firefox起動時に限る）
 echo "  [info] WRITE自動落ちの観察は RINKA_WRITE_TIMEOUT_SECONDS=20 でFirefoxを起動し直し、"
 echo "         WRITEのまま放置して20秒後にreadが弾かれることで見る（このスクリプトの外の一手順）"
+
+# ---- 12l. A1: 構造化error code（対象tabIdを環境変数で指定したときだけ自動判定） ----
+check_structured_error() { # check_structured_error <id> <label> <expected-code> <tabId>
+  local id="$1" label="$2" expected="$3" tab_id="$4"
+  local payload r code message raw_present legacy
+  if [[ "$tab_id" == *[!0-9]* ]]; then
+    fail "$label: tabIdが数値でない($tab_id)"
+    return
+  fi
+  printf -v payload '{"jsonrpc":"2.0","id":%s,"method":"tools/call","params":{"name":"page_probe","arguments":{"tabId":%s,"selector":"body","limit":1}}}' "$id" "$tab_id"
+  r="$(req "$payload")"
+  code="$(jq -r '.result.structuredContent.error.code // empty' <<<"$r" 2>/dev/null || true)"
+  message="$(jq -r '.result.structuredContent.error.message // empty' <<<"$r" 2>/dev/null || true)"
+  raw_present="$(jq -r '.result.structuredContent.error | has("rawCause") and (.rawCause | type == "string")' <<<"$r" 2>/dev/null || true)"
+  legacy="$(jq -r '.result.content[0].text // empty' <<<"$r" 2>/dev/null || true)"
+  if [[ "$code" == "$expected" && -n "$message" && "$raw_present" == "true" && "$legacy" == rinka\ tool\ error:* ]]; then
+    ok "structured_error_ok: $label ($code・message/rawCause・従来text)"
+  else
+    fail "$label: expected=$expected actual=$code"
+    head_ "$r"
+  fi
+}
+
+if [[ -n "${RINKA_FT_UNLOADED_TAB_ID:-}" ]]; then
+  check_structured_error 51 "未読込tab" "TAB_NOT_LOADED" "$RINKA_FT_UNLOADED_TAB_ID"
+else
+  echo "  [manual] 未読込tab: RINKA_FT_UNLOADED_TAB_ID=<tabId> を指定して TAB_NOT_LOADED を確認"
+fi
+if [[ -n "${RINKA_FT_JSON_TAB_ID:-}" ]]; then
+  check_structured_error 52 "JSON viewer" "VIEWER_UNSUPPORTED" "$RINKA_FT_JSON_TAB_ID"
+else
+  echo "  [manual] JSON viewer: RINKA_FT_JSON_TAB_ID=<tabId> を指定して VIEWER_UNSUPPORTED を確認"
+fi
+if [[ -n "${RINKA_FT_PDF_TAB_ID:-}" ]]; then
+  check_structured_error 53 "pdf.js" "VIEWER_UNSUPPORTED" "$RINKA_FT_PDF_TAB_ID"
+else
+  echo "  [manual] pdf.js: RINKA_FT_PDF_TAB_ID=<tabId> を指定して VIEWER_UNSUPPORTED を確認"
+fi
+if [[ -n "${RINKA_FT_PERMISSION_TAB_ID:-}" ]]; then
+  check_structured_error 54 "権限取消し" "HOST_PERMISSION_DENIED" "$RINKA_FT_PERMISSION_TAB_ID"
+else
+  echo "  [manual] 権限取消し: about:addonsで権限を外し、RINKA_FT_PERMISSION_TAB_ID=<tabId> を指定して HOST_PERMISSION_DENIED を確認"
+fi
 
 # ---- 13. OFF＝プロセス消失（家規1・対話） ----
 echo ""

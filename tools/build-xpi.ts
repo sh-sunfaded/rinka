@@ -171,6 +171,7 @@ export const buildExtensionXpi = (rootDir: string, outDir: string): string => {
   const entries: XpiEntry[] = [
     { name: "manifest.json", data: readFileSync(join(extDir, "manifest.json")) },
     { name: "guards.js", data: readFileSync(join(extDir, "guards.js")) },
+    { name: "errors.js", data: readFileSync(join(extDir, "errors.js")) },
     { name: "background.js", data: readFileSync(join(extDir, "background.js")) },
     { name: "icons/icon.svg", data: readFileSync(join(extDir, "icons", "icon.svg")) },
   ];

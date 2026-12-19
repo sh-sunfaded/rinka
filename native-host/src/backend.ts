@@ -2,7 +2,7 @@
  * rinka native-host/src/backend.ts — AddonBackend（Native Messaging port上の相手）。
  *
  * host→addon: {t:"req", id, cmd, args} / {t:"cfg", writeTimeoutSec}
- * addon→host: {t:"resp", id, ok:bool, result|error} / {t:"mode", v:"read"|"write"}
+ * addon→host: {t:"resp", id, ok:bool, result|error, errorCode?, rawCause?} / {t:"mode", v:"read"|"write"}
  * - 家規: 要求は15秒で打ち切る（MCP応答を無限吊りにしない）
  * - 家規: 応答の形が不正なら fail-closed（寛容に解釈しない）
  * - 大容量（screenshot）も1メッセージで流す。32MBフレーム上限（native.ts）が防衛になる
@@ -11,6 +11,7 @@
  *   応答欄は as断言でなく形状ガード（types.ts）で絞り込み、不正ならfail-closedで落とす。
  */
 
+import { fromAddonError, makeError } from "./errors.ts";
 import { isFillFieldResult, isHistoryRow, isProbeElement, isRecord, isSelectInfo, isTabInfo, isTableInfo } from "./types.ts";
 import type { Backend, BackendMode, FetchUrlResult, FillField, FillFieldResult, HistoryRow, HttpHeader, ProbeElement, SelectInfo, StorageValue, TabInfo, TableInfo } from "./types.ts";
 
@@ -35,7 +36,7 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
     return new Promise<Record<string, unknown>>((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);
-        reject(new Error(failClosed));
+        reject(makeError("NATIVE_HOST_UNAVAILABLE", failClosed));
       }, BACKEND_CALL_TIMEOUT_MS);
       pending.set(id, { resolve, reject, timer });
       try {
@@ -43,7 +44,7 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
       } catch (e) {
         clearTimeout(timer);
         pending.delete(id);
-        reject(new Error(`rinka: アドオンへの送信に失敗: ${e instanceof Error ? e.message : String(e)}`));
+        reject(makeError("NATIVE_HOST_UNAVAILABLE", `rinka: アドオンへの送信に失敗: ${e instanceof Error ? e.message : String(e)}`));
       }
     });
   };
@@ -72,7 +73,7 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
         clearTimeout(p.timer);
         pending.delete(o.id);
         if (o.ok !== true) {
-          p.reject(new Error(String(o.error ?? "アドオンがエラーを返しました（詳細なし）")));
+          p.reject(fromAddonError(o.error, o.errorCode, o.rawCause));
           return;
         }
         p.resolve(isRecord(o.result) ? o.result : {});

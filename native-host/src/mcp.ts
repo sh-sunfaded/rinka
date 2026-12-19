@@ -12,6 +12,7 @@
  * - 構文規約: as断言不使用（raw/params は形状ガードで絞る・as const も使わず型で固定）。
  */
 
+import { toStructuredError } from "./errors.ts";
 import { TOOLS, callTool, isKnownTool } from "./tools.ts";
 import type { ToolDeps } from "./tools.ts";
 import { isRecord } from "./types.ts";
@@ -95,11 +96,14 @@ export const handleRpcMessage = async (raw: unknown, deps: ToolDeps): Promise<Rp
           isError: false,
         });
       } catch (e) {
-        const message = e instanceof Error ? e.message : String(e);
-        return ok(id, {
+        const structured = toStructuredError(e);
+        const message = structured === null ? (e instanceof Error ? e.message : String(e)) : structured.message;
+        const result: Record<string, unknown> = {
           content: [{ type: "text", text: `rinka tool error: ${message}` }],
           isError: true,
-        });
+        };
+        if (structured !== null) result.structuredContent = { error: structured };
+        return ok(id, result);
       }
     }
 
