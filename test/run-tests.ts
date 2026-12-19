@@ -1473,8 +1473,12 @@ test("guards: xpi配布物とmanifest: guards.js/errors.jsが入り、background
   const records = readCentralDirectory(readFileSync(outPath));
   assert.deepEqual(
     records.map((r) => r.name),
-    ["manifest.json", "guards.js", "errors.js", "background.js", "icons/icon.svg"],
-    "実xpiにguards.jsとerrors.jsが入っている"
+    [
+      "manifest.json", "options.html", "guards.js", "errors.js", "background.js", "icons/icon.svg",
+      "icons/icon-16.png", "icons/icon-32.png", "icons/icon-48.png",
+      "icons/icon-64.png", "icons/icon-96.png", "icons/icon-128.png",
+    ],
+    "実xpiにguards.js・errors.js・options・PNG iconsが入っている"
   );
 });
 

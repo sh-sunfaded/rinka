@@ -2,7 +2,7 @@
 
 This document maps what the Firefox extension, native host, MCP responses, local files, and external connection paths read, where they send it, and where it remains.
 
-The scope is the **current v0.4.7 + A1 implementation** and features planned for v0.5.0. Do not confuse the sections labeled "Current implementation" and "Planned (not implemented)". A planned feature does not mean that rinka currently collects that data.
+The scope is the **current v0.4.7 + A1/B0/B1 implementation** and features planned for v0.5.0. Do not confuse the sections labeled "Current implementation" and "Planned (not implemented)". A planned feature does not mean that rinka currently collects that data.
 
 Japanese: [PRIVACY.ja.md](PRIVACY.ja.md)
 
@@ -22,7 +22,13 @@ Japanese: [PRIVACY.ja.md](PRIVACY.ja.md)
 
 For `fetch_url`, header values arrive as Vibe Work arguments, pass through the native host and Firefox extension, and are sent to the specified target origin. Firefox can attach cookies to the target request according to its cookie settings. The fetch response body returns to Vibe Work in the MCP result.
 
-`websiteContent` includes page-derived text, elements, images, and storage values, not only URLs. `browsingActivity` includes tab and history operation data. The current manifest declares exactly these two categories, `browsingActivity` and `websiteContent`, in `data_collection_permissions.required`.
+`websiteContent` includes page-derived text, elements, images, and storage values, not only URLs. `browsingActivity` includes tab and history operation data. `websiteActivity` covers interactions and activity on a page. `search_history` searches local Firefox history and does not send search terms to a third-party search provider, so it is classified as `browsingActivity`.
+
+The current manifest declares `browsingActivity`, `websiteContent`, and `websiteActivity` in `data_collection_permissions.required`, and `personallyIdentifyingInfo` and `authenticationInfo` in `optional`. The former optional category can cover personal data in page text. The latter can cover Authorization headers, passwords, and tokens. Because rinka sends no telemetry, crash reports, or product improvement metrics, it does not declare the technical and interaction metrics category. Structured errors returned directly in response to a tool call are not telemetry.
+
+**B1 finalizes the declarations and options-page guidance only. Enforcement of optional consent remains B2.** The current `fetch_url` can send an Authorization header supplied by the caller, and `page_fill` can handle passwords or other authentication information. Until B2 makes corresponding features default OFF, requests `browser.permissions.request({data_collection: [...]})` from a user gesture, and enforces the capability in the native host with `requireCapability`, an optional declaration must not be treated as consent or access control already in place.
+
+The `options_ui` registered in B1 points to `options.html`, a static page containing the declarations, this not-yet-enforced boundary, and links to the JA/EN privacy documents. It has no script and sends or stores no settings. Capability toggles and host-side enforcement remain in B2.
 
 ### Flows outside the browser
 
@@ -70,7 +76,7 @@ Data on Vibe Work, Tailscale, a proxy, or `cron_relay` requires that service's c
 
 ## Planned (not implemented)
 
-The following are design inputs for v0.5.0 and later. They are **not implemented in the current v0.4.7 + A1**, and this section does not say that these values are collected now. Every implementing change must update the code, manifest, this document, and `test/distribution-tests.ts` together.
+The following are design inputs for v0.5.0 and later. They are **not implemented in the current v0.4.7 + A1/B0/B1**, and this section does not say that these values are collected now. Every implementing change must update the code, manifest, this document, and `test/distribution-tests.ts` together.
 
 - **sessionStorage**: Use the same model as the current specified-key `localStorage` read: read only the value for a user-specified key. Do not make enumeration of all keys the default.
 - **Cookies**: Cover only values readable through `document.cookie`. Do not read HttpOnly cookies and do not add the `cookies API` or cookie-related permissions.
@@ -78,7 +84,7 @@ The following are design inputs for v0.5.0 and later. They are **not implemented
 - **Saved macros**: The proposal is local plaintext in `~/.config/rinka/macros.json` with mode 0600. Fill values and tokens can be present, so storage, listing, MCP transmission during use, and deletion must be explicit before implementation. This file is not created currently.
 - **Options / capability**: Introduce additional read capabilities through opt-in and visible permissions. Do not collect a new data category by default.
 
-The final required/optional classification for the AMO data collection taxonomy remains **B1**. B0 keeps the current two declarations unchanged and does not list planned features early as implemented collection categories.
+B1 finalizes the required/optional classification. **B2** will make corresponding optional features default OFF, request permission from a user gesture with `browser.permissions.request`, and enforce the capability in the native host with `requireCapability`. Only then will this document describe consent and access control as enforced. Planned features are not listed early as implemented collection categories.
 
 ## User controls
 

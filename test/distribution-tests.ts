@@ -1,15 +1,19 @@
 /**
  * rinka test/distribution-tests.ts: 配布・privacy文書と実装の一致検査。
- * B0: data inventory。既存 suite とは独立に実行する。
+ * B0: data inventory。B1: Firefox 140 consent・options・PNG icons。
+ * 既存 suite とは独立に実行する。
  *
  * 実行: node --experimental-strip-types --no-warnings test/distribution-tests.ts
  */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { crc32, inflateSync } from "node:zlib";
+import { buildExtensionXpi, readCentralDirectory } from "../tools/build-xpi.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -90,18 +94,23 @@ test("B0: storage・cookie・IndexedDB・fetch headerの境界を固定する", 
   ], EN);
 });
 
-test("B0: 現行manifestのdata collection申告と文書が一致する", () => {
+test("B0/B1: manifestのdata collection申告と文書が一致する", () => {
   const manifest = expectRecord(JSON.parse(read("extension/manifest.json")), "manifest");
   const settings = expectRecord(manifest.browser_specific_settings, "browser_specific_settings");
   const gecko = expectRecord(settings.gecko, "gecko");
   const collection = expectRecord(gecko.data_collection_permissions, "data_collection_permissions");
   const required = collection.required;
+  const optional = collection.optional;
   assert.ok(Array.isArray(required), "data collection required が配列ではありません");
-  assert.deepEqual(required, ["browsingActivity", "websiteContent"]);
+  assert.ok(Array.isArray(optional), "data collection optional が配列ではありません");
+  assert.deepEqual(required, ["browsingActivity", "websiteContent", "websiteActivity"]);
+  assert.deepEqual(optional, ["personallyIdentifyingInfo", "authenticationInfo"]);
   for (const path of [JA, EN]) {
     const text = read(path);
-    for (const category of required) assert.ok(text.includes(category), `${path}に${category}がありません`);
-    assert.ok(text.includes("B1"), `${path}にtaxonomy最終化がB1へ残っている旨がありません`);
+    for (const category of [...required, ...optional]) {
+      assert.ok(text.includes(category), `${path}に${category}がありません`);
+    }
+    assert.ok(text.includes("B2"), `${path}にoptional同意の強制がB2へ残っている旨がありません`);
   }
 });
 
@@ -123,4 +132,168 @@ test("B0: ページデータが外部へ出ないという矛盾した断定を�
   }
   assert.ok(read("README.md").includes("docs/PRIVACY.ja.md"), "READMEからJA privacy文書へリンクしていません");
   assert.ok(read("README.md").includes("docs/PRIVACY.en.md"), "READMEからEN privacy文書へリンクしていません");
+});
+
+const PNG_SIZES: readonly number[] = [16, 32, 48, 64, 96, 128];
+
+const decodeRgbaPng = (data: Buffer, expectedSize: number): { width: number; height: number; pixels: Buffer } => {
+  assert.equal(data.subarray(0, 8).toString("hex"), "89504e470d0a1a0a", "PNG signatureがありません");
+  let pos = 8;
+  let width = 0;
+  let height = 0;
+  const idat: Buffer[] = [];
+  let ended = false;
+  while (pos < data.length) {
+    assert.ok(pos + 12 <= data.length, "PNG chunkが短すぎます");
+    const length = data.readUInt32BE(pos);
+    const type = data.subarray(pos + 4, pos + 8);
+    const body = data.subarray(pos + 8, pos + 8 + length);
+    const expectedCrc = data.readUInt32BE(pos + 8 + length);
+    assert.equal(crc32(Buffer.concat([type, body])) >>> 0, expectedCrc, `PNG ${type.toString()} のCRCが不一致です`);
+    if (type.toString("ascii") === "IHDR") {
+      width = body.readUInt32BE(0);
+      height = body.readUInt32BE(4);
+      assert.equal(body[8], 8, "PNGは8bitであること");
+      assert.equal(body[9], 6, "PNGはRGBAであること");
+      assert.equal(body[10], 0);
+      assert.equal(body[11], 0);
+      assert.equal(body[12], 0, "PNGは非interlaceであること");
+    } else if (type.toString("ascii") === "IDAT") {
+      idat.push(body);
+    } else if (type.toString("ascii") === "IEND") {
+      ended = true;
+    }
+    pos += 12 + length;
+  }
+  assert.ok(ended, "PNGにIENDがありません");
+  assert.equal(width, expectedSize);
+  assert.equal(height, expectedSize);
+  assert.ok(idat.length > 0, "PNGにIDATがありません");
+  const raw = inflateSync(Buffer.concat(idat));
+  const stride = width * 4;
+  assert.equal(raw.length, height * (stride + 1), "PNGの展開後サイズが不一致です");
+  const pixels = Buffer.alloc(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const row = y * (stride + 1);
+    assert.equal(raw[row], 0, "生成PNGのfilterは0で固定すること");
+    raw.copy(pixels, y * stride, row + 1, row + 1 + stride);
+  }
+  return { width, height, pixels };
+};
+
+const xpiEntry = (xpi: Buffer, name: string): Buffer => {
+  const record = readCentralDirectory(xpi).find((candidate) => candidate.name === name);
+  assert.ok(record, `XPIに${name}がありません`);
+  const lfh = record.offset;
+  assert.equal(xpi.readUInt32LE(lfh), 0x04034b50);
+  const dataStart = lfh + 30 + xpi.readUInt16LE(lfh + 26) + xpi.readUInt16LE(lfh + 28);
+  return xpi.subarray(dataStart, dataStart + record.size);
+};
+
+test("B1: Firefox 140・data collection taxonomy・technicalAndInteraction非申告を固定する", () => {
+  const manifest = expectRecord(JSON.parse(read("extension/manifest.json")), "manifest");
+  const settings = expectRecord(manifest.browser_specific_settings, "browser_specific_settings");
+  const gecko = expectRecord(settings.gecko, "gecko");
+  assert.equal(gecko.strict_min_version, "140.0");
+  const collection = expectRecord(gecko.data_collection_permissions, "data_collection_permissions");
+  assert.deepEqual(collection.required, ["browsingActivity", "websiteContent", "websiteActivity"]);
+  assert.deepEqual(collection.optional, ["personallyIdentifyingInfo", "authenticationInfo"]);
+  assert.ok(!JSON.stringify(collection).includes("technicalAndInteraction"));
+  for (const path of [JA, EN, "README.md"]) {
+    const text = read(path);
+    requireTerms(text, ["websiteActivity", "personallyIdentifyingInfo", "authenticationInfo", "B2"], path);
+    assert.ok(!text.includes("technicalAndInteraction"), `${path}がtechnicalAndInteractionを申告しています`);
+  }
+});
+
+test("B1: options_uiと、登録・privacy導線を持つ静的options.htmlを配布する", () => {
+  const manifest = expectRecord(JSON.parse(read("extension/manifest.json")), "manifest");
+  const options = expectRecord(manifest.options_ui, "options_ui");
+  assert.equal(options.page, "options.html");
+  assert.equal(options.open_in_tab, true);
+  const html = read("extension/options.html");
+  assert.ok(html.length > 0, "extension/options.htmlがありません");
+  requireTerms(html, [
+    "data_collection_permissions", "browsingActivity", "websiteContent", "websiteActivity",
+    "personallyIdentifyingInfo", "authenticationInfo", "B2", "PRIVACY.ja.md", "PRIVACY.en.md",
+  ], "options.html");
+  assert.ok(!/<script\b/i.test(html), "最小options pageへscriptを入れないこと");
+});
+
+test("B1: PNGはsourceにcommitせず、XPI生成時のCRC・decode・非空pixelを検査する", async () => {
+  requireTerms(read(".gitignore"), ["/extension/icons/icon-*.png", "/store/icons/"], ".gitignore");
+  const manifest = expectRecord(JSON.parse(read("extension/manifest.json")), "manifest");
+  const icons = expectRecord(manifest.icons, "icons");
+  const action = expectRecord(manifest.action, "action");
+  const actionIcons = expectRecord(action.default_icon, "action.default_icon");
+  const generator = await import("../tools/build-icons.ts") as {
+    renderIcon: (svg: string, size: number) => Buffer;
+  };
+  const svg = read("extension/icons/icon.svg");
+  const out = mkdtempSync(join(tmpdir(), "rinka-b1-png-"));
+  const xpi = readFileSync(buildExtensionXpi(ROOT, out));
+  for (const size of PNG_SIZES) {
+    const sourcePath = `extension/icons/icon-${size}.png`;
+    const entryName = `icons/icon-${size}.png`;
+    assert.equal(icons[String(size)], entryName);
+    assert.ok(!existsSync(join(ROOT, sourcePath)), `${sourcePath}をcommit対象にしないこと`);
+    const packed = xpiEntry(xpi, entryName);
+    assert.ok(packed.equals(generator.renderIcon(svg, size)), `${entryName}がSVGからの再生成と一致しません`);
+    const decoded = decodeRgbaPng(packed, size);
+    const colors = new Set<string>();
+    for (let i = 0; i < decoded.pixels.length; i += 4) {
+      colors.add(decoded.pixels.subarray(i, i + 4).toString("hex"));
+    }
+    assert.ok(colors.size >= 4, `${entryName}が単色または空です`);
+    assert.equal(decoded.pixels[3], 0, `${entryName}の角は透明であること`);
+    const center = (Math.floor(size / 2) * size + Math.floor(size / 2)) * 4;
+    assert.equal(decoded.pixels[center + 3], 255, `${entryName}の中心は不透明であること`);
+  }
+  assert.equal(actionIcons["32"], "icons/icon-32.png");
+  assert.equal(actionIcons["64"], "icons/icon-64.png");
+  for (const size of [32, 64]) {
+    assert.ok(!existsSync(join(ROOT, "store", "icons", `icon-${size}.png`)), "store PNGもcommit対象にしないこと");
+  }
+});
+
+test("B1: 純Nodeのicon generatorが一時directoryへ決定論的に生成する", async () => {
+  const generator = await import("../tools/build-icons.ts") as {
+    buildIconFiles: (rootDir: string) => string[];
+  };
+  const svg = read("extension/icons/icon.svg");
+  const generate = (root: string): string[] => {
+    mkdirSync(join(root, "extension", "icons"), { recursive: true });
+    writeFileSync(join(root, "extension", "icons", "icon.svg"), svg);
+    return generator.buildIconFiles(root);
+  };
+  const rootA = mkdtempSync(join(tmpdir(), "rinka-icons-a-"));
+  const rootB = mkdtempSync(join(tmpdir(), "rinka-icons-b-"));
+  const namesA = generate(rootA);
+  const namesB = generate(rootB);
+  assert.deepEqual(namesA, namesB);
+  assert.equal(namesA.length, 8);
+  for (const relative of namesA) {
+    assert.ok(readFileSync(join(rootA, relative)).equals(readFileSync(join(rootB, relative))), `${relative}の再生成が非決定論的です`);
+  }
+  for (const size of [32, 64]) {
+    const extension = readFileSync(join(rootA, "extension", "icons", `icon-${size}.png`));
+    const store = readFileSync(join(rootA, "store", "icons", `icon-${size}.png`));
+    decodeRgbaPng(store, size);
+    assert.ok(store.equals(extension), `store icon ${size} がextensionと不一致です`);
+  }
+});
+
+test("B1: XPIへoptionsとmanifest PNGを含め、2回buildがbyte一致する", () => {
+  const outA = mkdtempSync(join(tmpdir(), "rinka-b1-a-"));
+  const outB = mkdtempSync(join(tmpdir(), "rinka-b1-b-"));
+  const pathA = buildExtensionXpi(ROOT, outA);
+  const pathB = buildExtensionXpi(ROOT, outB);
+  const xpiA = readFileSync(pathA);
+  const xpiB = readFileSync(pathB);
+  assert.ok(xpiA.equals(xpiB), "XPIの2回buildが非決定論的です");
+  const names = readCentralDirectory(xpiA).map((record) => record.name);
+  assert.deepEqual(names, [
+    "manifest.json", "options.html", "guards.js", "errors.js", "background.js", "icons/icon.svg",
+    ...PNG_SIZES.map((size) => `icons/icon-${size}.png`),
+  ]);
 });

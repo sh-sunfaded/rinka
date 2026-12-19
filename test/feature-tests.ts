@@ -220,12 +220,16 @@ test("A1 background: runInPage/read/capture/wait/fetchとresp送信がclassifier
   assert.ok(!bg.includes("JSON/PDFビューアのタブ、権限不足、または読込未完了が考えられます。権限が未許可なら"));
 });
 
-test("A1 distribution: manifestとXPIにerrors.jsをguards→errors→backgroundの順で含める", () => {
+test("A1/B1 distribution: manifestとXPIにerrors.jsをguards→errors→backgroundの順で含める", () => {
   const manifest = expectRecord(JSON.parse(readFileSync(join(ROOT, "extension", "manifest.json"), "utf8")), "manifest");
   const background = expectRecord(manifest.background, "background");
   assert.deepEqual(background.scripts, ["guards.js", "errors.js", "background.js"]);
   const out = buildExtensionXpi(ROOT, join(tmp, "xpi"));
-  assert.deepEqual(readCentralDirectory(readFileSync(out)).map((r) => r.name), ["manifest.json", "guards.js", "errors.js", "background.js", "icons/icon.svg"]);
+  assert.deepEqual(readCentralDirectory(readFileSync(out)).map((r) => r.name), [
+    "manifest.json", "options.html", "guards.js", "errors.js", "background.js", "icons/icon.svg",
+    "icons/icon-16.png", "icons/icon-32.png", "icons/icon-48.png",
+    "icons/icon-64.png", "icons/icon-96.png", "icons/icon-128.png",
+  ]);
 });
 
 test("A1 field test: 未読込・JSON・pdf.js・権限取消しの観察点がある", () => {

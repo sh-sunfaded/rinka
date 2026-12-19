@@ -2,7 +2,7 @@
 
 この文書は、Firefox拡張・native host・MCP応答・ローカルファイル・外部接続経路について、何を読み、どこへ渡し、どこに残すかを対応づける。
 
-対象は **v0.4.7 + A1** の現行実装と、v0.5.0で計画中の機能である。各節の「現在の実装」と「予定（未実装）」を混同しないこと。予定機能を、現在すでに収集しているとは読めない。
+対象は **v0.4.7 + A1/B0/B1** の現行実装と、v0.5.0で計画中の機能である。各節の「現在の実装」と「予定（未実装）」を混同しないこと。予定機能を、現在すでに収集しているとは読めない。
 
 English: [PRIVACY.en.md](PRIVACY.en.md)
 
@@ -22,7 +22,13 @@ English: [PRIVACY.en.md](PRIVACY.en.md)
 
 `fetch_url`のheader値は、Vibe Workからの引数としてnative hostとFirefox拡張も経由し、指定した対象originへ送る。cookieはFirefoxがcookie設定に従って対象originへ付与し得る。fetch応答本文はMCP結果としてVibe Workへ戻る。
 
-`websiteContent`には、URLだけではなくページ由来の本文・要素・画像・storage値が含まれる。`browsingActivity`には、タブや履歴に関する操作情報が含まれる。現行manifestの`data_collection_permissions.required`は、この2カテゴリの`browsingActivity`と`websiteContent`である。
+`websiteContent`には、URLだけではなくページ由来の本文・要素・画像・storage値が含まれる。`browsingActivity`には、タブや履歴に関する操作情報が含まれる。`websiteActivity`には、ページ上での操作ややり取りに関する情報が含まれる。`search_history`はlocalのFirefox historyを検索する機能で、第三者のsearch providerへ検索語を送信する機能ではないため、`browsingActivity`に分類する。
+
+現行manifestの`data_collection_permissions.required`は`browsingActivity`・`websiteContent`・`websiteActivity`の3項目、`optional`は`personallyIdentifyingInfo`・`authenticationInfo`の2項目である。`personallyIdentifyingInfo`にはページ本文等に含まれる個人情報、`authenticationInfo`にはAuthorization header・password・token等の認証情報が該当し得る。telemetry・crash report・product improvement metricsを送らないため、技術・操作metricsの分類は申告しない。工具呼び出しへの直接応答である構造化errorをtelemetryとは混同しない。
+
+**B1はtaxonomyの申告とoptions pageの案内までであり、optional同意の強制はB2待ちである。** 現在の`fetch_url`はAuthorization header等を指定でき、`page_fill`はpassword等の認証情報を扱い得る。B2で、optional分類に対応する機能を既定OFFにし、user gestureで`browser.permissions.request({data_collection: [...]})`を実行し、native hostの`requireCapability`でも強制するまで、optional申告を同意済み・アクセス制御済みとはみなさない。
+
+B1で登録した`options_ui`の`options.html`は、申告分類・現在の未強制の境界・JA/EN privacy文書への導線を持つ静的pageである。scriptを持たず、設定値の送信や保存をしない。能力toggleとhost側強制はB2へ残す。
 
 ### ブラウザ外へ渡る流れ
 
@@ -70,7 +76,7 @@ Vibe Work、Tailscale、proxy、`cron_relay`側のデータは、各サービス
 
 ## 予定（未実装）
 
-以下はv0.5.0以降の設計入力である。**現在のv0.4.7 + A1では未実装**であり、現時点でこれらの値を収集しているという説明ではない。実装する変更では、コード・manifest・この文書・`test/distribution-tests.ts`を同じ変更で更新する。
+以下はv0.5.0以降の設計入力である。**現在のv0.4.7 + A1/B0/B1では未実装**であり、現時点でこれらの値を収集しているという説明ではない。実装する変更では、コード・manifest・この文書・`test/distribution-tests.ts`を同じ変更で更新する。
 
 - **sessionStorage**: 現在の指定キーの`localStorage`と同じく、利用者が指定したキーの値だけをREADする設計とする。キー一覧の全面取得を既定にしない。
 - **cookie**: `document.cookie`で読める値だけを対象とする。HttpOnly cookieは読まず、`cookies API`もcookie関連permissionも追加しない。
@@ -78,7 +84,7 @@ Vibe Work、Tailscale、proxy、`cron_relay`側のデータは、各サービス
 - **保存マクロ**: `~/.config/rinka/macros.json`を0600のローカルplaintextで保存する案である。fill値やtokenが入り得るため、保存・一覧・実行時のMCP送信・削除を実装前に明示する。現在このファイルは作らない。
 - **Options / capability**: 追加の読み取り能力はopt-inと権限表示で導入する。既定で新しいデータカテゴリを収集しない。
 
-AMOのdata collection taxonomyについて、required/optionalの最終classificationは**B1**で決定する。B0の時点では現行の2項目を変えず、予定機能を実装済みの収集項目へ先行記載しない。
+B1でrequired/optionalのclassificationを確定した。残りの**B2**では、optional分類に対応する機能の既定OFF、user gestureによる`browser.permissions.request`、native hostの`requireCapability`強制を実装し、その完了をもって同意とアクセス制御を強制済みへ更新する。予定機能を実装済みの収集項目へ先行記載しない。
 
 ## 利用者の制御
 

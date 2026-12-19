@@ -18,6 +18,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32 } from "node:zlib";
+import { renderIcon } from "./build-icons.ts";
 
 /** 決定的な固定日付（DOS時間: 1980-01-01 00:00。書庫ビルドに実測時刻を混ぜない）。 */
 const DOS_TIME = 0x0000;
@@ -168,12 +169,19 @@ export const buildExtensionXpi = (rootDir: string, outDir: string): string => {
   const manifest = JSON.parse(readFileSync(join(extDir, "manifest.json"), "utf8"));
   const version = typeof manifest.version === "string" ? manifest.version : "";
   if (version === "") throw new Error("rinka: manifest.json に version がありません");
+  const iconSvg = readFileSync(join(extDir, "icons", "icon.svg"));
+  const iconSvgText = iconSvg.toString("utf8");
   const entries: XpiEntry[] = [
     { name: "manifest.json", data: readFileSync(join(extDir, "manifest.json")) },
+    { name: "options.html", data: readFileSync(join(extDir, "options.html")) },
     { name: "guards.js", data: readFileSync(join(extDir, "guards.js")) },
     { name: "errors.js", data: readFileSync(join(extDir, "errors.js")) },
     { name: "background.js", data: readFileSync(join(extDir, "background.js")) },
-    { name: "icons/icon.svg", data: readFileSync(join(extDir, "icons", "icon.svg")) },
+    { name: "icons/icon.svg", data: iconSvg },
+    ...[16, 32, 48, 64, 96, 128].map((size): XpiEntry => ({
+      name: `icons/icon-${size}.png`,
+      data: renderIcon(iconSvgText, size),
+    })),
   ];
   const xpi = buildXpi(entries);
   verifyStored(xpi, entries); // 出力前に自己検証（信頼できない配布物を作らない）

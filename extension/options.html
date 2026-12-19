@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>rinka: データ収集とプライバシー</title>
+  <style>
+    body { max-width: 46rem; margin: 2rem auto; padding: 0 1rem; background: #1c1917; color: #f5f5f4; font: 16px/1.7 sans-serif; }
+    a { color: #fbbf24; }
+    li { margin: .35rem 0; }
+    .note { border-left: 3px solid #f59e0b; padding-left: 1rem; }
+    code { color: #fde68a; }
+  </style>
+</head>
+<body>
+  <h1>rinka: データ収集とプライバシー</h1>
+  <p>rinkaは、利用者が呼んだ工具に必要なタブ・ページ情報をnative hostへ渡し、MCPを呼んだVibe Workへ返します。Funnelやproxyを使う場合は、自機から外部へ送信されます。</p>
+
+  <h2>Firefox 140のdata_collection_permissions</h2>
+  <p>manifestの<code>data_collection_permissions</code>は、次の分類を申告します。</p>
+  <ul>
+    <li>required: <code>browsingActivity</code>, <code>websiteContent</code>, <code>websiteActivity</code></li>
+    <li>optional: <code>personallyIdentifyingInfo</code>, <code>authenticationInfo</code></li>
+  </ul>
+  <p>telemetry、crash report、product improvement metricsを送らないため、<code>technicalAndInteraction</code>は申告しません。</p>
+
+  <h2 class="note">optional同意の強制はB2で実装します</h2>
+  <p>B1は申告とこの案内を整える段階です。optional分類に対応する機能の既定OFF、user gestureによる<code>browser.permissions.request</code>、native hostの<code>requireCapability</code>強制はB2待ちで、B1時点では強制済みではありません。</p>
+  <p>現在の<code>fetch_url</code>はAuthorization headerなどを指定でき、<code>page_fill</code>は認証情報を扱い得ます。B2完了まで、optional申告だけを同意やアクセス制御の完了とみなさないでください。</p>
+
+  <h2>詳細と削除方法</h2>
+  <ul>
+    <li><a href="https://github.com/sh-sunfaded/rinka/blob/main/docs/PRIVACY.ja.md">日本語のプライバシーとデータ棚卸し（PRIVACY.ja.md）</a></li>
+    <li><a href="https://github.com/sh-sunfaded/rinka/blob/main/docs/PRIVACY.en.md">Privacy and data inventory in English (PRIVACY.en.md)</a></li>
+  </ul>
+  <p>tokenと監査ログの場所、保存期間、削除方法は上記の文書に記載しています。このoptions page自体はscriptを使わず、設定値の送信や保存をしません。</p>
+</body>
+</html>
