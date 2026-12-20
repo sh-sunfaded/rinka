@@ -247,11 +247,19 @@ node --experimental-strip-types --no-warnings tools/build-distribution.ts
 # 出力先を変える場合: node --experimental-strip-types --no-warnings tools/build-distribution.ts /absolute/path/output
 ```
 
-既定の出力先は `dist/` で、`rinka-0.4.7.xpi`、`rinka-native-0.4.7.tar.gz`、`rinka-0.4.7-source.zip`、`SHA256SUMS` の4 fileだけを作る。`SHA256SUMS` は3つのpayloadだけを覆う。Node 22の標準libraryだけで、entry順・ZIP時刻・tar/gzip metadata・uid/gid・mtime・file modeを固定するので、同じsourceからはbyte一致するartifactを作れる。
+既定の `dist/` にXPI・native `tar.gz`・source ZIP・`SHA256SUMS` の4 `file` だけを作る。Node 22の標準 `library` で `entry` 順とarchive metadataを固定し、同じsourceからbyte一致する `artifact` を作れる。native `tar` はhost・manifest・installer・README・LICENSEを、source ZIPはreview可能なsourceと `test` を収める。`.git`、`dist`、出力 `directory`、local token/audit/macro/settings、生成PNGを除外し、symlink・非regular `file`・危険なarchive path・秘密鍵 `file` 名を拒否する。secret scanはrule名とpathだけを報告して停止する。
 
-native tarは `native-host/**`、`extension/manifest.json`、`tools/install-host.sh`、`README.md`、`LICENSE` を収める。source ZIPはreview可能なsourceとtestを収め、`.git`、`dist`、選択した出力directory、local token/audit/macro/settings、生成PNGを排除する。symlinkと非regular file、危険なarchive path、秘密鍵file名を拒否し、出力fileのsymlinkも向き先へ書かずに停止する。既存の `SHA256SUMS.minisig` は削除せず、別gateへ進む前に停止する。secret scanはrule名とpathだけを報告して値を表示せずfail-closedで停止する。
+**A5は未署名 `build` まで。** release時はlocal Minisign秘密鍵で手動署名した `SHA256SUMS.minisig` を別 `gate` で用意し、公開鍵だけを公開する。鍵生成・署名・releaseは行わず、秘密鍵をrepo・Knowledge・memory・log・chatへ入れない。
 
-**A5は未署名buildまで。** release時は、既存のlocal Minisign秘密鍵で手動署名した `SHA256SUMS.minisig` を別途用意し、公開鍵だけを公開するgateを通す。A5は `SHA256SUMS.minisig` を作らず、鍵生成・署名・releaseも行わない。秘密鍵をrepo・Knowledge・memory・log・chatへ入れない。
+### B3: AMO assets (申請前)
+
+[JA listing](store/listing.ja.md) / [EN listing](store/listing.en.md)、[reviewer notes](store/REVIEWER_NOTES.md)、[support](store/SUPPORT.md)、[screenshots](store/SCREENSHOTS.md)、[migration JA](docs/MIGRATION-0.4-to-0.5.ja.md) / [EN](docs/MIGRATION-0.4-to-0.5.en.md)を追加。nameは `rinka`、categoryは `Web Development` だが、nameとAdd-on URLの空きは未確認。manifestは0.4.7でA6未実施、AMO申請・validator・Firefox観察・実Nix `build` も未実施。
+
+```sh
+node --experimental-strip-types --no-warnings tools/build-screenshots.ts
+```
+
+1280x800の `SVG` はdummy dataでFirefox観察済みではない。生成PNGはcommitとsource packageへ入れない。Privacyリンクは承認済みrelease tagへ差し替えてから申請する。
 
 ### FirefoxとVibe Work
 
@@ -273,7 +281,7 @@ remote運用だけ `sudo tailscale set --operator=$USER` を1回行い、`tailsc
 
 ## 動作確認（field-test.sh）
 
-実環境の疎通・観察点を1コマンドで回す（要 curl + jq）:
+実環境の疎通・観察点を1 commandで回す（要 curl + jq）:
 
 ```sh
 bash tools/field-test.sh              # initialize → 27ツール → 401 → 撮影 → 30秒放置 → 監査
@@ -282,9 +290,9 @@ bash tools/field-test.sh              # initialize → 27ツール → 401 → �
 SKIP_IDLE=1 bash tools/field-test.sh   # 30秒放置（event page観察）を飛ばす
 ```
 
-- 検査URLが到達不能な環境では `RINKA_FT_URL` / `RINKA_FT_URL2` / `RINKA_FT_FORM_URL` で差し替えられる（既定は example.com / example.org / httpbin.org）
-- **WRITE自動落ちの確認にはFirefoxを起動し直す必要がある**（プロセスspawn時にenvが読まれるため）。`RINKA_WRITE_TIMEOUT_SECONDS=20` で起動し直すか、launcher（rinka-host.sh）側でexportしてOFF→ONトグルをやり直し、WRITEのまま20秒以上放置する。書込みがWRITE案内文言で弾かれ、直後のREADは成功すれば、READへ落下したことの確認になる
-- page_fillの検査先（httpbin.org）が不調の場合は `[info]` に格下げされる（fill機能の成否とは独立）
+- 検査URLは `RINKA_FT_URL` / `RINKA_FT_URL2` / `RINKA_FT_FORM_URL` で差し替え可能（既定は example.com / example.org / httpbin.org）
+- **WRITE自動落ち**の確認にはFirefox再起動が必要（spawn時にenv読込）。`RINKA_WRITE_TIMEOUT_SECONDS=20` で起動し直し、WRITEのまま20秒以上放置する。書込み拒否と直後のREAD成功で落下を確認
+- httpbin.org不調時、page_fill検査は `[info]` に格下げ（fill機能の成否とは独立）
 
 ## 接続が切れた時の点検（A4: 汎用HTTPS診断）
 
@@ -308,11 +316,11 @@ SKIP_IDLE=1 bash tools/field-test.sh   # 30秒放置（event page観察）を飛
 | `404` | URLが `POST /mcp` に届いていない |
 | 接続不能 | **host/上流経路落ち**（トグルOFF・hostまたは上流経路の停止） |
 
-`diagnose` はL1 local host到達、L2 トークン、L3 `initialize`＋`tools/list`（27本）、L4 指定URLの汎用上流経路、L5 Vibe Work側登録の順に調べる。URL省略時はL4をSKIPし、Tailscale commandを呼ばない。L1〜L4が緑なら第一容疑はL5（登録・セッション）になる。
+`diagnose` はL1 local host、L2 トークン、L3 `initialize`＋`tools/list`（27本）、L4指定上流、L5 Vibe Work登録の順に調べる。URL省略時はL4をSKIPし、Tailscale commandを呼ばない。L1〜L4が緑ならL5を疑う。
 
-Tailscale Funnelは正式推奨経路のままだが、固有検査は分離した。`diagnose --tailscale` を明示した時だけ `tailscale funnel status` と `*.ts.net` 証明書の残日数を検査する。汎用 `diagnose [URL]` は `ts.net` でもこれらを呼ばない。
+Tailscale Funnelは正式推奨経路。`diagnose --tailscale` の明示時だけ `tailscale funnel status` と `*.ts.net` 証明書の残日数を検査し、汎用 `diagnose [URL]` は呼ばない。
 
-診断URLはlocal HTTPか遠隔HTTPSだけを受け付け、userinfo・query・fragment・空白・制御文字を拒否する。userの `.curlrc` を読まず、redirectも追わない。上流の応答本文とBearer値は表示しない。トークンは env `RINKA_TOKEN` > `RINKA_TOKEN_PATH` のファイルの順で読む。
+診断URLはlocal HTTPか遠隔HTTPSのみ。userinfo・query・fragment・空白・制御文字を拒否し、`.curlrc` を読まず `redirect` も追わない。応答本文とBearer値は表示しない。トークンはenv `RINKA_TOKEN` > `RINKA_TOKEN_PATH` の順で読む。
 
 ## 開発
 
@@ -321,18 +329,20 @@ node --experimental-strip-types --no-warnings test/run-tests.ts      # 既存110
 
 node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別85テスト（A1・B2・C1〜C11）
 
-node --experimental-strip-types --no-warnings test/distribution-tests.ts  # A4まで31テスト＋A5の7テスト＝38テスト (実Nix buildはopt-inで、未指定なら1件skip)
+node --experimental-strip-types --no-warnings test/distribution-tests.ts  # A4まで31テスト＋A5の7テスト＝38テスト、B3の7テストを加えて45テスト (実Nix buildはopt-inで1件skip)
 
-bash tools/test.sh                                                   # 既存110＋機能85＋配布38を一括実行し、styleも検査
+bash tools/test.sh                                                   # 既存110＋機能85＋配布45を一括実行し、styleも検査
 
 bash tools/test-installer.sh                                         # A2のtemporary HOME往復（実HOMEを使わない）
 
 node --experimental-strip-types --no-warnings tools/build-icons.ts         # store用PNG生成（commitしない）
 
+node --experimental-strip-types --no-warnings tools/build-screenshots.ts   # 1280x800のdummy PNG生成（commitしない）
+
 bash tools/ts-style-check.sh                                         # 構文規約のgrep機械検査。exit 0 = 規約どおり
 ```
 
-テストは標準ライブラリの `node:test` + `node:assert` のみで、自作ハーネスは使わない。FakeBackendによる tools / audit / config 検査、Native Messagingフレーミング、セッションレスHTTP統合、hostをspawnしてアドオン役を演じるE2E（ready → cfg → 401 → initialize → tools/call → READ時書込み拒否 → mode受信 → WRITE書込み往復 → exit 0）までを含む。拡張側ガードの純関数（guards.js: 対象ガード・origin固定・sudo境界照合・URL/タブ検査）も同じ1コマンドでNode側から直接検査し、xpi配布物にguards.jsが入ることも機械検証する。
+テストは `node:test` と `node:assert` だけを使う。FakeBackend、Native Messaging、HTTP統合、host spawnのE2E、`guards.js` の純関数とXPI収録を検査する。
 
 ## ロードマップ
 

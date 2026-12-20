@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800">
+<rect x="0" y="0" width="1280" height="800" fill="#0b090f"/>
+<rect x="48" y="48" width="1184" height="704" fill="#fcF7FD"/>
+<text x="88" y="112" font-size="40" fill="#0b090f">RINKA ARCHITECTURE</text>
+<text x="88" y="154" font-size="20" fill="#0b090f">GENERIC LINUX / NIX / NIXOS - FIREFOX 140+</text>
+<rect x="88" y="242" width="260" height="168" fill="#0b090f"/>
+<rect x="510" y="242" width="260" height="168" fill="#d8d0dc"/>
+<rect x="932" y="242" width="260" height="168" fill="#0b090f"/>
+<text x="112" y="304" font-size="24" fill="#fcF7FD">FIREFOX 140+</text>
+<text x="112" y="354" font-size="18" fill="#fcF7FD">MV3 EXTENSION</text>
+<text x="534" y="304" font-size="24" fill="#0b090f">NATIVE HOST</text>
+<text x="534" y="354" font-size="18" fill="#0b090f">NODE 22</text>
+<text x="956" y="304" font-size="24" fill="#fcF7FD">VIBE WORK</text>
+<text x="956" y="354" font-size="18" fill="#fcF7FD">CUSTOM MCP</text>
+<text x="364" y="292" font-size="18" fill="#0b090f">STDIO</text>
+<text x="364" y="356" font-size="18" fill="#0b090f">-</text>
+<text x="786" y="292" font-size="18" fill="#0b090f">HTTP</text>
+<text x="786" y="356" font-size="18" fill="#0b090f">+ BEARER</text>
+<text x="88" y="500" font-size="24" fill="#0b090f">OFF STOPS THE HOST. READ IS DEFAULT. WRITE USES GUARDS.</text>
+<text x="88" y="552" font-size="20" fill="#0b090f">REMOTE HTTPS PATHS SEND PAGE DATA AWAY FROM THIS MACHINE.</text>
+<text x="88" y="704" font-size="20" fill="#0b090f">DUMMY DATA - NOT FIREFOX OBSERVATION</text>
+</svg>

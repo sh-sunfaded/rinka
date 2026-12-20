@@ -117,6 +117,7 @@ const isExcludedSource = (path: string): boolean => {
   if (LOCAL_BASENAMES.has(base) || base.startsWith(".env.") || base.endsWith(".bak")) return true;
   if (/^extension\/icons\/icon-.*\.png$/.test(path)) return true;
   if (/^store\/icons\//.test(path)) return true;
+  if (/^store\/screenshots\/.*\.png$/i.test(path)) return true;
   return false;
 };
 

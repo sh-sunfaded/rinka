@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800">
+<rect x="0" y="0" width="1280" height="800" fill="#0b090f"/>
+<rect x="48" y="48" width="1184" height="704" fill="#fcF7FD"/>
+<text x="88" y="112" font-size="40" fill="#0b090f">DIAGNOSTICS PREVIEW</text>
+<text x="88" y="154" font-size="20" fill="#0b090f">SCHEMATIC OUTPUT ONLY</text>
+<rect x="88" y="202" width="1104" height="400" fill="#0b090f"/>
+<text x="120" y="254" font-size="24" fill="#fcF7FD">$ RINKA-HOST CHECK</text>
+<text x="120" y="310" font-size="22" fill="#fcF7FD">L1 LOCAL HOST: OK (DUMMY)</text>
+<text x="120" y="356" font-size="22" fill="#fcF7FD">L2 TOKEN: OK (DUMMY)</text>
+<text x="120" y="402" font-size="22" fill="#fcF7FD">L3 MCP TOOLS: 27 (DUMMY)</text>
+<text x="120" y="448" font-size="22" fill="#fcF7FD">L4 UPSTREAM: NOT RUN</text>
+<text x="120" y="514" font-size="22" fill="#fcF7FD">FIREFOX OBSERVATION: NOT RUN</text>
+<text x="120" y="560" font-size="22" fill="#fcF7FD">REAL NIX BUILD: NOT RUN</text>
+<text x="88" y="662" font-size="20" fill="#0b090f">AMO VALIDATOR AND MANUAL REVIEW REMAIN SEPARATE GATES.</text>
+<text x="88" y="704" font-size="20" fill="#0b090f">DUMMY DATA - NOT FIREFOX OBSERVATION</text>
+</svg>
