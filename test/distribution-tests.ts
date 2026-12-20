@@ -1,6 +1,6 @@
 /**
  * rinka test/distribution-tests.ts: 配布・privacy文書と実装の一致検査。
- * B0: data inventory。B1: Firefox 140 consent・PNG icons。B2: options・capability強制。C6/C7: 保存macroとMCP管理文書。
+ * B0: data inventory。B1: Firefox 140 consent・PNG icons。B2: options・capability強制。C6/C7/C8: 保存macroとMCP管理・名前実行文書。
  * 既存 suite とは独立に実行する。
  *
  * 実行: node --experimental-strip-types --no-warnings test/distribution-tests.ts
@@ -115,6 +115,25 @@ test("C7: MCP macro管理・local administration guard・mask・データの流�
   requireTerms(read("tools/field-test.sh"), ["tools/list(27)", "27ツール"], "field-test.sh");
   assert.ok(!read(JA).includes("MCPのmacro管理工具と名前reference実行は未実装"), "C7管理工具を未実装のまま説明しない");
   assert.ok(!read(EN).includes("MCP management and named execution for saved macros (C7/C8)"), "C7/C8をまとめて未実装と説明しない");
+});
+
+test("C8: 保存名run_macro・dryRun・全静的検査・原文実行とmask/監査境界をJA/ENとREADMEへ明記する", () => {
+  requireTerms(read(JA), [
+    "C8", "run_macro", "macro", "dryRun", "parseMacro", "保存原文", "macro_show", "mask",
+    "保存名", "監査", "maxResponseBytes", "RINKA_MACRO_MAX_RESPONSE_BYTES", "未実装",
+  ], JA);
+  requireTerms(read(EN), [
+    "C8", "run_macro", "macro", "dryRun", "parseMacro", "original saved values", "macro_show", "mask",
+    "saved name", "audit", "maxResponseBytes", "RINKA_MACRO_MAX_RESPONSE_BYTES", "not implemented",
+  ], EN);
+  requireTerms(read("README.md"), [
+    "C8", "run_macro", "macro", "dryRun:true", "parseMacro", "保存原文", "macro_show", "mask",
+    "保存名", "61テスト", "17テスト",
+  ], "README.md");
+  assert.ok(!read(JA).includes("`run_macro`の名前referenceと保存 `macro` 実行は未実装"), "C8を未実装のまま説明しない");
+  assert.ok(!read(EN).includes("Named `run_macro` references and saved macro execution remain unimplemented"), "C8を未実装のまま説明しない");
+  assert.ok(!read(JA).includes("**保存 `macro` の名前reference実行（C8）**"), "実装済みC8を予定節へ残さない");
+  assert.ok(!read(EN).includes("**Named reference execution for saved macros (C8)**"), "実装済みC8を予定節へ残さない");
 });
 
 test("B0: storage・cookie・IndexedDB・fetch headerの境界を固定する", () => {

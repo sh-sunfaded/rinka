@@ -283,7 +283,8 @@ export const listMacros = async (path: string): Promise<MacroSummary[]> =>
     }));
   });
 
-export const showMacro = async (path: string, name: unknown, reveal = false): Promise<SavedMacro> => {
+/** C8 raw loader shared with showMacro, which masks before returning to MCP. */
+export const loadMacro = async (path: string, name: unknown): Promise<SavedMacro> => {
   const validName = validateMacroName(name);
   return withLock(path, async () => {
     const loaded = await readStoreUnlocked(path);
@@ -291,8 +292,13 @@ export const showMacro = async (path: string, name: unknown, reveal = false): Pr
     if (macro === undefined) {
       throw new Error(`rinka: macro が見つかりません: ${validName}`);
     }
-    return reveal ? macro : maskMacro(macro);
+    return macro;
   });
+};
+
+export const showMacro = async (path: string, name: unknown, reveal = false): Promise<SavedMacro> => {
+  const macro = await loadMacro(path, name);
+  return reveal ? macro : maskMacro(macro);
 };
 
 export const addMacro = async (path: string, name: unknown, steps: unknown): Promise<MacroSummary> => {

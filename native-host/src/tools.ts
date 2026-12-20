@@ -52,7 +52,7 @@
  */
 
 import { requireCapability, requireStorageArea } from "./capabilities.ts";
-import { addMacro, deleteMacro, listMacros, showMacro, validateMacroName } from "./macros.ts";
+import { addMacro, deleteMacro, listMacros, loadMacro, showMacro, validateMacroName } from "./macros.ts";
 import { isFillFieldResult, isMacroStep, isPageKey, isRecord, isTabInfo, PAGE_KEYS } from "./types.ts";
 import type { Backend, BackendMode, MacroExpect, MacroStep, PageKey, StorageArea } from "./types.ts";
 import type { Config } from "./config.ts";
@@ -454,6 +454,7 @@ export const TOOLS: ToolDef[] = [
     name: "run_macro",
     description:
       "既存22工具の呼び出し列をマクロとして受付、静的検査の後host内で連続実行します（ステップ1〜20・新しい能力は足しません）。" +
+      "steps を直接指定するか、macro にC6保存名を1つ指定します（同時指定・両方不在は不可）。保存名も同じ全静的検査を通し、実行時だけfill/header値の保存原文を使います。" +
       "タブは open_tab ステップが束縛したラベル（t1等）で参照します（argsへのtabId直指定は不可。書込み先は常にこのマクロで開いた自開タブに閉じます）。" +
       "書込みを含むステップはWRITE状態（バッジW）でのみ実行できます（modeガード・対象ガード・監査はステップ毎に既存経路でそのまま作動）。" +
       "dryRun は既定trueで静的検査のみ。実行は dryRun:false を明示してください。" +
@@ -464,7 +465,8 @@ export const TOOLS: ToolDef[] = [
     inputSchema: {
       type: "object",
       properties: {
-        name: { type: "string", description: "マクロ名（監査記録のみに使う任意の識別名・200字まで）" },
+        name: { type: "string", description: "inline steps使用時の監査識別名（200字まで。macro指定時は保存名を監査へ記録）" },
+        macro: { type: "string", description: "実行するC6保存macro名（^[a-z][a-z0-9_-]{0,63}$。stepsと排他）" },
         dryRun: { type: "boolean", description: "true=静的検査のみ（既定）。false=実行" },
         steps: {
           type: "array",
@@ -481,7 +483,7 @@ export const TOOLS: ToolDef[] = [
           },
         },
       },
-      required: ["steps"],
+      additionalProperties: false,
     },
   },
 ];
@@ -1277,6 +1279,12 @@ const expectMet = (call: string, expect: MacroExpect, result: Record<string, unk
 
 /** run_macro の本体（callTool からのみ呼ばれる。受付→静的検査→監査1行→dryRunなら検査報告→実行ループ）。 */
 const runMacro = async (args: Record<string, unknown>, deps: ToolDeps): Promise<Record<string, unknown>> => {
+  requireExactArgs("run_macro", args, ["name", "macro", "dryRun", "steps"], []);
+  const hasSteps = Object.prototype.hasOwnProperty.call(args, "steps");
+  const hasMacro = Object.prototype.hasOwnProperty.call(args, "macro");
+  if (hasSteps === hasMacro) {
+    throw new Error("run_macro: steps と macro はどちらか一方だけを指定してください");
+  }
   const nameArg = args.name;
   let macroName: string | null = null;
   if (nameArg !== undefined) {
@@ -1289,9 +1297,17 @@ const runMacro = async (args: Record<string, unknown>, deps: ToolDeps): Promise<
   if (typeof dryRunArg !== "boolean") {
     throw new Error("dryRun は true/false で指定してください（既定true=静的検査のみ）");
   }
-  const steps = parseMacro(args.steps, deps.config);
+  let steps: MacroStep[];
+  if (hasMacro) {
+    const savedName = validateMacroName(args.macro);
+    const saved = await loadMacro(deps.config.macrosPath, savedName);
+    steps = parseMacro(saved.steps, deps.config);
+    macroName = savedName;
+  } else {
+    steps = parseMacro(args.steps, deps.config);
+  }
 
-  // 受付監査1行（家規5: 名前・ステップ数・dryRunのみ。本文もURLも書かない）
+  // 受付監査1行（家規5: 名前・ステップ数・dryRunのみ。本文もURLも保存値も書かない）
   deps.audit.record("run_macro", { name: macroName ?? "", steps: steps.length, dryRun: dryRunArg ? 1 : 0 });
 
   if (dryRunArg) {

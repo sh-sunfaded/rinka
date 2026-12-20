@@ -69,17 +69,17 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 
 | ツール | 内容 |
 | --- | --- |
-| `run_macro` | 既存22工具の呼び出し列をhost内で連続実行（ステップ1〜20・`dryRun` 既定true） |
+| `run_macro` | 既存22工具の呼び出し列をinline `steps` またはC6/C7の保存名 `macro` からhost内で連続実行（ステップ1〜20・`dryRun` 既定true・C8） |
 
 - **データであってコードでない**: ステップの `call` は既知22工具名のみ（`run_macro` 自身の再帰は静的拒否）。マクロは新しい能力を足さない（`page_evaluate` は作らない）
 - **ラベル参照**: タブは `open_tab` ステップが束縛したラベル（`"tab": "t1"`）でのみ参照でき、`args` への `tabId` 直指定は受付拒否。書込み先は常にこのマクロで開いた自開タブに閉じる
-- **受付時の静的検査**: ラベルの束縛順序・期待値の語彙・各ステップ引数を、実行前に全部検査する。`dryRun` 既定trueはこの検査のみ（実行は `dryRun:false` を明示）
+- **受付時の静的検査**: inlineと保存名のどちらも、ラベルの束縛順序・期待値の語彙・各ステップ引数を、実行前に全部検査する。`dryRun` の既定は `true` でこの検査のみ（実行は `dryRun:false` を明示）
 - **実行は既存経路**: modeガード・対象ガード・固定リミッタ・B2強制・監査はステップ毎に作動する（READ時の書込みはそのステップで停止）
 - **fail_fast固定**: 失敗ステップ・期待値不一致で即停止し部分レポートを返す。予算（`RINKA_MACRO_BUDGET_SECONDS`・既定300秒）を超えても打ち切り
 - **期待値（expect）**: 語彙は `urlContains` / `text`（read_tab）と `valueLengths`（page_fill）のみで、当該ステップの結果欄とだけ照合する。遷移系の応答は操作前スナップショットのため期待値評価に使わない
 - **監査**: 受付1行（名前・ステップ数・dryRunのみ）＋ステップ毎の既存監査行。実行時はレポート末尾に `list_tabs` の結果を同梱する（整合確認）
 
-#### C6/C7 名前付き `macro` のlocal CLIとMCP管理
+#### C6/C7/C8 名前付き `macro` のlocal CLI・MCP管理・保存名実行
 
 `rinka-host.sh macro add NAME [JSON_FILE|-]`、`macro list`、`macro show NAME`、`macro delete NAME` と、MCPの `macro_add` / `macro_list` / `macro_show` / `macro_delete` が同じ保存先を使う。保存先は `~/.config/rinka/macros.json`（`RINKA_MACROS_PATH` で絶対pathへ変更可）で、0600のローカルplaintext。名前は `^[a-z][a-z0-9_-]{0,63}$`、100件、各1〜20 steps、全体1MBまで。symlink・0600以外の権限・破損 `file` はfail-closedで拒否し、lockと同 `directory` 内の原子的置き換えで同時更新を扱う。
 
@@ -87,7 +87,9 @@ fill値やtokenがstepsに入り得るため、CLIの `macro show` はfill値と
 
 MCPの `macro_list` / `macro_show` はREAD、`macro_add` / `macro_delete` はWRITE。後者にはWRITE状態に加えて、localで明示設定する `RINKA_MACRO_ADMIN=true` が必須で、既定はfalse。browserの対象 `tab` が無いため対象・origin guardは適用外で、browser backendを呼ばない。local CLI自体が明示的なlocal操作なので、CLIへこの環境変数は要求しない。
 
-`macro_add` の定義は接続済みclientからnative hostへ渡り、local fileへ保存される。一覧と `mask` 済みの表示結果はclientへ戻る。監査には名前とstep数だけを記録し、step本文・fill/header値・browser URLを残さない。C7の保存時検査はC6と同じ `storage` の形・名前・上限で、`parseMacro` による全tool/args/labelの静的検査ではない。`run_macro` の名前referenceと保存 `macro` 実行は未実装で、C8で実装予定。
+`macro_add` の定義は接続済みclientからnative hostへ渡り、local fileへ保存される。一覧と `mask` 済みの表示結果はclientへ戻る。監査には名前とstep数だけを記録し、step本文・fill/header値・browser URLを残さない。C7の保存時検査はC6と同じ `storage` の形・名前・上限で、`parseMacro` による全tool/args/labelの静的検査ではない。
+
+C8の `run_macro` は `steps` と `macro` を排他で受付け、同時指定・両方不在・未知引数を拒否する。`{ "macro": "NAME", "dryRun": false }` は同じlock・0600・symlink/破損検査で保存 `macro` を読み、監査・ `backend` の前に `parseMacro` による全tool/args/label検査を行う。既定は `dryRun:true` で `backend` を呼ばず、不存在名と静的検査失敗も監査前に拒否する。実行時だけfill/headerの保存原文を使い、既存のstep毎の `callTool` へ渡す。`macro_show` の `mask` は変えず、受付監査は保存名・step数・dryRunだけで、step本文とfill/header値を残さない。
 
 ページ由来の本文・URL・タイトルは信頼できないデータ。ツールの説明に明記し、本文は `<rinka-page-content untrusted="true">` で包んで返す。本文中に包装の閉じタグと同じ文言が含まれていても包装から脱出しないようエスケープする（脱出防止）。
 
@@ -112,7 +114,7 @@ READ工具 `fetch_url` にも対象ガードと同型のorigin限定がある: �
 
 C2の `fetch_page` はこれと別経路で、対象タブのページ本人（page principal、MAIN world）がfetchする。要求URLはタブと同一originの絶対http(s)に限定し、要求・応答のoriginをin-page・addon・hostの3段で照合する。`credentials: "include"` と `redirect: "error"` は固定で、任意header・credential/redirect上書き・関数・未知引数・拡張fetch fallbackはない。工具全体が `authenticationInfo` の同意対象で、hostはbackend・監査の前、addonはin-page実行の直前に拒否する。監査はtabId・要求URL・methodだけで、応答本文とcookie値を記録しない。
 
-C7の `macro_add` / `macro_delete` はlocal fileだけを変更するため、browserの対象tab・origin guardは適用外。代わりにBearer、WRITE状態、localの `RINKA_MACRO_ADMIN=true` をすべて要求する。管理工具を `run_macro` のstepから実行することも静的に拒否し、C8で保存stepを実行する場合は既存のstep毎のmode・対象・origin guardを再適用する設計を維持する。
+C7の `macro_add` / `macro_delete` はlocal fileだけを変更するため、browserの対象tab・origin guardは適用外。代わりにBearer、WRITE状態、localの `RINKA_MACRO_ADMIN=true` をすべて要求する。管理工具を `run_macro` のstepから実行することも静的に拒否し、C8の保存step実行も既存のstep毎のmode・対象・origin guardを再適用する。
 
 ## 既知の限界
 
@@ -176,7 +178,7 @@ Origin許可リスト（Vibe Workウェブ版対応）: http層はOriginが loca
 | `RINKA_SUDO_FILL_URLS` | 空 | sudo許可URLのカンマ区切りallowlist（`RINKA_SUDO_FILL=1` のとき空は起動拒否。境界照合） |
 | `RINKA_FILL_MAX_BYTES` | 4096 | fill値の1欄あたりバイト上限 |
 | `RINKA_MACRO_BUDGET_SECONDS` | 300 | `run_macro` の全体予算秒（1〜86400）。超過で打ち切り・部分レポート |
-| `RINKA_MACROS_PATH` | `~/.config/rinka/macros.json` | C6/C7 名前付き `macro` の保存先（絶対path・0600） |
+| `RINKA_MACROS_PATH` | `~/.config/rinka/macros.json` | C6/C7/C8 名前付き `macro` の保存先（絶対path・0600） |
 | `RINKA_MACRO_ADMIN` | false | C7 MCP `macro_add`/`macro_delete` のlocal administration guard（strict bool。WRITE状態と併せて必須） |
 
 既存（v1）: `RINKA_TOKEN` / `RINKA_TOKEN_PATH` / `RINKA_HOST`（localhost系のみ）/ `RINKA_PORT` / `RINKA_READ_MAX_BYTES` / `RINKA_SCREENSHOT_MAX_BYTES` / `RINKA_HISTORY_MAX_ROWS` / `RINKA_AUDIT_PATH`。未知の `RINKA_*` は起動拒否。
@@ -296,8 +298,8 @@ L1〜L4が緑で繋がらない場合、第一容疑は **L5（Vibe Work側の�
 
 ```sh
 node --experimental-strip-types --no-warnings test/run-tests.ts      # 既存110テスト（node:test / node:assert）
-node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別55テスト（A1・B2・C1〜C7）
-node --experimental-strip-types --no-warnings test/distribution-tests.ts  # B0/B1/B2/C4/C5/C6/C7 privacy・Firefox 140・PNG・XPIの16テスト
+node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別61テスト（A1・B2・C1〜C8）
+node --experimental-strip-types --no-warnings test/distribution-tests.ts  # B0/B1/B2/C4/C5/C6/C7/C8 privacy・Firefox 140・PNG・XPIの17テスト
 node --experimental-strip-types --no-warnings tools/build-icons.ts         # store用PNG生成（commitしない）
 bash tools/ts-style-check.sh                                         # 構文規約のgrep機械検査。exit 0 = 規約どおり
 ```
