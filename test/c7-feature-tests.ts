@@ -49,6 +49,7 @@ const testConfig = (path: string, auditPath: string, macroAdmin: boolean): Confi
   sudoFillUrls: [],
   fillMaxBytes: 4096,
   macroBudgetSec: 300,
+  macroMaxResponseBytes: null,
 });
 
 const localDeps = (home: string, mode: "read" | "write", macroAdmin: boolean) => {

@@ -63,6 +63,7 @@ const testConfig = (): Config => ({
   sudoFillUrls: [],
   fillMaxBytes: 4096,
   macroBudgetSec: 300,
+  macroMaxResponseBytes: null,
 });
 
 const structuredCode = (e: unknown, native: typeof import("../native-host/src/errors.ts")): string | null => {
@@ -445,3 +446,4 @@ await import("./c5-feature-tests.ts");
 await import("./c6-feature-tests.ts");
 await import("./c7-feature-tests.ts");
 await import("./c8-feature-tests.ts");
+await import("./c9-feature-tests.ts");

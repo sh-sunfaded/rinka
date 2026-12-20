@@ -73,6 +73,7 @@ const testConfig = (over: Partial<Config> = {}): Config => {
     sudoFillUrls: [],
     fillMaxBytes: 4096,
     macroBudgetSec: 300,
+    macroMaxResponseBytes: null,
     ...over,
   };
 };

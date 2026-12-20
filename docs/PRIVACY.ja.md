@@ -2,7 +2,7 @@
 
 この文書は、Firefox拡張・native host・MCP応答・ローカルファイル・外部接続経路について、何を読み、どこへ渡し、どこに残すかを対応づける。
 
-対象は **v0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5/C6/C7/C8** の現行実装と、v0.5.0で計画中の機能である。各節の「現在の実装」と「予定（未実装）」を混同しないこと。予定機能を、現在すでに収集しているとは読めない。
+対象は **v0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5/C6/C7/C8/C9** の現行実装である。各節の「現在の実装」と「予定（未実装）」を混同しないこと。予定機能を、現在すでに収集しているとは読めない。
 
 English: [PRIVACY.en.md](PRIVACY.en.md)
 
@@ -17,7 +17,7 @@ English: [PRIVACY.en.md](PRIVACY.en.md)
 | フォーム入力と書込み | URL、selector、クリック対象、`page_fill`の値、`page_key`のkeyと回数 | WRITE工具の実行時 | Firefoxの対象ページ、結果はVibe Workへ | fill値そのものではなくフィールド数と値のバイト長、keyと回数を記録 |
 | storage | 指定キーの`localStorage` / `sessionStorage`値、指定nameの`document.cookie`値、指定DB・store・keyのIndexedDB値を各1件（C3/C4/C5・area別opt-in） | `read_storage`の実行時 | native host、MCPを呼んだVibe Work | 値は記録せず、タブID・キー名・areaとIndexedDBのdatabase/storeを記録 |
 | fetchヘッダーとcookie | `fetch_url`の`Authorization`を含む任意header、ブラウザが`credentials: "include"`で送るcookie | `fetch_url`、READのfetch fallback、`fetch_page`の実行時 | 指定した対象origin | `fetch_url`のheader値は記録せず名前とバイト長を記録。`fetch_page`はtabId・要求URL・methodのみ記録 |
-| マクロ | `run_macro`のinline stepsと、C6/C7が保存する名前付き `macro` のsteps（fill値・header値を含み得る） | inline/保存名の実行・dryRun、local CLI、C7 MCP管理時 | 実stepと結果はnative hostとVibe Work。C7の `add` 定義は接続済みclientからnative hostへ渡り、一覧と `mask` 済み `show` はclientへ戻る | `run_macro`の受付監査は名前・ステップ数・dryRunだけ。C7管理監査も名前とstep数だけでstep本文を残さない。保存 `macro` は`~/.config/rinka/macros.json`（0600）のローカルplaintext |
+| マクロ | `run_macro`のinline stepsと、C6/C7が保存する名前付き `macro` のsteps（fill値・header値を含み得る） | inline/保存名の実行・dryRun、local CLI、C7 MCP管理、C9応答制限時 | 実stepと結果（C9のtruncation metadataを含む）はnative hostとVibe Work。C7の `add` 定義は接続済みclientからnative hostへ渡り、一覧と `mask` 済み `show` はclientへ戻る | `run_macro`の受付監査は名前・ステップ数・dryRunだけで、上限値も記録しない。C7管理監査も名前とstep数だけでstep本文を残さない。保存 `macro` は`~/.config/rinka/macros.json`（0600）のローカルplaintext |
 | ローカルファイルと設定 | Bearer token、環境変数、native messaging登録、監査ログ、C6/C7/C8の保存macro | host起動・工具実行・local CLI/MCP管理・保存名実行時 | tokenはMCP認証に使用。保存 `macro` はlocal CLIとMCPが読み書きし、C8は保存名を解決して読む。MCP showは `mask` 済みだけを送る | 下の「保存と削除」を参照 |
 
 `fetch_url`のheader値は、Vibe Workからの引数としてnative hostとFirefox拡張も経由し、指定した対象originへ送る。cookieはFirefoxがcookie設定に従って対象originへ付与し得る。fetch応答本文はMCP結果としてVibe Workへ戻る。
@@ -48,11 +48,15 @@ C7ではMCPの`macro_add`/`macro_list`/`macro_show`/`macro_delete`が同じ保�
 
 C8の名前reference（`run_macro`の`macro`引数）では、inline `steps`と保存名`macro`を排他で受付け、同時指定・両方不在・未知引数を拒否する。保存名は同じlock・0600・symlink/破損検査を通ってlocal fileから読み出され、監査とbrowser backendの前に`parseMacro`による全tool/args/label検査を受ける。既定の`dryRun:true`は `backend` を呼ばず、不存在名と検査失敗は監査前の拒否である。`dryRun:false`の実行だけfill/header値の保存原文を使い、既存のstep毎の`callTool`へ渡す。`macro_show`の`mask`は変わらず、`run_macro`の受付監査は保存名・step数・dryRunだけでstep本文とfill/header値を残さない。`macro_add`の保存時検査が全静的検査でない点は変わらない。
 
+C9の`maxResponseBytes`は、`run_macro`のresult objectを`JSON.stringify`したUTF-8バイト長へ1〜67108864バイトの上限を設ける。`RINKA_MACRO_MAX_RESPONSE_BYTES`は環境側のcapで、未設定と空文字は無制限、呼び出し側は同じか小さい値だけを指定できる。非超過の応答は既存形のまま返す。超過時は集約後に末尾`tabs`を先に省略し、次に完全なstep reportの最長prefixだけを残す。JSON値は切らず、`truncated`、`completedSteps`、`omittedSteps`、`totalSteps`、`maxResponseBytes`、該当時の`tabsOmitted`をclientへ返す。小さすぎる上限は保存macroの読込と全静的検査の後、受付監査とbrowser backendの前に拒否し、受付監査へ上限値を追加記録しない。
+
+この制限は実行cancelではなくメモリ/CPU上限でもない。省略したstepは実行済みであり得る。副作用は巻き戻さない。外側のMCP envelope全体は上限の対象外で、省略されなかった結果だけがclientへ戻る。
+
 ### ブラウザ外へ渡る流れ
 
 1. Firefox拡張は、要求されたタブ情報・ページデータ・操作結果をnative hostへ渡す。
 2. native hostは`POST /mcp`のMCP応答を作る。既定URLは`http://127.0.0.1:8765/mcp`で、Bearer tokenとOrigin検査を使う。
-3. Vibe Workが工具を呼ぶと、引数と結果がVibe Workへ届く。これにはURL、ページ本文、スクリーンショット、履歴結果、storage値が含まれ得る。C7の`macro_add`ではstep定義が接続済みclientからnative hostへ渡り、`macro_list`と `mask` 済みの`macro_show`結果がclientへ戻る。C8の`macro`指定では保存名がclientからnative hostへ届き、保存 `file` 全体や `show` の原文が自動送信されることはない。実stepの結果は既存工具と同じくclientへ戻る。
+3. Vibe Workが工具を呼ぶと、引数と結果がVibe Workへ届く。これにはURL、ページ本文、スクリーンショット、履歴結果、storage値が含まれ得る。C7の`macro_add`ではstep定義が接続済みclientからnative hostへ渡り、`macro_list`と `mask` 済みの`macro_show`結果がclientへ戻る。C8の`macro`指定では保存名がclientからnative hostへ届き、保存 `file` 全体や `show` の原文が自動送信されることはない。実stepの結果は既存工具と同じくclientへ戻る。C9で省略したstep報告と末尾`tabs`はclientへ送らず、代わりにtruncation metadataを返すが、省略stepのbrowser側副作用まで取消すものではない。
 4. Vibe Workウェブ版からFunnelやproxy経由で接続する場合、これらのページデータは**自機から外部へ送信**される。ローカルのnative hostへ渡した時点で処理は終わらない。
 
 ### 監査ログの境界
@@ -95,10 +99,8 @@ Vibe Work、Tailscale、proxy、`cron_relay`側のデータは、各サービス
 
 ## 予定（未実装）
 
-以下はv0.5.0以降の設計入力である。**現在のv0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5/C6/C7/C8では未実装**の機能だけを列挙しており、現時点でこれらの値を収集しているという説明ではない。実装する変更では、コード・manifest・この文書・`test/distribution-tests.ts`を同じ変更で更新する。
-
-- **Macro応答上限（C9）**: `maxResponseBytes`と`RINKA_MACRO_MAX_RESPONSE_BYTES`は未実装。現行の`run_macro`応答は無制限のままで、step境界での`truncated`、完了・省略step、上限の返却は予定である。
-追加の読み取り能力を実装するときは、opt-inと権限表示を同じ変更で導入する。既定で新しいデータカテゴリを収集しない。**B2/C3/C4/C5は現行の`page_fill`・`Authorization` header・`fetch_page`・local/sessionStorage・`document.cookie`・IndexedDBだけを強制済みへ更新しており、上の予定機能へ同意toggleを先行追加したものではない。**
+現時点で追加の予定機能は無い。将来の設計入力を追加するときは、**現在のv0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5/C6/C7/C8/C9では未実装**であることを明記し、現時点でその値を収集しているとは読めないようにする。実装する変更では、コード・manifest・この文書・`test/distribution-tests.ts`を同じ変更で更新する。
+追加の読み取り能力を実装するときは、opt-inと権限表示を同じ変更で導入する。既定で新しいデータカテゴリを収集しない。**B2/C3/C4/C5は現行の`page_fill`・`Authorization` header・`fetch_page`・local/sessionStorage・`document.cookie`・IndexedDBだけを強制済みへ更新しており、将来の予定機能へ同意toggleを先行追加したものではない。**
 
 ## 利用者の制御
 

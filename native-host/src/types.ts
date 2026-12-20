@@ -290,6 +290,16 @@ export type MacroStep = {
   expect?: MacroExpect;
 };
 
+/** C9 応答超過時だけ付与するtruncation metadata。省略は常にstep report単位。 */
+export type MacroResponseTruncation = {
+  truncated: boolean;
+  completedSteps: number;
+  omittedSteps: number;
+  totalSteps: number;
+  maxResponseBytes: number;
+  tabsOmitted?: boolean;
+};
+
 /** マクロステップの形状ガード（fail-closed。語彙・ラベル生命周期は tools.ts の静的検査が担う）。 */
 export const isMacroStep = (v: unknown): v is MacroStep =>
   isRecord(v) &&

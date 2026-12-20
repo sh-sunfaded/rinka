@@ -43,6 +43,7 @@ const config = () => ({
   sudoFillUrls: [],
   fillMaxBytes: 4096,
   macroBudgetSec: 300,
+  macroMaxResponseBytes: null,
 });
 
 const deps = (backend: ReturnType<typeof createAddonBackend>, name: string) => ({

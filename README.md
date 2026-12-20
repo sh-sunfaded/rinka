@@ -69,7 +69,7 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 
 | ツール | 内容 |
 | --- | --- |
-| `run_macro` | 既存22工具の呼び出し列をinline `steps` またはC6/C7の保存名 `macro` からhost内で連続実行（ステップ1〜20・`dryRun` 既定true・C8） |
+| `run_macro` | 既存22工具の呼び出し列をinline `steps` またはC6/C7の保存名 `macro` からhost内で連続実行（ステップ1〜20・`dryRun` 既定true・C8、応答上限C9） |
 
 - **データであってコードでない**: ステップの `call` は既知22工具名のみ（`run_macro` 自身の再帰は静的拒否）。マクロは新しい能力を足さない（`page_evaluate` は作らない）
 - **ラベル参照**: タブは `open_tab` ステップが束縛したラベル（`"tab": "t1"`）でのみ参照でき、`args` への `tabId` 直指定は受付拒否。書込み先は常にこのマクロで開いた自開タブに閉じる
@@ -90,6 +90,14 @@ MCPの `macro_list` / `macro_show` はREAD、`macro_add` / `macro_delete` はWRI
 `macro_add` の定義は接続済みclientからnative hostへ渡り、local fileへ保存される。一覧と `mask` 済みの表示結果はclientへ戻る。監査には名前とstep数だけを記録し、step本文・fill/header値・browser URLを残さない。C7の保存時検査はC6と同じ `storage` の形・名前・上限で、`parseMacro` による全tool/args/labelの静的検査ではない。
 
 C8の `run_macro` は `steps` と `macro` を排他で受付け、同時指定・両方不在・未知引数を拒否する。`{ "macro": "NAME", "dryRun": false }` は同じlock・0600・symlink/破損検査で保存 `macro` を読み、監査・ `backend` の前に `parseMacro` による全tool/args/label検査を行う。既定は `dryRun:true` で `backend` を呼ばず、不存在名と静的検査失敗も監査前に拒否する。実行時だけfill/headerの保存原文を使い、既存のstep毎の `callTool` へ渡す。`macro_show` の `mask` は変えず、受付監査は保存名・step数・dryRunだけで、step本文とfill/header値を残さない。
+
+#### C9 `run_macro` の応答上限
+
+`maxResponseBytes` は `run_macro` のresult objectを `JSON.stringify` したUTF-8バイト長の上限で、1〜67108864を指定できる。`RINKA_MACRO_MAX_RESPONSE_BYTES` は環境側のcapで、未設定と空文字は無制限。呼び出し側は環境capと同じか小さい値だけを選べ、両方未設定なら既存応答を変えない。非超過の応答にもtruncation metadataを追加しない。
+
+超過時は集約後の応答だけを制限し、末尾の `tabs` を先に省略してから、完全なstep reportの最長prefixを残す。JSON値を途中で切らず、`truncated`、`completedSteps`、`omittedSteps`、`totalSteps`、`maxResponseBytes`、該当時の `tabsOmitted` を付与する。小さすぎてmetadataさえ収まらない上限は、保存macroの読込と全静的検査の後、受付監査とbrowser backendの前に拒否する。
+
+これは実行cancel・メモリ/CPU上限ではなく、省略したstepは実行済みであり得る。副作用は巻き戻さない。外側のMCP envelope全体もこの上限の対象外なので、`screenshot` 等を含む巨大な応答では上限を設定すること。
 
 ページ由来の本文・URL・タイトルは信頼できないデータ。ツールの説明に明記し、本文は `<rinka-page-content untrusted="true">` で包んで返す。本文中に包装の閉じタグと同じ文言が含まれていても包装から脱出しないようエスケープする（脱出防止）。
 
@@ -128,7 +136,7 @@ C7の `macro_add` / `macro_delete` はlocal fileだけを変更するため、br
 - `fetch_url` はGET/HEADのみ。POST/PUT等の変更系検査は対象外
 - `fetch_page` はページのCORS/CSP/cookie規則に従うため、同一originでも応答を読めないことがある。redirectは拒否され、HEADは本文を読まない
 - `read_storage` はlocalStorage/sessionStorage・`document.cookie`・IndexedDBの指定1件のみ。cookieはHttpOnlyとcookies APIを使わず、名前は大文字小文字を区別して完全一致させる。値のpercent encodingと追加の`=`はdecodeせず保持し、空値は存在として返す。同名の重複と指定nameに`=`がない要素はfail-closedで拒否する。IndexedDBは`indexedDB.databases()`の完全一致で既存DBを確認し、version指定なしでopen、readonly transactionの直接`openCursor(key)`だけを読む。存在しないDBはopenせず`exists:false`、存在しないstoreと`databases()`非対応はhonest error、意図しないupgradeはabortして、開いたDBは全経路でcloseする。文字列はraw、他の値はJSON文字列で返し、保存値の`undefined`は拒否する。キー・レコード・storeの一覧とcursor継続は出ない。JSON/PDFビューア等のscripting拒否タブではfetchフォールバック無しで失敗する（honest error）
-- `run_macro` の応答サイズに上限は無い。`screenshot` を含むステップを多数並べると応答が巨大になる（1枚が既定4MBまで。撮影は通常 単体工具で呼ぶ）。`read_tab` もステップ数 × 64KBまで積み上がる
+- `run_macro` のresult objectにはC9の上限を設定できるが、外側のMCP envelope全体には上限が無い。未設定では `screenshot` を含むステップを多数並べると応答が巨大になる（1枚が既定4MBまで。撮影は通常 単体工具で呼ぶ）。`read_tab` もステップ数 × 64KBまで積み上がる
 - `run_macro` は1リクエスト内で完走する。funnel経由の潜時（1呼び5〜15秒）がステップ数に効くため、大きいマクロはクライアント側の応答タイムアウトに掛かり得る（実行自体は済んでおり監査に記録が残る。届かないのは部分レポートの側）
 
 ## page_fill の contenteditable 対応（v0.4.7）
@@ -178,6 +186,7 @@ Origin許可リスト（Vibe Workウェブ版対応）: http層はOriginが loca
 | `RINKA_SUDO_FILL_URLS` | 空 | sudo許可URLのカンマ区切りallowlist（`RINKA_SUDO_FILL=1` のとき空は起動拒否。境界照合） |
 | `RINKA_FILL_MAX_BYTES` | 4096 | fill値の1欄あたりバイト上限 |
 | `RINKA_MACRO_BUDGET_SECONDS` | 300 | `run_macro` の全体予算秒（1〜86400）。超過で打ち切り・部分レポート |
+| `RINKA_MACRO_MAX_RESPONSE_BYTES` | 未設定（無制限） | C9 `run_macro` result objectのUTF-8バイトcap（1〜67108864）。呼び出し側の `maxResponseBytes` はこの値以下のみ |
 | `RINKA_MACROS_PATH` | `~/.config/rinka/macros.json` | C6/C7/C8 名前付き `macro` の保存先（絶対path・0600） |
 | `RINKA_MACRO_ADMIN` | false | C7 MCP `macro_add`/`macro_delete` のlocal administration guard（strict bool。WRITE状態と併せて必須） |
 
@@ -298,8 +307,8 @@ L1〜L4が緑で繋がらない場合、第一容疑は **L5（Vibe Work側の�
 
 ```sh
 node --experimental-strip-types --no-warnings test/run-tests.ts      # 既存110テスト（node:test / node:assert）
-node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別61テスト（A1・B2・C1〜C8）
-node --experimental-strip-types --no-warnings test/distribution-tests.ts  # B0/B1/B2/C4/C5/C6/C7/C8 privacy・Firefox 140・PNG・XPIの17テスト
+node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別68テスト（A1・B2・C1〜C9）
+node --experimental-strip-types --no-warnings test/distribution-tests.ts  # B0/B1/B2/C4/C5/C6/C7/C8/C9 privacy・Firefox 140・PNG・XPIの18テスト
 node --experimental-strip-types --no-warnings tools/build-icons.ts         # store用PNG生成（commitしない）
 bash tools/ts-style-check.sh                                         # 構文規約のgrep機械検査。exit 0 = 規約どおり
 ```
