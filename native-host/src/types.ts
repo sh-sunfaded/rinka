@@ -17,6 +17,20 @@ export type TabInfo = {
   active: boolean;
 };
 
+/** C10: 操作直後の観察状態。same-URL completeだけではcommittedへ昇格させない。 */
+export type NavigationState = "pending" | "committed" | "unknown";
+
+export type OperationNavigation = {
+  tab: TabInfo;
+  tabAfter: TabInfo | null;
+  navigation: NavigationState;
+};
+
+export type PageClickResult = OperationNavigation & { element: string };
+export type PageFillResult = OperationNavigation & { fields: FillFieldResult[] };
+export type PageScrollResult = OperationNavigation & { scrollY: number };
+export type PageKeyResult = OperationNavigation & { key: PageKey; times: number };
+
 export type HistoryRow = {
   url: string;
   title: string;
@@ -180,20 +194,20 @@ export type Backend = {
   closeTab: (tabId: number) => Promise<{ tab: TabInfo }>;
   /** activate は全タブ可（対象ガード外）。tab = 実行前採取。 */
   activateTab: (tabId: number) => Promise<{ tab: TabInfo }>;
-  /** tab = 実行前採取、tabAfter = 遷移直後。 */
-  navigateTab: (tabId: number, url: string) => Promise<{ tab: TabInfo; tabAfter: TabInfo }>;
-  /** tab = 実行前採取。 */
-  reloadTab: (tabId: number, bypassCache: boolean) => Promise<{ tab: TabInfo }>;
-  /** go_back / go_forward 共用。tab = 実行前採取（戻り先は事前検証不能・既知限界）。 */
-  goTab: (tabId: number, dir: "back" | "forward") => Promise<{ tab: TabInfo }>;
-  /** click。element = クリック先要素の概要（tagName#id など）。tab = 実行前採取。 */
-  pageClick: (tabId: number, target: { selector?: string; x?: number; y?: number }) => Promise<{ tab: TabInfo; element: string }>;
+  /** C10: tab = 実行前、tabAfter = 直後取得、navigation = pending/committed/unknown。 */
+  navigateTab: (tabId: number, url: string) => Promise<OperationNavigation>;
+  /** C10: same-URL reloadをcompleteだけでcommittedとはみなさない。 */
+  reloadTab: (tabId: number, bypassCache: boolean) => Promise<OperationNavigation>;
+  /** go_back / go_forward 共用。戻り先は事前検証不能・既知限界。 */
+  goTab: (tabId: number, dir: "back" | "forward") => Promise<OperationNavigation>;
+  /** click。element = クリック先要素の概要（tagName#id など）。 */
+  pageClick: (tabId: number, target: { selector?: string; x?: number; y?: number }) => Promise<PageClickResult>;
   /** fill（一括・全欄事前検査）。sudo は password 欄の許可（RINKA_SUDO_FILL / _URLS、境界照合はin-page）。 */
-  pageFill: (tabId: number, fields: FillField[], sudo: { fill: boolean; urls: string[] }) => Promise<{ tab: TabInfo; fields: FillFieldResult[] }>;
-  /** scroll。tab = 実行前採取。scrollY = 実行後のスクロール位置。 */
-  pageScroll: (tabId: number, direction: "up" | "down", amount: number) => Promise<{ tab: TabInfo; scrollY: number }>;
+  pageFill: (tabId: number, fields: FillField[], sudo: { fill: boolean; urls: string[] }) => Promise<PageFillResult>;
+  /** scroll。scrollY = 実行後のスクロール位置。 */
+  pageScroll: (tabId: number, direction: "up" | "down", amount: number) => Promise<PageScrollResult>;
   /** C1: 固定語彙の合成key。modifierとbrowser reserved shortcutは受付ない。 */
-  pageKey: (tabId: number, key: PageKey, times: number) => Promise<{ tab: TabInfo; key: PageKey; times: number }>;
+  pageKey: (tabId: number, key: PageKey, times: number) => Promise<PageKeyResult>;
 };
 
 // ---- 形状ガード（as断言の代替。全下流はこれで絞り込んだ型だけを使う） ----
@@ -209,6 +223,17 @@ export const isTabInfo = (v: unknown): v is TabInfo =>
   typeof v.url === "string" &&
   typeof v.title === "string" &&
   typeof v.active === "boolean";
+
+export const isNavigationState = (v: unknown): v is NavigationState =>
+  v === "pending" || v === "committed" || v === "unknown";
+
+/** C10の操作応答。後取得失敗のnullはunknownだけに許し、成功状態への偽装を防ぐ。 */
+export const isOperationNavigation = (v: unknown): v is OperationNavigation =>
+  isRecord(v) &&
+  isTabInfo(v.tab) &&
+  (v.tabAfter === null || isTabInfo(v.tabAfter)) &&
+  isNavigationState(v.navigation) &&
+  (v.tabAfter !== null || v.navigation === "unknown");
 
 /** 履歴行。lastVisit はISO文字列かnull。 */
 export const isHistoryRow = (v: unknown): v is HistoryRow =>
@@ -274,12 +299,14 @@ export const isTableInfo = (v: unknown): v is TableInfo =>
 
 // ---- v3 マクロ（run_macro・仕様会議第1回 2026-11-27採決） ----
 
-/** ステップの期待値。語彙はurlContains/text/valueLengthsのみで、評価は当該ステップの結果欄に対して行う
- *  （遷移系の応答は操作前スナップショットのため期待値評価の対象外）。 */
+/** C10: ステップの期待値。select配列は順序まで完全一致し、遷移URLはcommittedなtabAfterだけを照合する。 */
 export type MacroExpect = {
   urlContains?: string;
   text?: string;
   valueLengths?: number[];
+  selectedValues?: string[];
+  selectedTexts?: string[];
+  optionCount?: number;
 };
 
 /** run_macro の1ステップ。callは既存工具名・tabはラベル参照（argsにtabIdは入れない）。 */

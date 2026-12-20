@@ -918,6 +918,23 @@ async function handleReq(m) {
     };
   }
 
+  // C10: 操作直後のtabをもう1回取得する。loadingはpending、complete＋URL変化だけをcommittedとし、
+  // same-URL completeや取得失敗を成功へ偽装しない。後取得失敗はnull＋unknownでfail-closedに返す。
+async function operationNavigation(tab, tabId) {
+  const before = rinkaGuards.tabInfo(tab);
+  let after;
+  try {
+    after = await browser.tabs.get(tabId);
+  } catch {
+    return { tab: before, tabAfter: null, navigation: "unknown" };
+  }
+  const afterInfo = rinkaGuards.tabInfo(after);
+  let navigation = "unknown";
+  if (after.status === "loading") navigation = "pending";
+  else if (after.status === "complete" && afterInfo.url !== before.url) navigation = "committed";
+  return { tab: before, tabAfter: afterInfo, navigation };
+}
+
   // ---- WRITE系（一次modeガード＋対象ガード＋固定リミッタ） ----
   if (cmd === "tabs/open") {
     rinkaGuards.guardWrite(cmd, args, writeState());
@@ -957,13 +974,7 @@ async function handleReq(m) {
     rinkaGuards.requireEntryOrigin(args.tabId, tab.url, writeState());
     await browser.tabs.update(args.tabId, { url: args.url });
     if (openedTabs.has(args.tabId)) openedTabOrigins.set(args.tabId, rinkaGuards.originOf(args.url)); // v0.4.6: 自開タブの遷移先originを記録し直す
-    let tabAfter;
-    try {
-      tabAfter = rinkaGuards.tabInfo(await browser.tabs.get(args.tabId));
-    } catch {
-      tabAfter = { ...rinkaGuards.tabInfo(tab), url: args.url };
-    }
-    return { tab: rinkaGuards.tabInfo(tab), tabAfter };
+    return operationNavigation(tab, args.tabId);
   }
   if (cmd === "tabs/reload") {
     rinkaGuards.guardWrite(cmd, args, writeState());
@@ -971,7 +982,7 @@ async function handleReq(m) {
     rinkaGuards.requireHttpTab(tab);
     rinkaGuards.requireEntryOrigin(args.tabId, tab.url, writeState());
     await browser.tabs.reload(args.tabId, { bypassCache: args.bypassCache === true });
-    return { tab: rinkaGuards.tabInfo(tab) };
+    return operationNavigation(tab, args.tabId);
   }
   if (cmd === "tabs/back" || cmd === "tabs/forward") {
     rinkaGuards.guardWrite(cmd, args, writeState());
@@ -979,7 +990,7 @@ async function handleReq(m) {
     rinkaGuards.requireHttpTab(tab);
     rinkaGuards.requireEntryOrigin(args.tabId, tab.url, writeState());
     await runInPage(args.tabId, cmd === "tabs/back" ? () => { history.back(); return { ok: true }; } : () => { history.forward(); return { ok: true }; }, []);
-    return { tab: rinkaGuards.tabInfo(tab) };
+    return operationNavigation(tab, args.tabId);
   }
   if (cmd === "page/click") {
     rinkaGuards.guardWrite(cmd, args, writeState());
@@ -988,7 +999,8 @@ async function handleReq(m) {
     rinkaGuards.requireEntryOrigin(args.tabId, tab.url, writeState());
     const target = typeof args.selector === "string" ? { selector: args.selector } : { x: args.x, y: args.y };
     const r = await runInPage(args.tabId, clickFunc, [target]);
-    return { tab: rinkaGuards.tabInfo(tab), element: r.element };
+    const operation = await operationNavigation(tab, args.tabId);
+    return { ...operation, element: r.element };
   }
   if (cmd === "page/fill") {
     rinkaGuards.guardWrite(cmd, args, writeState());
@@ -1005,7 +1017,8 @@ async function handleReq(m) {
       args.sudoFill === true,
       sudoAllowed,
     ]);
-    return { tab: rinkaGuards.tabInfo(tab), fields: r.fields };
+    const operation = await operationNavigation(tab, args.tabId);
+    return { ...operation, fields: r.fields };
   }
   if (cmd === "page/scroll") {
     rinkaGuards.guardWrite(cmd, args, writeState());
@@ -1013,7 +1026,8 @@ async function handleReq(m) {
     rinkaGuards.requireHttpTab(tab);
     rinkaGuards.requireEntryOrigin(args.tabId, tab.url, writeState());
     const r = await runInPage(args.tabId, scrollFunc, [args.direction, args.amount]);
-    return { tab: rinkaGuards.tabInfo(tab), scrollY: r.scrollY };
+    const operation = await operationNavigation(tab, args.tabId);
+    return { ...operation, scrollY: r.scrollY };
   }
   if (cmd === "page/key") {
     rinkaGuards.guardWrite(cmd, args, writeState());
@@ -1022,7 +1036,8 @@ async function handleReq(m) {
     rinkaGuards.requireHttpTab(tab);
     rinkaGuards.requireEntryOrigin(keyArgs.tabId, tab.url, writeState());
     const r = await runInPage(keyArgs.tabId, keyFunc, [keyArgs.key, keyArgs.times]);
-    return { tab: rinkaGuards.tabInfo(tab), key: r.key, times: r.times };
+    const operation = await operationNavigation(tab, keyArgs.tabId);
+    return { ...operation, key: r.key, times: r.times };
   }
 
   throw new Error(`未知のcmd: ${cmd}`);

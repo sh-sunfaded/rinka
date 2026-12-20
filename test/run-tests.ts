@@ -152,32 +152,32 @@ const createFakeBackend = (): Backend & { mode: BackendMode; seen: string[] } =>
     },
     navigateTab: async (tabId: number, url: string) => {
       fake.seen.push(`navigate:${tabId}:${url}`);
-      return { tab: { tabId, url: "https://example.invalid/before", title: "前", active: true }, tabAfter: { tabId, url, title: "後", active: true } };
+      return { tab: { tabId, url: "https://example.invalid/before", title: "前", active: true }, tabAfter: { tabId, url, title: "後", active: true }, navigation: "committed" };
     },
     reloadTab: async (tabId: number, bypassCache: boolean) => {
       fake.seen.push(`reload:${tabId}:${bypassCache}`);
-      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true } };
+      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, tabAfter: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, navigation: "unknown" };
     },
     goTab: async (tabId: number, dir: "back" | "forward") => {
       fake.seen.push(`go:${tabId}:${dir}`);
-      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true } };
+      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, tabAfter: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, navigation: "unknown" };
     },
     pageClick: async (tabId: number, target: { selector?: string; x?: number; y?: number }) => {
       const desc = target.selector !== undefined ? target.selector : `${target.x ?? "?"},${target.y ?? "?"}`;
       fake.seen.push(`click:${tabId}:${desc}`);
-      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, element: "a#top" };
+      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, tabAfter: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, navigation: "unknown", element: "a#top" };
     },
     pageFill: async (tabId: number, fields: FillField[], sudo: { fill: boolean; urls: string[] }) => {
       fake.seen.push(`fill:${tabId}:${fields.length}:${sudo.fill}`);
-      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, fields: fields.map((f) => ({ selector: f.selector, valueLength: f.value.length })) };
+      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, tabAfter: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, navigation: "unknown", fields: fields.map((f) => ({ selector: f.selector, valueLength: f.value.length })) };
     },
     pageScroll: async (tabId: number, direction: "up" | "down", amount: number) => {
       fake.seen.push(`scroll:${tabId}:${direction}:${amount}`);
-      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, scrollY: 600 };
+      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, tabAfter: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, navigation: "unknown", scrollY: 600 };
     },
     pageKey: async (tabId: number, key: PageKey, times: number) => {
       fake.seen.push(`key:${tabId}:${key}:${times}`);
-      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, key, times };
+      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, tabAfter: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, navigation: "unknown", key, times };
     },
   };
   return fake;
@@ -437,6 +437,10 @@ test("tools v4: select_options wrapperで包む・監査に選択肢文言なし
   assert.equal(expectString(expectRecord(opts[0], "options[0]").value, "value"), "a");
   assert.equal(expectRecord(opts[0], "options[0]").selected, true);
   assert.equal(expectRecord(opts[1], "options[1]").selected, false);
+  assert.deepEqual(r.selectedValues, ["a"]);
+  assert.deepEqual(r.selectedTexts, ["A択 SECRETOPT-MARKER"]);
+  assert.equal(r.optionCount, 2);
+  assert.equal(r.selectionTruncated, false);
   assert.ok(!readFileSync(logPath, "utf8").includes("SECRETOPT-MARKER"), "監査ログに選択肢文言を書かない");
   assert.ok(readFileSync(logPath, "utf8").includes("select_options"), "監査に工具名");
 });
@@ -1111,8 +1115,8 @@ test("macro: dryRun:falseはラベル解決して既存経路を往復（open→
   assert.equal(lines[4].write, undefined, "list_tabsは読み取り");
 });
 
-test("macro: select_optionsは読み取りstepとして可（tabラベル必須・expectは不可）", async () => {
-  // 静的検査: tabラベルで参照・tabId直指定は拒否・expect語彙はread_tab/page_fillのみ
+test("macro: select_optionsは読み取りstepとして可（tabラベル必須・C10のselect expect）", async () => {
+  // 静的検査: tabラベルで参照・tabId直指定は拒否・select以外のexpect語彙は拒否
   const deps = macroDeps("m-sel.jsonl");
   await assert.rejects(callTool("run_macro", { steps: [
     { call: "select_options", tab: "t1", args: { selector: "#pref" } },
@@ -1120,11 +1124,11 @@ test("macro: select_optionsは読み取りstepとして可（tabラベル必須�
   await assert.rejects(callTool("run_macro", { steps: [
     { call: "open_tab", tab: "t1", args: { url: "https://example.invalid/" } },
     { call: "select_options", tab: "t1", args: { selector: "#pref" }, expect: { text: "x" } },
-  ] }, deps), /read_tab（urlContains\/text）または page_fill/, "select_optionsのexpectは拒否");
+  ] }, deps), /語彙は urlContains/, "select_optionsのtext expectは拒否");
   // 実行: READ状態のまま読み取りstepとして通る（open_tabはWRITE必要なのでdryRunで検査のみ）
   const r = await callTool("run_macro", { dryRun: true, steps: [
     { call: "open_tab", tab: "t1", args: { url: "https://example.invalid/" } },
-    { call: "select_options", tab: "t1", args: { selector: "#pref" } },
+    { call: "select_options", tab: "t1", args: { selector: "#pref" }, expect: { selectedValues: ["a"], selectedTexts: ["A択 SECRETOPT-MARKER"], optionCount: 2 } },
   ] }, deps);
   assert.equal(expectRecord(r, "r").ok, true, "dryRun静的検査は通る");
 });
@@ -1218,7 +1222,7 @@ test("macro: expectのキャリアと語彙は静的拒否", async () => {
   ] }, deps), /語彙は urlContains/, "語彙外は拒否");
   await assert.rejects(callTool("run_macro", { steps: [
     { call: "open_tab", tab: "t1", args: { url: "https://example.invalid/" } },
-    { call: "page_fill", tab: "t1", args: { fields: [{ selector: "#q", value: "rinka" }] }, expect: { urlContains: "x" } },
+    { call: "page_fill", tab: "t1", args: { fields: [{ selector: "#q", value: "rinka" }] }, expect: { text: "x" } },
   ] }, deps), /語彙は urlContains/, "キャリアと語彙の組み合わせも静かに断つ");
 });
 

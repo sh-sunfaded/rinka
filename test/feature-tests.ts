@@ -327,7 +327,7 @@ test("B2 host page_fill: personal infoを必須にし、sudo hostではauthentic
   let seen = 0;
   backend.pageFill = async (tabId, fields) => {
     seen += 1;
-    return { tab: { tabId, url: "https://example.invalid/", title: "例", active: true }, fields: fields.map((f) => ({ selector: f.selector, valueLength: f.value.length })) };
+    return { tab: { tabId, url: "https://example.invalid/", title: "例", active: true }, tabAfter: { tabId, url: "https://example.invalid/", title: "例", active: true }, navigation: "unknown", fields: fields.map((f) => ({ selector: f.selector, valueLength: f.value.length })) };
   };
   const args = { tabId: 7, fields: [{ selector: "#q", value: "secret" }] };
   const normal = sensitiveDeps(backend, "fill-normal");
@@ -447,3 +447,4 @@ await import("./c6-feature-tests.ts");
 await import("./c7-feature-tests.ts");
 await import("./c8-feature-tests.ts");
 await import("./c9-feature-tests.ts");
+await import("./c10-feature-tests.ts");

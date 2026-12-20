@@ -149,7 +149,7 @@ test("C9: run_macro応答上限・集約後truncation・副作用非巻き戻し
   ], EN);
   requireTerms(read("README.md"), [
     "C9", "maxResponseBytes", "RINKA_MACRO_MAX_RESPONSE_BYTES", "67108864",
-    "truncated", "tabsOmitted", "集約後", "副作用", "68テスト", "18テスト",
+    "truncated", "tabsOmitted", "集約後", "副作用",
   ], "README.md");
   assert.ok(!read(JA).includes("`maxResponseBytes`と`RINKA_MACRO_MAX_RESPONSE_BYTES`は未実装"), "C9を未実装のまま説明しない");
   assert.ok(!read(EN).includes("`maxResponseBytes` and `RINKA_MACRO_MAX_RESPONSE_BYTES` are not implemented"), "C9を未実装のまま説明しない");
@@ -427,4 +427,26 @@ test("C5: IndexedDBは独立同意・直接openCursorだけで、C4のmanifest�
   }
   const fieldSource = read("tools/field-test-c5.sh");
   assert.ok(!fieldSource.includes('structuredContent.area') && !fieldSource.includes('structuredContent.database') && !fieldSource.includes('structuredContent.store'), "MCP response must keep the existing five-field shape");
+});
+
+test("C10: select集約・操作後navigation・fail-closedなexpectをJA/ENとREADMEへ明記する", () => {
+  requireTerms(read(JA), [
+    "C10", "selectedValues", "selectedTexts", "optionCount", "selectionTruncated",
+    "tabAfter", "navigation", "pending", "committed", "unknown", "wait_tab", "受付監査",
+  ], JA);
+  requireTerms(read(EN), [
+    "C10", "selectedValues", "selectedTexts", "optionCount", "selectionTruncated",
+    "tabAfter", "navigation", "pending", "committed", "unknown", "wait_tab", "acceptance audit",
+  ], EN);
+  requireTerms(read("README.md"), [
+    "C10", "selectedValues", "selectedTexts", "optionCount", "selectionTruncated",
+    "tabAfter", "navigation", "pending", "committed", "unknown", "wait_tab", "75テスト", "19テスト",
+  ], "README.md");
+  requireTerms(read("test/c10-feature-tests.ts"), [
+    "C10", "selectedValues", "selectedTexts", "selectionTruncated", "pending", "committed", "unknown",
+  ], "test/c10-feature-tests.ts");
+  const manifest = read("extension/manifest.json");
+  assert.equal(createHash("sha256").update(manifest).digest("hex"), "d43c744e5f1a2de753cc82c3c6a45a29122e1df439bab0d1d4d4679260f1fc37", "C10 must not add a manifest permission");
+  const forbidden = "実" + "機";
+  assert.ok(!read("test/c10-feature-tests.ts").includes(forbidden), "C10 test uses Firefox観察 or 実ブラウザ terminology");
 });

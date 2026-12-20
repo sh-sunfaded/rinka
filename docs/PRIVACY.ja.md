@@ -2,7 +2,7 @@
 
 この文書は、Firefox拡張・native host・MCP応答・ローカルファイル・外部接続経路について、何を読み、どこへ渡し、どこに残すかを対応づける。
 
-対象は **v0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5/C6/C7/C8/C9** の現行実装である。各節の「現在の実装」と「予定（未実装）」を混同しないこと。予定機能を、現在すでに収集しているとは読めない。
+対象は **v0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5/C6/C7/C8/C9/C10** の現行実装である。各節の「現在の実装」と「予定（未実装）」を混同しないこと。予定機能を、現在すでに収集しているとは読めない。
 
 English: [PRIVACY.en.md](PRIVACY.en.md)
 
@@ -17,7 +17,7 @@ English: [PRIVACY.en.md](PRIVACY.en.md)
 | フォーム入力と書込み | URL、selector、クリック対象、`page_fill`の値、`page_key`のkeyと回数 | WRITE工具の実行時 | Firefoxの対象ページ、結果はVibe Workへ | fill値そのものではなくフィールド数と値のバイト長、keyと回数を記録 |
 | storage | 指定キーの`localStorage` / `sessionStorage`値、指定nameの`document.cookie`値、指定DB・store・keyのIndexedDB値を各1件（C3/C4/C5・area別opt-in） | `read_storage`の実行時 | native host、MCPを呼んだVibe Work | 値は記録せず、タブID・キー名・areaとIndexedDBのdatabase/storeを記録 |
 | fetchヘッダーとcookie | `fetch_url`の`Authorization`を含む任意header、ブラウザが`credentials: "include"`で送るcookie | `fetch_url`、READのfetch fallback、`fetch_page`の実行時 | 指定した対象origin | `fetch_url`のheader値は記録せず名前とバイト長を記録。`fetch_page`はtabId・要求URL・methodのみ記録 |
-| マクロ | `run_macro`のinline stepsと、C6/C7が保存する名前付き `macro` のsteps（fill値・header値を含み得る） | inline/保存名の実行・dryRun、local CLI、C7 MCP管理、C9応答制限時 | 実stepと結果（C9のtruncation metadataを含む）はnative hostとVibe Work。C7の `add` 定義は接続済みclientからnative hostへ渡り、一覧と `mask` 済み `show` はclientへ戻る | `run_macro`の受付監査は名前・ステップ数・dryRunだけで、上限値も記録しない。C7管理監査も名前とstep数だけでstep本文を残さない。保存 `macro` は`~/.config/rinka/macros.json`（0600）のローカルplaintext |
+| マクロ | `run_macro`のinline stepsと、C6/C7が保存する名前付き `macro` のsteps（fill値・header値・C10 expect値を含み得る） | inline/保存名の実行・dryRun、local CLI、C7 MCP管理、C9応答制限時 | 実stepと結果（C9のtruncation metadataを含む）はnative hostとVibe Work。C7の `add` 定義は接続済みclientからnative hostへ渡り、一覧と `mask` 済み `show` はclientへ戻る | `run_macro`の受付監査は名前・ステップ数・dryRunだけで、上限値も記録しない。C7管理監査も名前とstep数だけでstep本文を残さない。保存 `macro` は`~/.config/rinka/macros.json`（0600）のローカルplaintext |
 | ローカルファイルと設定 | Bearer token、環境変数、native messaging登録、監査ログ、C6/C7/C8の保存macro | host起動・工具実行・local CLI/MCP管理・保存名実行時 | tokenはMCP認証に使用。保存 `macro` はlocal CLIとMCPが読み書きし、C8は保存名を解決して読む。MCP showは `mask` 済みだけを送る | 下の「保存と削除」を参照 |
 
 `fetch_url`のheader値は、Vibe Workからの引数としてnative hostとFirefox拡張も経由し、指定した対象originへ送る。cookieはFirefoxがcookie設定に従って対象originへ付与し得る。fetch応答本文はMCP結果としてVibe Workへ戻る。
@@ -52,16 +52,22 @@ C9の`maxResponseBytes`は、`run_macro`のresult objectを`JSON.stringify`し�
 
 この制限は実行cancelではなくメモリ/CPU上限でもない。省略したstepは実行済みであり得る。副作用は巻き戻さない。外側のMCP envelope全体は上限の対象外で、省略されなかった結果だけがclientへ戻る。
 
+C10の`select_options`は、既存のwrapped `content`に加えて`selectedValues`・`selectedTexts`・`optionCount`・`selectionTruncated`を返す。選択valueと表示文言は構造化欄でもnative hostとVibe Workへ渡る。`content` JSONと集約JSONの合計へ`RINKA_READ_MAX_BYTES`を適用し、超過は拒否する。8select返却時・`optionCount > options.length`時・既存の60字切り詰め時は`selectionTruncated:true`で、`run_macro`のselect expectは`selectionTruncated`が`false`の時だけ順序完全一致を評価する。
+
+C10の`navigate_tab`・`reload_tab`・`go_back`・`go_forward`・`page_click`・`page_fill`・`page_scroll`・`page_key`は、実行前`tab`に加えて直後取得の`tabAfter`と`navigation`をnative hostとVibe Workへ返す。`loading`は`pending`、`complete`かつURL変化だけが`committed`、same-URL `complete`は`unknown`、後取得失敗は`tabAfter:null`と`unknown`である。操作系の`expect.urlContains`は`committed`な`tabAfter`だけを照合し、`pending`・`unknown`・`null`では不一致として`wait_tab`へ案内する。`page_fill`は`valueLengths`と`urlContains`を併用できる。
+
+C10のexpect値には選択表示文言やURLを含み得るため、inline stepsと保存`macro`のローカルプレーンテキストへ残る。受付監査は名前・ステップ数・dryRunだけで、expect値・選択文言・`tabAfter`・`navigation`を記録しない。既存の工具別監査も実行前URLと従来の引数概要だけを記録する。新しいデータカテゴリとmanifest permissionは追加しない。
+
 ### ブラウザ外へ渡る流れ
 
 1. Firefox拡張は、要求されたタブ情報・ページデータ・操作結果をnative hostへ渡す。
 2. native hostは`POST /mcp`のMCP応答を作る。既定URLは`http://127.0.0.1:8765/mcp`で、Bearer tokenとOrigin検査を使う。
-3. Vibe Workが工具を呼ぶと、引数と結果がVibe Workへ届く。これにはURL、ページ本文、スクリーンショット、履歴結果、storage値が含まれ得る。C7の`macro_add`ではstep定義が接続済みclientからnative hostへ渡り、`macro_list`と `mask` 済みの`macro_show`結果がclientへ戻る。C8の`macro`指定では保存名がclientからnative hostへ届き、保存 `file` 全体や `show` の原文が自動送信されることはない。実stepの結果は既存工具と同じくclientへ戻る。C9で省略したstep報告と末尾`tabs`はclientへ送らず、代わりにtruncation metadataを返すが、省略stepのbrowser側副作用まで取消すものではない。
+3. Vibe Workが工具を呼ぶと、引数と結果がVibe Workへ届く。これにはURL、ページ本文、スクリーンショット、履歴結果、storage値が含まれ得る。C7の`macro_add`ではstep定義が接続済みclientからnative hostへ渡り、`macro_list`と `mask` 済みの`macro_show`結果がclientへ戻る。C8の`macro`指定では保存名がclientからnative hostへ届き、保存 `file` 全体や `show` の原文が自動送信されることはない。実stepの結果は既存工具と同じくclientへ戻る。C10の選択集約・tabAfter・navigationとexpect評価結果もclientへ戻る。C9で省略したstep報告と末尾`tabs`はclientへ送らず、代わりにtruncation metadataを返すが、省略したstepのブラウザー側副作用まで取消すものではない。
 4. Vibe Workウェブ版からFunnelやproxy経由で接続する場合、これらのページデータは**自機から外部へ送信**される。ローカルのnative hostへ渡した時点で処理は終わらない。
 
 ### 監査ログの境界
 
-既定の監査ログは`~/.config/rinka/audit.jsonl`である。ツールがページから取得した本文・スクリーンショット・storage値・`document.cookie`値・IndexedDB値・`page_fill`の値・fetch header値・`fetch_page`の応答本文と `cookie` 値は記録しない設計である。C7の `macro` 管理もstep本文・fill/header値を記録せず、名前とstep数だけを残す。C8の `run_macro` 受付監査も保存名・step数・dryRunだけで、保存step本文とfill/headerの保存原文を記録しない。local管理には `browser` の実行前URLを付けない。
+既定の監査ログは`~/.config/rinka/audit.jsonl`である。ツールがページから取得した本文・スクリーンショット・storage値・`document.cookie`値・IndexedDB値・`page_fill`の値・fetch header値・`fetch_page`の応答本文と `cookie` 値は記録しない設計である。C7の `macro` 管理もstep本文・fill/header値を記録せず、名前とstep数だけを残す。C8の `run_macro` 受付監査も保存名・step数・dryRunだけで、保存step本文とfill/headerの保存原文を記録しない。C10でもexpect値・選択文言・tabAfter・navigationを受付監査へ追加しない。local管理には `browser` の実行前URLを付けない。
 
 ただし、引数として渡されたURL、履歴検索語、selector、`wait_tab`の`textContains`などは記録され得る。文字列は200字で切り、書込み系には実行前URLを付ける。したがって「監査ログにページ由来の文字列が一切入らない」とは言えない。
 
@@ -99,7 +105,7 @@ Vibe Work、Tailscale、proxy、`cron_relay`側のデータは、各サービス
 
 ## 予定（未実装）
 
-現時点で追加の予定機能は無い。将来の設計入力を追加するときは、**現在のv0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5/C6/C7/C8/C9では未実装**であることを明記し、現時点でその値を収集しているとは読めないようにする。実装する変更では、コード・manifest・この文書・`test/distribution-tests.ts`を同じ変更で更新する。
+現時点で追加の予定機能は無い。将来の設計入力を追加するときは、**現在のv0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5/C6/C7/C8/C9/C10では未実装**であることを明記し、現時点でその値を収集しているとは読めないようにする。実装する変更では、コード・manifest・この文書・`test/distribution-tests.ts`を同じ変更で更新する。
 追加の読み取り能力を実装するときは、opt-inと権限表示を同じ変更で導入する。既定で新しいデータカテゴリを収集しない。**B2/C3/C4/C5は現行の`page_fill`・`Authorization` header・`fetch_page`・local/sessionStorage・`document.cookie`・IndexedDBだけを強制済みへ更新しており、将来の予定機能へ同意toggleを先行追加したものではない。**
 
 ## 利用者の制御

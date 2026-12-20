@@ -78,6 +78,9 @@ const WRITE_NOTE =
   "書き込みツール。WRITE状態（バッジW）でのみ実行でき、即時実行・取り消せません（URL遷移・フォーム送信・タブのcloseを含む）。" +
   "書込み先はrinkaが開いたタブかWRITE開始時のアクティブタブのみ。password欄はRINKA_SUDO_FILL設定が許可したときのみ入力できます。" +
   UNTRUSTED_NOTE;
+const OPERATION_WRITE_NOTE = WRITE_NOTE +
+  " 操作直後のtabAfterとnavigation（pending/committed/unknown）も返します。completeでもURLが変わらない場合と後取得失敗はunknownで、遷移完了を断定しません。" +
+  " run_macroのexpect.urlContainsはcommittedなtabAfterだけを照合します。pending/unknownのときはwait_tabで条件到達を確認してください。";
 const WRITE_GUIDE =
   "書き込みツールはWRITE状態でのみ実行できます。Firefoxのrinkaアイコンをもう1回クリックしてWRITE（バッジW）にしてください";
 const MACRO_WRITE_NOTE =
@@ -129,7 +132,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "select_options",
-    description: "指定タブ内のセレクタに一致するselect要素の選択肢を列挙します（value・表示文言・selected・上限あり）。page_fillでselectに入れる値の調査に使います。読み取りなのでREAD/WRITE両状態で可。" + UNTRUSTED_NOTE,
+    description: "指定タブ内のセレクタに一致するselect要素の選択肢を列挙します（value・表示文言・selected・上限あり）。selectedValues/selectedTexts/optionCountの集約とselectionTruncatedも返し、8select・各50optionの列挙上限と既存60字cutで不完全な可能性がある間はtrueです。content JSONと集約JSONの合計へRINKA_READ_MAX_BYTESを適用します。run_macroのselect expectはselectionTruncated=falseの時だけ完全一致を評価します。page_fillでselectに入れる値の調査に使います。読み取りなのでREAD/WRITE両状態で可。" + UNTRUSTED_NOTE,
     inputSchema: {
       type: "object",
       properties: {
@@ -307,7 +310,7 @@ export const TOOLS: ToolDef[] = [
   // ---- v2 書込み（層B: ナビゲーション） ----
   {
     name: "navigate_tab",
-    description: "指定タブをURLへ遷移させます（http/httpsのみ）。遷移先URLの充斥は戻せません。" + WRITE_NOTE,
+    description: "指定タブをURLへ遷移させます（http/httpsのみ）。遷移先URLの充斥は戻せません。" + OPERATION_WRITE_NOTE,
     inputSchema: {
       type: "object",
       properties: {
@@ -319,7 +322,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "reload_tab",
-    description: "指定タブを再読み込みします。入力中のフォーム内容は失われます。" + WRITE_NOTE,
+    description: "指定タブを再読み込みします。入力中のフォーム内容は失われます。" + OPERATION_WRITE_NOTE,
     inputSchema: {
       type: "object",
       properties: {
@@ -331,7 +334,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "go_back",
-    description: "指定タブの履歴を1つ戻ります。戻り先は事前検証できません。" + WRITE_NOTE,
+    description: "指定タブの履歴を1つ戻ります。戻り先は事前検証できません。" + OPERATION_WRITE_NOTE,
     inputSchema: {
       type: "object",
       properties: { tabId: { type: "integer", description: "list_tabs で得た tabId" } },
@@ -340,7 +343,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "go_forward",
-    description: "指定タブの履歴を1つ進みます。進み先は事前検証できません。" + WRITE_NOTE,
+    description: "指定タブの履歴を1つ進みます。進み先は事前検証できません。" + OPERATION_WRITE_NOTE,
     inputSchema: {
       type: "object",
       properties: { tabId: { type: "integer", description: "list_tabs で得た tabId" } },
@@ -354,7 +357,7 @@ export const TOOLS: ToolDef[] = [
     description:
       "指定タブ内の要素をクリックします。CSSセレクタ（一意ヒット必須）またはビューポート座標 (x,y) のどちらか一方で指定。" +
       "合成イベント（isTrusted:false）のため検査するサイトは動かないことがあります。" +
-      WRITE_NOTE,
+      OPERATION_WRITE_NOTE,
     inputSchema: {
       type: "object",
       properties: {
@@ -372,7 +375,7 @@ export const TOOLS: ToolDef[] = [
       "指定タブ内のフォーム欄へ一括入力します（input/textarea/selectに加え、contenteditable要素（contenteditable=\"true\"・ProseMirror等のリッチエディタ含む）にも入力できます・1〜20欄）。全欄を事前検査し、1欄でも不正なら1欄も実行しません。" +
       "contenteditableへの投入はfocus→全選択→execCommand(\"insertText\")で行い、非対応環境ではフォールバック（直接置換＋beforeinput/input合成）に切り替わります。" +
       "ページ側ハンドラの中途送信は保証外。personallyIdentifyingInfo のoptional同意が既定OFFで、Firefoxのrinkaオプションで許可するまで拒否します。sudo設定（RINKA_SUDO_FILL）が有効なhostでは authenticationInfo の同意も必要です。password欄はsudo設定が許可したときのみ入力可能。値は監査に残りません。" +
-      WRITE_NOTE,
+      OPERATION_WRITE_NOTE,
     inputSchema: {
       type: "object",
       properties: {
@@ -395,7 +398,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "page_scroll",
-    description: "指定タブの主フレームをスクロールします。" + WRITE_NOTE,
+    description: "指定タブの主フレームをスクロールします。" + OPERATION_WRITE_NOTE,
     inputSchema: {
       type: "object",
       properties: {
@@ -412,7 +415,7 @@ export const TOOLS: ToolDef[] = [
     description:
       "指定タブのdocument.activeElementへ、固定13語彙（Enter/Tab/Escape/矢印/Home/End/PageUp/PageDown/Backspace/Delete）のkeydownとkeyupを1〜20回合成します。" +
       "modifier組み合わせ・F5等のbrowser reserved shortcut・任意文字列・任意JSは受付けません。" +
-      "合成イベントはisTrusted:falseなので、ページ側handlerは動いてもform送信・文字編集・browser既定動作を保証しません。" + WRITE_NOTE,
+      "合成イベントはisTrusted:falseなので、ページ側handlerは動いてもform送信・文字編集・browser既定動作を保証しません。" + OPERATION_WRITE_NOTE,
     inputSchema: {
       type: "object",
       properties: {
@@ -463,7 +466,9 @@ export const TOOLS: ToolDef[] = [
       "実行時は末尾に list_tabs の結果を同梱します（操作前スナップショット限界への整合照会）。" +
       "C9: maxResponseBytes はrun_macro result objectのUTF-8バイト上限です。環境のRINKA_MACRO_MAX_RESPONSE_BYTESはcapで、呼び出し側は同じか小さい値だけを選べます。" +
       "超過時は集約後に末尾tabsを先に省略し、次に完全なstep reportの最長prefixだけを残します。実行取消しではなく、省略stepの副作用は巻き戻しません。outer MCP envelopeはこの上限の対象外です。" +
-      "expectは当該ステップの結果欄のみ照合します（urlContains/textはread_tab、valueLengthsはpage_fill。valueLengthsは各欄の結果valueLength＝文字数との一致比較で、監査に残る同名の欄はバイト数で別単位。遷移系の応答は操作前スナップショットのため対象外）。" +
+      "C10: expectは当該ステップの結果欄だけを照合します。read_tabはurlContains/text、select_optionsはselectedValues/selectedTexts/optionCount、page_fillはvalueLengthsとurlContainsの併用可、navigate/reload/go/page操作はurlContainsです。" +
+      " select配列は順序まで完全一致で、selectionTruncated=trueなら不一致としてfail-closedです。操作系のurlContainsはcommittedなtabAfter.urlだけを対象にし、pending/unknown/nullでは不一致になるのでwait_tabを使ってください。" +
+      " valueLengthsは結果valueLength＝文字数で、監査に残る同名欄のバイト数とは別単位です。expect値は受付監査へ記録しません。" +
       UNTRUSTED_NOTE,
     inputSchema: {
       type: "object",
@@ -486,7 +491,7 @@ export const TOOLS: ToolDef[] = [
               call: { type: "string", description: "実行するツール名（既存22工具のみ。run_macroとmacro管理4工具は指定不可）" },
               tab: { type: "string", description: "open_tab=これから束縛する新規ラベル。その他=参照ラベル" },
               args: { type: "object", description: "ツール引数（tabIdは含めない。tabラベルで参照）" },
-              expect: { type: "object", description: "期待値（urlContains/textはread_tabのみ、valueLengthsはpage_fillのみ。単位は結果のvalueLength＝文字数。監査に残る同名欄はバイト数で別単位）" },
+              expect: { type: "object", description: "C10の期待値。selectはselectedValues/selectedTexts/optionCount、操作系はcommittedなtabAfterへのurlContains。select配列は順序完全一致、selectionTruncated=trueは不一致。pending/unknownはwait_tabへ。expect値は受付監査に記録しない" },
             },
             required: ["call", "args"],
           },
@@ -548,6 +553,9 @@ const jsonContent = (label: string, value: unknown, maxBytes: number): string =>
   }
   return wrapUntrusted(json);
 };
+
+/** extensionのselectsFuncは60 UTF-16 code unit超をslice(0,60)+"…"へ切る。その出力だけを保守的に検知する。 */
+const isSelectStringCut = (value: string): boolean => value.length === 61 && value.endsWith("…");
 
 /** 書込みツールの二次ガード: host側で最新modeを見てREADなら案内付き拒否（仕様書§3）。 */
 const requireWriteMode = (deps: ToolDeps): void => {
@@ -990,7 +998,23 @@ const execTool = async (v: ValidatedTool, deps: ToolDeps): Promise<Record<string
   if (v.tool === "select_options") {
     deps.audit.record("select_options", { tabId: v.tabId, selector: v.selector });
     const r = await deps.backend.selectOptions(v.tabId, v.selector);
-    return { tab: r.tab, content: jsonContent("select一覧", r.selects, deps.config.readMaxBytes) };
+    const content = jsonContent("select一覧", r.selects, deps.config.readMaxBytes);
+    const selectedValues = r.selects.flatMap((select) => select.options.filter((option) => option.selected).map((option) => option.value));
+    const selectedTexts = r.selects.flatMap((select) => select.options.filter((option) => option.selected).map((option) => option.text));
+    const stringTruncated = r.selects.some((select) => select.options.some((option) => isSelectStringCut(option.value) || isSelectStringCut(option.text)));
+    const aggregates = {
+      selectedValues,
+      selectedTexts,
+      optionCount: r.selects.reduce((total, select) => total + select.optionCount, 0),
+      // 8件ちょうども「更に存在する可能性」を否定できないので、保守的にtruncatedへ倒す。60字cutも完全一致の証拠から外す。
+      selectionTruncated: r.selects.length >= 8 || stringTruncated || r.selects.some((select) => select.optionCount > select.options.length),
+    };
+    const contentBytes = Buffer.byteLength(JSON.stringify(r.selects), "utf8");
+    const aggregateBytes = Buffer.byteLength(JSON.stringify(aggregates), "utf8");
+    if (contentBytes + aggregateBytes > deps.config.readMaxBytes) {
+      throw new Error(`select一覧と集約が上限を超えています（${contentBytes + aggregateBytes}バイト > 上限 ${deps.config.readMaxBytes}）。セレクタを絞り込むか上限（RINKA_READ_MAX_BYTES）を上げてください`);
+    }
+    return { tab: r.tab, content, ...aggregates };
   }
 
   if (v.tool === "page_probe") {
@@ -1090,25 +1114,25 @@ const execTool = async (v: ValidatedTool, deps: ToolDeps): Promise<Record<string
   if (v.tool === "navigate_tab") {
     const r = await deps.backend.navigateTab(v.tabId, v.url);
     deps.audit.record("navigate_tab", { tabId: v.tabId, url: v.url }, { write: true, url: r.tab.url }); // 遷移前URL
-    return { tab: r.tab, tabAfter: r.tabAfter };
+    return { tab: r.tab, tabAfter: r.tabAfter, navigation: r.navigation };
   }
 
   if (v.tool === "reload_tab") {
     const r = await deps.backend.reloadTab(v.tabId, v.bypassCache);
     deps.audit.record("reload_tab", { tabId: v.tabId, bypassCache: v.bypassCache }, { write: true, url: r.tab.url });
-    return { tab: r.tab };
+    return { tab: r.tab, tabAfter: r.tabAfter, navigation: r.navigation };
   }
 
   if (v.tool === "go_back" || v.tool === "go_forward") {
     const r = await deps.backend.goTab(v.tabId, v.tool === "go_back" ? "back" : "forward");
     deps.audit.record(v.tool, { tabId: v.tabId }, { write: true, url: r.tab.url });
-    return { tab: r.tab };
+    return { tab: r.tab, tabAfter: r.tabAfter, navigation: r.navigation };
   }
 
   if (v.tool === "page_click") {
     const r = await deps.backend.pageClick(v.tabId, v.target);
     deps.audit.record("page_click", { tabId: v.tabId, ...v.target }, { write: true, url: r.tab.url });
-    return { tab: r.tab, element: r.element };
+    return { tab: r.tab, tabAfter: r.tabAfter, navigation: r.navigation, element: r.element };
   }
 
   if (v.tool === "page_fill") {
@@ -1116,19 +1140,19 @@ const execTool = async (v: ValidatedTool, deps: ToolDeps): Promise<Record<string
     const r = await deps.backend.pageFill(v.tabId, v.fields, sudo);
     // 監査: 値そのものは絶対に書かない（家規5）。長さの配列のみ（auditはプリミティ配列のみ通す）
     deps.audit.record("page_fill", { tabId: v.tabId, fieldCount: v.fields.length, valueLengths: v.fields.map((f) => Buffer.byteLength(f.value, "utf8")) }, { write: true, url: r.tab.url });
-    return { tab: r.tab, fields: r.fields };
+    return { tab: r.tab, tabAfter: r.tabAfter, navigation: r.navigation, fields: r.fields };
   }
 
   if (v.tool === "page_scroll") {
     const r = await deps.backend.pageScroll(v.tabId, v.direction, v.amount);
     deps.audit.record("page_scroll", { tabId: v.tabId, direction: v.direction, amount: v.amount }, { write: true, url: r.tab.url });
-    return { tab: r.tab, scrollY: r.scrollY };
+    return { tab: r.tab, tabAfter: r.tabAfter, navigation: r.navigation, scrollY: r.scrollY };
   }
 
   if (v.tool === "page_key") {
     const r = await deps.backend.pageKey(v.tabId, v.key, v.times);
     deps.audit.record("page_key", { tabId: v.tabId, key: v.key, times: v.times }, { write: true, url: r.tab.url });
-    return { tab: r.tab, key: r.key, times: r.times };
+    return { tab: r.tab, tabAfter: r.tabAfter, navigation: r.navigation, key: r.key, times: r.times };
   }
 
   // ---- C7 local macro WRITE: step本文とbrowser URLを監査へ渡さない ----
@@ -1178,27 +1202,43 @@ const MACRO_TAB_TOOLS: ReadonlySet<string> = new Set([
   "page_scroll",
   "page_key",
 ]);
-/** expectを付けられる工具（遷移系の応答は操作前スナップショットのため期待値評価に使わない）。 */
-const MACRO_EXPECT_TOOLS: ReadonlySet<string> = new Set(["read_tab", "page_fill"]);
+/** C10: expectを付けられる工具。操作系のURL期待値はcommittedなtabAfterだけを照合する。 */
+const MACRO_EXPECT_TOOLS: ReadonlySet<string> = new Set([
+  "read_tab", "select_options", "navigate_tab", "reload_tab", "go_back", "go_forward",
+  "page_click", "page_fill", "page_scroll", "page_key",
+]);
+const MACRO_TRANSITION_TOOLS: ReadonlySet<string> = new Set([
+  "navigate_tab", "reload_tab", "go_back", "go_forward", "page_click", "page_fill", "page_scroll", "page_key",
+]);
 
 /** expectの語彙検査（キャリア別。受付時に静的に断つ）。 */
 const expectKeysOk = (call: string, expect: Record<string, unknown>): void => {
   if (!MACRO_EXPECT_TOOLS.has(call)) {
-    throw new Error(`expect は read_tab（urlContains/text）または page_fill（valueLengths）でのみ指定できます（実測: ${call}）`);
+    throw new Error(`expect は read_tab（urlContains/text）または page_fill（valueLengths）に加え、C10のselect/操作系でも指定できます（実測: ${call}）`);
   }
   const keys = Object.keys(expect);
   if (keys.length === 0) {
-    throw new Error("expect には urlContains / text / valueLengths のいずれかを指定してください");
+    throw new Error("expect には urlContains / text / valueLengths / selectedValues / selectedTexts / optionCount のいずれかを指定してください");
   }
   for (const key of keys) {
     if (call === "read_tab" && (key === "urlContains" || key === "text")) continue;
+    if (call === "select_options" && (key === "selectedValues" || key === "selectedTexts" || key === "optionCount")) continue;
     if (call === "page_fill" && key === "valueLengths") continue;
-    throw new Error(`expect の語彙は urlContains / text / valueLengths のみです（実測: ${key}）`);
+    if (MACRO_TRANSITION_TOOLS.has(call) && key === "urlContains") continue;
+    throw new Error(`expect の語彙は urlContains / text / valueLengths / selectedValues / selectedTexts / optionCount です（実測: ${key}）`);
   }
   for (const [key, val] of Object.entries(expect)) {
     if (key === "valueLengths") {
       if (!Array.isArray(val) || val.length < 1 || val.length > 20 || !val.every((n) => typeof n === "number" && Number.isInteger(n) && n >= 0)) {
         throw new Error("valueLengths は0以上の整数の配列（1〜20件）で指定してください");
+      }
+    } else if (key === "selectedValues" || key === "selectedTexts") {
+      if (!Array.isArray(val) || val.length > 400 || !val.every((value) => typeof value === "string" && value.length <= 2000)) {
+        throw new Error(`${key} は0〜400件・各2000字以下の文字列配列で指定してください`);
+      }
+    } else if (key === "optionCount") {
+      if (typeof val !== "number" || !Number.isSafeInteger(val) || val < 0) {
+        throw new Error("optionCount は0以上の安全な整数で指定してください");
       }
     } else if (typeof val !== "string" || val.length === 0 || val.length > 2000) {
       throw new Error(`${key} は1〜2000字の文字列で指定してください`);
@@ -1262,6 +1302,17 @@ const parseMacro = (rawSteps: unknown, config: Config): MacroStep[] => {
   return steps;
 };
 
+/** 順序まで完全一致する文字列配列。応答形が不正ならfalse=fail-closed。 */
+const exactStringArray = (value: unknown, expected: string[]): boolean =>
+  Array.isArray(value) && value.length === expected.length && value.every((entry, index) => typeof entry === "string" && entry === expected[index]);
+
+/** 遷移URLはcommittedなtabAfterだけを信頼する。pending/unknown/null/不正形はすべて不一致。 */
+const transitionExpectMet = (expect: MacroExpect, result: Record<string, unknown>): boolean => {
+  if (expect.urlContains === undefined) return true;
+  if (result.navigation !== "committed" || !isTabInfo(result.tabAfter)) return false;
+  return result.tabAfter.url.includes(expect.urlContains);
+};
+
 /** expectの照合（当該ステップの結果欄のみ・応答形が不正ならfalse=fail-closed）。 */
 const expectMet = (call: string, expect: MacroExpect, result: Record<string, unknown>): boolean => {
   if (call === "read_tab") {
@@ -1272,17 +1323,25 @@ const expectMet = (call: string, expect: MacroExpect, result: Record<string, unk
     if (expect.text !== undefined && !content.includes(expect.text)) return false;
     return true;
   }
-  if (call === "page_fill") {
-    const fields = result.fields;
-    if (!Array.isArray(fields)) return false;
-    if (expect.valueLengths === undefined) return true;
-    if (fields.length !== expect.valueLengths.length) return false;
-    for (let i = 0; i < fields.length; i += 1) {
-      const f = fields[i];
-      if (!isFillFieldResult(f) || f.valueLength !== expect.valueLengths[i]) return false;
-    }
+  if (call === "select_options") {
+    if (result.selectionTruncated !== false || !Array.isArray(result.selectedValues) || !Array.isArray(result.selectedTexts) || typeof result.optionCount !== "number") return false;
+    if (expect.selectedValues !== undefined && !exactStringArray(result.selectedValues, expect.selectedValues)) return false;
+    if (expect.selectedTexts !== undefined && !exactStringArray(result.selectedTexts, expect.selectedTexts)) return false;
+    if (expect.optionCount !== undefined && result.optionCount !== expect.optionCount) return false;
     return true;
   }
+  if (call === "page_fill") {
+    if (expect.valueLengths !== undefined) {
+      const fields = result.fields;
+      if (!Array.isArray(fields) || fields.length !== expect.valueLengths.length) return false;
+      for (let i = 0; i < fields.length; i += 1) {
+        const field = fields[i];
+        if (!isFillFieldResult(field) || field.valueLength !== expect.valueLengths[i]) return false;
+      }
+    }
+    return transitionExpectMet(expect, result);
+  }
+  if (MACRO_TRANSITION_TOOLS.has(call)) return transitionExpectMet(expect, result);
   return false;
 };
 

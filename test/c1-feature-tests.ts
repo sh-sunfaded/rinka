@@ -130,7 +130,7 @@ test("C1 host: page_keyは13 key・times 1..20・modifier/未知argを拒否し�
   let seen = 0;
   backend.pageKey = async (tabId, key, times) => {
     seen += 1;
-    return { tab: { ...tab, tabId }, key, times };
+    return { tab: { ...tab, tabId }, tabAfter: { ...tab, tabId }, navigation: "unknown", key, times };
   };
   const d = deps(backend, "host");
   const result = await callTool("page_key", { tabId: 7, key: "Enter", times: 2 }, d);
@@ -163,24 +163,25 @@ test("C1 backend: page/keyのcmdと応答のtab/key/timesを厳格検査する",
   assert.deepEqual(request.args, { tabId: 7, key: "Tab", times: 3 });
   const id = request.id;
   if (typeof id !== "number") throw new Error("test internal: id expected");
-  backend.onMessage({ t: "resp", id, ok: true, result: { tab, key: "Enter", times: 3 } });
+  backend.onMessage({ t: "resp", id, ok: true, result: { tab, tabAfter: tab, navigation: "unknown", key: "Enter", times: 3 } });
   await assert.rejects(pending, /fail-closed/);
 
   const wrongTab = backend.pageKey(7, "Tab", 3);
   const wrongTabRequest = record(sent[1]);
   const wrongTabId = wrongTabRequest.id;
   if (typeof wrongTabId !== "number") throw new Error("test internal: id expected");
-  backend.onMessage({ t: "resp", id: wrongTabId, ok: true, result: { tab: { ...tab, tabId: 8 }, key: "Tab", times: 3 } });
+  backend.onMessage({ t: "resp", id: wrongTabId, ok: true, result: { tab: { ...tab, tabId: 8 }, tabAfter: { ...tab, tabId: 8 }, navigation: "unknown", key: "Tab", times: 3 } });
   await assert.rejects(wrongTab, /fail-closed/);
 
   const ok = backend.pageKey(7, "Tab", 3);
   const second = record(sent[2]);
   const secondId = second.id;
   if (typeof secondId !== "number") throw new Error("test internal: id expected");
-  backend.onMessage({ t: "resp", id: secondId, ok: true, result: { tab, key: "Tab", times: 3 } });
+  backend.onMessage({ t: "resp", id: secondId, ok: true, result: { tab, tabAfter: tab, navigation: "unknown", key: "Tab", times: 3 } });
   const result = await ok;
   assert.equal(result.key, "Tab");
   assert.equal(result.times, 3);
+  assert.equal(result.navigation, "unknown");
 });
 
 test("C1 addon guards: page/keyをWRITEに分類し、hostと同一の語彙・回数・未知argを拒否する", () => {
@@ -238,7 +239,7 @@ test("C1 macro: page_keyをdryRunと実stepへ接続する", async () => {
   const backend = createAddonBackend(() => { throw new Error("unexpected native request"); });
   backend.onMessage({ t: "mode", v: "write" });
   backend.openTab = async (url, active) => ({ tab: { tabId: 7, url, title: "例", active } });
-  backend.pageKey = async (tabId, key, times) => ({ tab: { ...tab, tabId }, key, times });
+  backend.pageKey = async (tabId, key, times) => ({ tab: { ...tab, tabId }, tabAfter: { ...tab, tabId }, navigation: "unknown", key, times });
   backend.listTabs = async () => ({ tabs: [tab] });
   const d = deps(backend, "macro");
   const steps = [

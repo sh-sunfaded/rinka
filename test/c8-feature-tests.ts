@@ -69,6 +69,8 @@ const createHarness = (home: string, mode: "read" | "write") => {
       const fields = Array.isArray(args.fields) ? args.fields : [];
       result = {
         tab,
+        tabAfter: tab,
+        navigation: "unknown",
         fields: fields.map((field) => {
           if (!isRecord(field) || typeof field.selector !== "string" || typeof field.value !== "string") {
             throw new Error("C8 test backend: invalid fill field");
@@ -77,7 +79,7 @@ const createHarness = (home: string, mode: "read" | "write") => {
         }),
       };
     } else if (cmd === "page/scroll") {
-      result = { tab, scrollY: 600 };
+      result = { tab, tabAfter: tab, navigation: "unknown", scrollY: 600 };
     } else if (cmd === "tabs/close") {
       result = { tab };
     } else {

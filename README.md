@@ -36,7 +36,7 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 | `read_tab` | 指定タブの本文をinnerTextで1回全文 | 既定64KB |
 | `screenshot` | 指定タブのPNG（base64） | 既定4MB |
 | `search_history` | 履歴キーワード検索（新しい順） | 既定20件 |
-| `select_options` | select要素の選択肢を列挙（value・表示文言・selected。page_fillに渡す値の調査用） | 8要素・各50選択肢・64KB |
+| `select_options` | select要素の選択肢とC10の選択集約を列挙（value・表示文言・selected・selectedValues/selectedTexts/optionCount。page_fillに渡す値の調査用） | 8要素・各50選択肢・contentと集約の合計64KB |
 | `page_probe` | セレクタに一致する要素を列挙（tag/id/class/text/href/src/value/checked/矩形/中心座標/可視性の固定欄のみ。srcはimg/script/iframe等の該当タグのみ非null。checkedはinput[type=checkbox/radio]のみ真偽値でラジオ・チェック欄の選択状態を機械検収できる（v0.4.5）。valueはinput[type=password]では`***`にマスクされ平文は返らない（v0.4.6）。任意JSは実行しない。page_clickのx/yや実class・hrefの調査用） | 50要素・class上位5・各文言60字・64KB |
 | `table_read` | 表（table）の構造を列挙（headers/rows/行数。rowspan/colspanは平置きの既知限界） | 8表・各50行×30欄・64KB |
 | `wait_tab` | タブが条件を満たすまで待つ（urlContains/textContainsの先着。タイムアウトはmatched=nullでエラーにしない） | 500ms間隔・既定5秒・上限10秒 |
@@ -69,14 +69,14 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 
 | ツール | 内容 |
 | --- | --- |
-| `run_macro` | 既存22工具の呼び出し列をinline `steps` またはC6/C7の保存名 `macro` からhost内で連続実行（ステップ1〜20・`dryRun` 既定true・C8、応答上限C9） |
+| `run_macro` | 既存22工具の呼び出し列をinline `steps` またはC6/C7の保存名 `macro` からhost内で連続実行（ステップ1〜20・`dryRun` 既定true・C8、応答上限C9、select/遷移expectはC10） |
 
 - **データであってコードでない**: ステップの `call` は既知22工具名のみ（`run_macro` 自身の再帰は静的拒否）。マクロは新しい能力を足さない（`page_evaluate` は作らない）
 - **ラベル参照**: タブは `open_tab` ステップが束縛したラベル（`"tab": "t1"`）でのみ参照でき、`args` への `tabId` 直指定は受付拒否。書込み先は常にこのマクロで開いた自開タブに閉じる
 - **受付時の静的検査**: inlineと保存名のどちらも、ラベルの束縛順序・期待値の語彙・各ステップ引数を、実行前に全部検査する。`dryRun` の既定は `true` でこの検査のみ（実行は `dryRun:false` を明示）
 - **実行は既存経路**: modeガード・対象ガード・固定リミッタ・B2強制・監査はステップ毎に作動する（READ時の書込みはそのステップで停止）
 - **fail_fast固定**: 失敗ステップ・期待値不一致で即停止し部分レポートを返す。予算（`RINKA_MACRO_BUDGET_SECONDS`・既定300秒）を超えても打ち切り
-- **期待値（expect）**: 語彙は `urlContains` / `text`（read_tab）と `valueLengths`（page_fill）のみで、当該ステップの結果欄とだけ照合する。遷移系の応答は操作前スナップショットのため期待値評価に使わない
+- **期待値（expect）**: read_tabは `urlContains` / `text`、select_optionsは `selectedValues` / `selectedTexts` / `optionCount`、page_fillは `valueLengths`と `urlContains` の併用、その他の操作系は `urlContains` を指定できる（C10）。当該ステップの結果欄だけを照合し、select配列は順序まで完全一致、遷移URLは `committed` な `tabAfter` だけを対象にする
 - **監査**: 受付1行（名前・ステップ数・dryRunのみ）＋ステップ毎の既存監査行。実行時はレポート末尾に `list_tabs` の結果を同梱する（整合確認）
 
 #### C6/C7/C8 名前付き `macro` のlocal CLI・MCP管理・保存名実行
@@ -99,9 +99,15 @@ C8の `run_macro` は `steps` と `macro` を排他で受付け、同時指定�
 
 これは実行cancel・メモリ/CPU上限ではなく、省略したstepは実行済みであり得る。副作用は巻き戻さない。外側のMCP envelope全体もこの上限の対象外なので、`screenshot` 等を含む巨大な応答では上限を設定すること。
 
+#### C10 select集約と操作後 `navigation`
+
+`select_options` は `content` に加え、select順・option順の `selectedValues` / `selectedTexts` と、50件の表示上限を適用する前の合計 `optionCount` を返す。8select返却・ `optionCount > options.length` ・既存の60字切り詰めで `selectionTruncated:true`。`run_macro` のselect expectは `selectionTruncated` が `false` の時だけ順序完全一致で評価し、`optionCount` は0以上の安全な整数。`content` と集約のJSON合計に `RINKA_READ_MAX_BYTES` を適用し、超過は拒否する。
+
+操作系8工具は実行前 `tab` に直後の `tabAfter` / `navigation` を添える。`loading` は `pending`、`complete` かつURL変化だけが `committed`、same-URL `complete` と後取得失敗は `unknown`（後者は `tabAfter:null`）。操作系の `expect.urlContains` は `committed` な `tabAfter` だけを照合し、`pending`・`unknown`・`null`・不正形は不一致として `wait_tab` へ案内する。`page_fill` は `valueLengths` と併用可。直後観測で実行取消しや遷移完了を保証せず、受付監査は名前・ステップ数・dryRunのまま、manifest permissionも追加しない。
+
 ページ由来の本文・URL・タイトルは信頼できないデータ。ツールの説明に明記し、本文は `<rinka-page-content untrusted="true">` で包んで返す。本文中に包装の閉じタグと同じ文言が含まれていても包装から脱出しないようエスケープする（脱出防止）。
 
-操作系ツールの応答に含まれるタブURLは**実行前のスナップショット**（navigate直後のコミット前URLなど）。遷移の成否は `list_tabs` / `read_tab` の追い確認で判定する。
+操作系の `tab` は実行前、`tabAfter` / `navigation` は直後観測。`pending` や `unknown` を成功へ読み替えず、完了待ちには `wait_tab`、本文確認には `read_tab` を使う。
 
 ## 書込みのガード
 
@@ -307,8 +313,8 @@ L1〜L4が緑で繋がらない場合、第一容疑は **L5（Vibe Work側の�
 
 ```sh
 node --experimental-strip-types --no-warnings test/run-tests.ts      # 既存110テスト（node:test / node:assert）
-node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別68テスト（A1・B2・C1〜C9）
-node --experimental-strip-types --no-warnings test/distribution-tests.ts  # B0/B1/B2/C4/C5/C6/C7/C8/C9 privacy・Firefox 140・PNG・XPIの18テスト
+node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別75テスト（A1・B2・C1〜C10）
+node --experimental-strip-types --no-warnings test/distribution-tests.ts  # B0/B1/B2/C4/C5/C6/C7/C8/C9/C10 privacy・Firefox 140・PNG・XPIの19テスト
 node --experimental-strip-types --no-warnings tools/build-icons.ts         # store用PNG生成（commitしない）
 bash tools/ts-style-check.sh                                         # 構文規約のgrep機械検査。exit 0 = 規約どおり
 ```

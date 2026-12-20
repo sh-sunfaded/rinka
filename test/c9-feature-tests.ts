@@ -79,6 +79,8 @@ const createHarness = (
       const fields = Array.isArray(args.fields) ? args.fields : [];
       result = {
         tab,
+        tabAfter: tab,
+        navigation: "unknown",
         fields: fields.map((field) => {
           if (!isRecord(field) || typeof field.selector !== "string" || typeof field.value !== "string") {
             throw new Error("C9 test backend: invalid fill field");

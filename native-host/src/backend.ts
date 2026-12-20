@@ -14,8 +14,8 @@
 
 import { fromAddonError, makeError } from "./errors.ts";
 import { normalizeCapabilities, normalizeStorageAreas } from "./capabilities.ts";
-import { isFillFieldResult, isHistoryRow, isProbeElement, isRecord, isSelectInfo, isTabInfo, isTableInfo } from "./types.ts";
-import type { Backend, BackendMode, DataCollectionCapability, FetchPageResult, FetchUrlResult, FillField, FillFieldResult, HistoryRow, HttpHeader, PageKey, ProbeElement, SelectInfo, StorageArea, StorageValue, TabInfo, TableInfo } from "./types.ts";
+import { isFillFieldResult, isHistoryRow, isOperationNavigation, isProbeElement, isRecord, isSelectInfo, isTabInfo, isTableInfo } from "./types.ts";
+import type { Backend, BackendMode, DataCollectionCapability, FetchPageResult, FetchUrlResult, FillField, FillFieldResult, HistoryRow, HttpHeader, OperationNavigation, PageClickResult, PageFillResult, PageKey, PageKeyResult, PageScrollResult, ProbeElement, SelectInfo, StorageArea, StorageValue, TabInfo, TableInfo } from "./types.ts";
 
 export const BACKEND_CALL_TIMEOUT_MS = 15000;
 
@@ -71,6 +71,14 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
       if (!isRecord(r)) throw new Error(failClosed);
       return r;
     });
+
+  /** C10: 全操作系でtab/tabAfter/navigationを必須にし、要求tabIdとの不一致もfail-closedで拒否する。 */
+  const operationNavigation = (r: Record<string, unknown>, tabId: number): OperationNavigation => {
+    if (!isOperationNavigation(r) || r.tab.tabId !== tabId || (r.tabAfter !== null && r.tabAfter.tabId !== tabId)) {
+      throw new Error("rinka: fail-closed（操作後のtabAfter/navigationが不正です）");
+    }
+    return { tab: r.tab, tabAfter: r.tabAfter, navigation: r.navigation };
+  };
 
   return {
     getMode: (): BackendMode => mode,
@@ -257,61 +265,54 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
       return { tab: r.tab };
     },
 
-    navigateTab: async (tabId: number, url: string): Promise<{ tab: TabInfo; tabAfter: TabInfo }> => {
+    navigateTab: async (tabId: number, url: string): Promise<OperationNavigation> => {
       const r = await callRecord("tabs/navigate", { tabId, url }, "rinka: fail-closed（タブを遷移させられません）");
-      if (!isTabInfo(r.tab)) throw new Error("rinka: fail-closed（タブ情報が不正です）");
-      if (!isTabInfo(r.tabAfter)) throw new Error("rinka: fail-closed（遷移後タブ情報が不正です）");
-      return { tab: r.tab, tabAfter: r.tabAfter };
+      return operationNavigation(r, tabId);
     },
 
-    reloadTab: async (tabId: number, bypassCache: boolean): Promise<{ tab: TabInfo }> => {
+    reloadTab: async (tabId: number, bypassCache: boolean): Promise<OperationNavigation> => {
       const r = await callRecord("tabs/reload", { tabId, bypassCache }, "rinka: fail-closed（タブを再読込できません）");
-      if (!isTabInfo(r.tab)) throw new Error("rinka: fail-closed（タブ情報が不正です）");
-      return { tab: r.tab };
+      return operationNavigation(r, tabId);
     },
 
-    goTab: async (tabId: number, dir: "back" | "forward"): Promise<{ tab: TabInfo }> => {
+    goTab: async (tabId: number, dir: "back" | "forward"): Promise<OperationNavigation> => {
       const r = await callRecord(`tabs/${dir}`, { tabId }, `rinka: fail-closed（タブを${dir === "back" ? "戻" : "進"}められません）`);
-      if (!isTabInfo(r.tab)) throw new Error("rinka: fail-closed（タブ情報が不正です）");
-      return { tab: r.tab };
+      return operationNavigation(r, tabId);
     },
 
-    pageClick: async (tabId: number, target: { selector?: string; x?: number; y?: number }): Promise<{ tab: TabInfo; element: string }> => {
+    pageClick: async (tabId: number, target: { selector?: string; x?: number; y?: number }): Promise<PageClickResult> => {
       const args: Record<string, unknown> = { tabId };
       if (typeof target.selector === "string") args.selector = target.selector;
       if (typeof target.x === "number") args.x = target.x;
       if (typeof target.y === "number") args.y = target.y;
       const r = await callRecord("page/click", args, "rinka: fail-closed（クリックできません）");
-      if (!isTabInfo(r.tab)) throw new Error("rinka: fail-closed（タブ情報が不正です）");
-      return { tab: r.tab, element: typeof r.element === "string" ? r.element : "" };
+      return { ...operationNavigation(r, tabId), element: typeof r.element === "string" ? r.element : "" };
     },
 
-    pageFill: async (tabId: number, fields: FillField[], sudo: { fill: boolean; urls: string[] }): Promise<{ tab: TabInfo; fields: FillFieldResult[] }> => {
+    pageFill: async (tabId: number, fields: FillField[], sudo: { fill: boolean; urls: string[] }): Promise<PageFillResult> => {
       const r = await callRecord(
         "page/fill",
         { tabId, fields, sudoFill: sudo.fill, sudoFillUrls: sudo.urls },
         "rinka: fail-closed（フォームに入力できません）",
       );
-      if (!isTabInfo(r.tab)) throw new Error("rinka: fail-closed（タブ情報が不正です）");
       const raw = r.fields;
       if (!Array.isArray(raw)) throw new Error("rinka: fail-closed（fill結果の応答形が不正です）");
       const results = raw.filter(isFillFieldResult);
       if (results.length !== raw.length) throw new Error("rinka: fail-closed（fill結果が不正です）");
-      return { tab: r.tab, fields: results };
+      return { ...operationNavigation(r, tabId), fields: results };
     },
 
-    pageScroll: async (tabId: number, direction: "up" | "down", amount: number): Promise<{ tab: TabInfo; scrollY: number }> => {
+    pageScroll: async (tabId: number, direction: "up" | "down", amount: number): Promise<PageScrollResult> => {
       const r = await callRecord("page/scroll", { tabId, direction, amount }, "rinka: fail-closed（スクロールできません）");
-      if (!isTabInfo(r.tab)) throw new Error("rinka: fail-closed（タブ情報が不正です）");
-      return { tab: r.tab, scrollY: typeof r.scrollY === "number" ? r.scrollY : 0 };
+      return { ...operationNavigation(r, tabId), scrollY: typeof r.scrollY === "number" ? r.scrollY : 0 };
     },
 
-    pageKey: async (tabId: number, key: PageKey, times: number): Promise<{ tab: TabInfo; key: PageKey; times: number }> => {
+    pageKey: async (tabId: number, key: PageKey, times: number): Promise<PageKeyResult> => {
       const r = await callRecord("page/key", { tabId, key, times }, "rinka: fail-closed（キーを合成できません）");
-      if (!isTabInfo(r.tab) || r.tab.tabId !== tabId || r.key !== key || r.times !== times) {
+      if (r.key !== key || r.times !== times) {
         throw new Error("rinka: fail-closed（page_keyの応答が要求と一致しません）");
       }
-      return { tab: r.tab, key, times };
+      return { ...operationNavigation(r, tabId), key, times };
     },
   };
 };
