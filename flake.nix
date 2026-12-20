@@ -1,7 +1,10 @@
 {
   description = "rinka (燐火): Firefox⇄Vibe MCP橋。extension + native host を1 derivationに。";
 
-  inputs.flake-utils.url = "github:numtide/flake-utils";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    flake-utils.url = "github:numtide/flake-utils";
+  };
 
   outputs = { self, nixpkgs, flake-utils }:
     flake-utils.lib.eachDefaultSystem (system:
@@ -10,36 +13,54 @@
         nodejs = pkgs.nodejs_22;
       in
       {
-        # 構想: derivation 1本に extension/ と native-host/ をまとめ、
-        #   - $out/share/rinka/extension/ （about:debugging 一時読み込み用）
-        #   - $out/bin/rinka-host （launcher）
-        #   - $out/lib/mozilla/native-messaging-hosts/rinka.json （manifest内pathは$out/bin/rinka-host指す）
-        # を出す。現状は素形として `nix build` でテストが走るに留める。
         packages.rinka = pkgs.stdenv.mkDerivation {
           pname = "rinka";
           version = "0.4.7";
           src = ./.;
-          buildInputs = [ nodejs ];
+          nativeBuildInputs = [ nodejs ];
           dontBuild = false;
           buildPhase = ''
             runHook preBuild
-            export HOME="$TMP"
+            export HOME="$TMPDIR"
+            export RINKA_NIX_BUILD=0
+            unset RINKA_NODE
             ${nodejs}/bin/node --experimental-strip-types --no-warnings test/run-tests.ts
+            ${nodejs}/bin/node --experimental-strip-types --no-warnings test/feature-tests.ts
+            ${nodejs}/bin/node --experimental-strip-types --no-warnings test/distribution-tests.ts
+            bash tools/ts-style-check.sh
             runHook postBuild
           '';
           installPhase = ''
-            mkdir -p "$out/share/rinka"
+            runHook preInstall
+            mkdir -p "$out/share/rinka" "$out/bin" "$out/lib/mozilla/native-messaging-hosts"
             cp -r extension "$out/share/rinka/extension"
             cp -r native-host "$out/share/rinka/native-host"
             chmod +x "$out/share/rinka/native-host/install/rinka-host.sh"
-            mkdir -p "$out/bin"
-            ln -s "$out/share/rinka/native-host/install/rinka-host.sh" "$out/bin/rinka-host"
+
+            # wrapperはRINKA_NODEへ絶対pathのNodeを埋め、PATHのnodeに依存しない
+            cp native-host/install/rinka-host-nix.sh.in "$out/bin/rinka-host"
+            substituteInPlace "$out/bin/rinka-host" \
+              --subst-var-by bash "${pkgs.bash}" \
+              --subst-var-by node "${nodejs}" \
+              --subst-var-by out "$out"
+            chmod +x "$out/bin/rinka-host"
+
+            sed "s|/replace/me/.local/bin/rinka-host|$out/bin/rinka-host|" \
+              "$out/share/rinka/native-host/install/rinka.json" \
+              > "$out/lib/mozilla/native-messaging-hosts/rinka.json"
+            test -x "$out/bin/rinka-host"
+            test -f "$out/share/rinka/extension/manifest.json"
+            test -f "$out/share/rinka/native-host/src/index.ts"
+            test -f "$out/lib/mozilla/native-messaging-hosts/rinka.json"
+            grep -F "\"path\": \"$out/bin/rinka-host\"" "$out/lib/mozilla/native-messaging-hosts/rinka.json"
+            runHook postInstall
           '';
         };
 
+        packages.default = self.packages.${system}.rinka;
         defaultPackage = self.packages.${system}.rinka;
         devShells.default = pkgs.mkShell {
-          packages = [ nodejs ];
+          packages = [ nodejs pkgs.curl pkgs.jq pkgs.openssl ];
         };
       });
 }

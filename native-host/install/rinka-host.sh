@@ -19,6 +19,7 @@
 #                                早い層でFAILしたらそこで止まる（そこが原因）。
 #
 # Node 22（--experimental-strip-types）必須。tsx等の依存ゼロ。
+# RINKA_NODEには絶対pathの実行fileを指定できる。launcherだけで消費し、hostへは渡さない。
 
 set -euo pipefail
 
@@ -43,6 +44,34 @@ HERE="$(cd -P "$(dirname "$SOURCE")" && pwd)"
 unset SOURCE SOURCE_DIR LINK_TARGET SYMLINK_DEPTH
 export RINKA_TOKEN_PATH="${RINKA_TOKEN_PATH:-$HOME/.config/rinka/token}"
 
+resolve_node() {
+  local candidate=""
+  if [[ -n "${RINKA_NODE:-}" ]]; then
+    candidate="$RINKA_NODE"
+    if [[ "$candidate" != /* ]]; then
+      echo "rinka: RINKA_NODE は絶対pathで指定してください（実測: $candidate）" >&2
+      return 1
+    fi
+  else
+    candidate="$(command -v node 2>/dev/null || true)"
+    if [[ -z "$candidate" ]]; then
+      echo "rinka: node が見つかりません。RINKA_NODE にNode 22の絶対pathを指定してください" >&2
+      return 1
+    fi
+    if [[ "$candidate" != /* ]]; then
+      echo "rinka: PATH のnodeが絶対pathで解決できません（実測: $candidate）" >&2
+      return 1
+    fi
+  fi
+  if [[ ! -f "$candidate" || ! -x "$candidate" ]]; then
+    echo "rinka: RINKA_NODE は実行可能なfileを指定してください（実測: $candidate）" >&2
+    return 1
+  fi
+  NODE_BIN="$candidate"
+  # hostの未知RINKA_*拒否を緩めず、launcher専用varを子processへ漏らさない。
+  unset RINKA_NODE
+}
+
 if [[ "${1:-}" == "token" ]]; then
   mkdir -p "$(dirname "$RINKA_TOKEN_PATH")"
   head -c 32 /dev/urandom | base64 > "$RINKA_TOKEN_PATH"
@@ -53,7 +82,8 @@ fi
 
 if [[ "${1:-}" == "macro" ]]; then
   shift
-  exec node --experimental-strip-types --no-warnings "$HERE/../src/macros.ts" "$@"
+  resolve_node
+  exec "$NODE_BIN" --experimental-strip-types --no-warnings "$HERE/../src/macros.ts" "$@"
 fi
 
 if [[ "${1:-}" == "check" ]]; then
@@ -218,4 +248,5 @@ if [[ "${1:-}" == "diagnose" ]]; then
   exit 0
 fi
 
-exec node --experimental-strip-types --no-warnings "$HERE/../src/index.ts"
+resolve_node
+exec "$NODE_BIN" --experimental-strip-types --no-warnings "$HERE/../src/index.ts"

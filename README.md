@@ -228,6 +228,18 @@ manifestの `path` はstable command、`allowed_extensions` はextension manifes
 
 **repo直実行**の `./native-host/install/rinka-host.sh` と、**install済み**の `~/.local/bin/rinka-host` は分けて使う。manifestは後者を指し、launcherはsymlinkを解決してinstall済みtreeのsrcを読む。repoをPATHから外してもinstalled commandは動く。
 
+### A3: Nix package
+
+```sh
+nix build .#rinka
+./result/bin/rinka-host macro list
+nix develop
+```
+
+出力は `result/bin/rinka-host`、`result/share/rinka/extension`、`result/share/rinka/native-host`、manifest `result/lib/mozilla/native-messaging-hosts/rinka.json`。wrapperとmanifestは絶対pathを持ち、wrapperはPATHの `node` が無くても動く。devShellはNode 22・curl・jq・opensslを入れる。
+
+repo直実行では `RINKA_NODE=/absolute/path/node ./native-host/install/rinka-host.sh` と指定できる。絶対pathの実行fileだけを受け付け、PATHのnodeより優先する。launcherだけで消費してhostへは渡さないので、未知の `RINKA_*` 拒否は変わらない。実build検査はNix開発環境で `RINKA_NIX_BUILD=1 node --experimental-strip-types --no-warnings test/distribution-tests.ts`。
+
 ### FirefoxとVibe Work
 
 1. `about:debugging` → 「このFirefox」→「一時的な拡張機能を読み込む」で `extension/` を選ぶ。
@@ -308,7 +320,7 @@ node --experimental-strip-types --no-warnings test/run-tests.ts      # 既存110
 
 node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別85テスト（A1・B2・C1〜C11）
 
-node --experimental-strip-types --no-warnings test/distribution-tests.ts  # A2/B0/B1/B2/C4〜C11のprivacy・installer・PNG・XPIの21テスト
+node --experimental-strip-types --no-warnings test/distribution-tests.ts  # A2/A3/B0/B1/B2/C4〜C11のprivacy・installer・Nix・PNG・XPIの25テスト
 
 bash tools/test-installer.sh                                         # A2のtemporary HOME往復（実HOMEを使わない）
 
