@@ -4,9 +4,9 @@ Japanese: [MIGRATION-0.4-to-0.5.ja.md](MIGRATION-0.4-to-0.5.ja.md)
 
 ## Current status
 
-This is a migration draft. The current manifest remains at `0.4.7`, and the A6 version bump is not implemented. No signed `0.5.0` XPI, AMO listing, or release exists. Do not follow these steps as though `0.5.0` were already published.
+This is a migration draft. The current manifest is `0.5.0`, and the A6 version bump is implemented. No signed `0.5.0` XPI, AMO listing, or release exists. Do not follow these steps as though `0.5.0` were already published.
 
-The guide covers migration from the 0.4.7 release line to a v0.5.0 candidate containing A1 through A5, B0 through B3, and C1 through C11. Major changes are Firefox 140 or later, 27 tools, six OFF-by-default consent choices, saved macros, response paging, a Generic Linux installer, a Nix package, generic HTTPS diagnostics, and deterministic unsigned distribution artifacts.
+The guide covers migration from the 0.4.7 release line to a v0.5.0 candidate containing A1 through A6, B0 through B3, and C1 through C11. Major changes are Firefox 140 or later, 27 tools, six OFF-by-default consent choices, saved macros, response paging, a Generic Linux installer, a Nix package, generic HTTPS diagnostics, and deterministic unsigned distribution artifacts.
 
 ## Backup before migration
 
@@ -17,7 +17,7 @@ The guide covers migration from the 0.4.7 release line to a v0.5.0 candidate con
 
 ## Candidate installation and checks
 
-After A6 is complete, run the following from an approved source tree:
+Run the following from an approved source tree for this 0.5.0 candidate:
 
 ```sh
 bash tools/test.sh
@@ -26,7 +26,7 @@ cd /absolute/path/output
 sha256sum -c SHA256SUMS
 ```
 
-At the release-candidate gate, verify the separately produced `SHA256SUMS.minisig` with Minisign. B3 generates neither keys nor signatures.
+At the release-candidate gate, verify the separately produced `SHA256SUMS.minisig` with Minisign. A6 generates neither keys nor signatures.
 
 ```sh
 bash tools/install-host.sh

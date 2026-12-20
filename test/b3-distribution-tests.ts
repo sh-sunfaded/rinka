@@ -180,15 +180,17 @@ test("B3: migration・support・Apache-2.0が現行版と未実施 `gate` を正
   assert.ok(ja.length > 0, `${MIGRATION_JA} がありません`);
   assert.ok(en.length > 0, `${MIGRATION_EN} がありません`);
   requireTerms(ja, [
-    "0.4.7", "0.5.0", "A6", "未実施", "~/.config/rinka/token", "~/.config/rinka/macros.json",
+    "0.4.7", "0.5.0", "A6の版上げは実施済み", "未実施", "~/.config/rinka/token", "~/.config/rinka/macros.json",
     "~/.config/rinka/audit.jsonl", "0600", "tools/install-host.sh", "--check", "--uninstall",
     "Options", "既定OFF", "rollback", "Firefox観察", "実Nix", "AMO",
   ], MIGRATION_JA);
   requireTerms(en, [
-    "0.4.7", "0.5.0", "A6", "not implemented", "~/.config/rinka/token", "~/.config/rinka/macros.json",
+    "0.4.7", "0.5.0", "A6 version bump is implemented", "unrun", "~/.config/rinka/token", "~/.config/rinka/macros.json",
     "~/.config/rinka/audit.jsonl", "0600", "tools/install-host.sh", "--check", "--uninstall",
     "Options", "OFF by default", "rollback", "Firefox observation", "real Nix", "AMO",
   ], MIGRATION_EN);
+  assert.ok(!ja.includes("A6の版上げは未実施"), "JA migrationのA6状態が古い");
+  assert.ok(!en.includes("A6 version bump is not implemented"), "EN migrationのA6状態が古い");
   const support = read("store/SUPPORT.md");
   requireTerms(support, [
     "https://github.com/sh-sunfaded/rinka/issues", "version", "Firefox", "OS", "error",
@@ -271,7 +273,7 @@ test("B3: source package・README・test runnerがB3資産と生成物除外を�
   assert.ok(sourceName, "source ZIPがありません");
   const source = readFileSync(join(out, sourceName));
   const names = readCentralDirectory(source).map((record) => record.name);
-  const prefix = "rinka-0.4.7-source/";
+  const prefix = `rinka-${JSON.parse(read("extension/manifest.json")).version}-source/`;
   for (const required of [
     JA_LISTING, EN_LISTING, REVIEWER, "store/SUPPORT.md", "store/SCREENSHOTS.md",
     "store/screenshots/01-modes.svg", "store/screenshots/02-architecture.svg",
@@ -284,7 +286,7 @@ test("B3: source package・README・test runnerがB3資産と生成物除外を�
   requireTerms(read("test/distribution-tests.ts"), ["./b3-distribution-tests.ts"], "test/distribution-tests.ts");
   requireTerms(read("README.md"), [
     JA_LISTING, EN_LISTING, REVIEWER, "store/SUPPORT.md", "store/SCREENSHOTS.md",
-    MIGRATION_JA, MIGRATION_EN, "tools/build-screenshots.ts", "45テスト", "配布45", "38テスト",
+    MIGRATION_JA, MIGRATION_EN, "tools/build-screenshots.ts", "48テスト", "配布48",
   ], "README.md");
-  assert.equal(createHash("sha256").update(read("extension/manifest.json")).digest("hex"), "d43c744e5f1a2de753cc82c3c6a45a29122e1df439bab0d1d4d4679260f1fc37", "B3でmanifestを変えないこと");
+  assert.equal(createHash("sha256").update(read("extension/manifest.json")).digest("hex"), "6043b58824fa424a9434be4a9a7a5238fc8d564ae2d121acd7203dac0e04aff8", "A6のmanifestを固定すること");
 });

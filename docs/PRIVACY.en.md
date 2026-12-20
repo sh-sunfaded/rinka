@@ -2,7 +2,7 @@
 
 This document maps what the Firefox extension, native host, MCP responses, local files, and external connection paths read, where they send it, and where it remains.
 
-The scope is the **current v0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5/C6/C7/C8/C9/C10/C11 implementation**. Do not confuse the sections labeled "Current implementation" and "Planned (not implemented)". A planned feature does not mean that rinka currently collects that data.
+The scope is the **current v0.5.0 implementation (A1 through A6, B0 through B3, and C1 through C11)**. Do not confuse the sections labeled "Current implementation" and "Planned (not implemented)". A planned feature does not mean that rinka currently collects that data.
 
 Japanese: [PRIVACY.ja.md](PRIVACY.ja.md)
 
@@ -109,7 +109,7 @@ Data on Vibe Work, Tailscale, a proxy, or `cron_relay` requires that service's c
 
 ## Planned (not implemented)
 
-There are no additional planned features at present. Future design inputs must be labeled **not implemented in the current v0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5/C6/C7/C8/C9/C10/C11**, without implying that their values are collected now. Every implementing change must update the code, manifest, this document, and `test/distribution-tests.ts` together.
+There are no additional planned features at present. Future design inputs must be labeled **not implemented in the current v0.5.0 (A1 through A6, B0 through B3, and C1 through C11)**, without implying that their values are collected now. Every implementing change must update the code, manifest, this document, and `test/distribution-tests.ts` together.
 Introduce additional read capabilities through opt-in and visible permissions in the same change. Do not collect a new data category by default. **B2/C3/C4/C5 enforces consent only for the current `page_fill`, `Authorization` header, `fetch_page`, local/sessionStorage, `document.cookie`, and IndexedDB features. It does not add consent toggles ahead of future planned features.**
 
 ## User controls

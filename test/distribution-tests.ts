@@ -20,6 +20,7 @@ import { createNativeReader } from "../native-host/src/native.ts";
 import "./a4-diagnostics-tests.ts";
 import "./a5-distribution-tests.ts";
 import "./b3-distribution-tests.ts";
+import "./a6-distribution-tests.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -416,7 +417,7 @@ test("B1/B2: XPIへoptions・capabilitiesとmanifest PNGを含め、2回buildが
 
 test("C4: cookieはdocument.cookieだけで、C3のmanifestとFirefox観察手順を固定する", () => {
   const manifest = read("extension/manifest.json");
-  assert.equal(createHash("sha256").update(manifest).digest("hex"), "d43c744e5f1a2de753cc82c3c6a45a29122e1df439bab0d1d4d4679260f1fc37", "C4 must not change the C3 manifest");
+  assert.equal(createHash("sha256").update(manifest).digest("hex"), "6043b58824fa424a9434be4a9a7a5238fc8d564ae2d121acd7203dac0e04aff8", "C4 manifest permissions remain fixed at A6");
   const background = read("extension/background.js");
   requireTerms(background, ["document.cookie", "storageFunc", "cookie"], "background.js");
   assert.ok(!background.includes("browser.cookies") && !background.includes("cookies.getAll") && !background.includes("cookies.get("), "cookies APIを使わないこと");
@@ -434,7 +435,7 @@ test("C4: cookieはdocument.cookieだけで、C3のmanifestとFirefox観察手�
 
 test("C5: IndexedDBは独立同意・直接openCursorだけで、C4のmanifestとresponse shapeを固定する", () => {
   const manifest = read("extension/manifest.json");
-  assert.equal(createHash("sha256").update(manifest).digest("hex"), "d43c744e5f1a2de753cc82c3c6a45a29122e1df439bab0d1d4d4679260f1fc37", "C5 must not change the C4 manifest");
+  assert.equal(createHash("sha256").update(manifest).digest("hex"), "6043b58824fa424a9434be4a9a7a5238fc8d564ae2d121acd7203dac0e04aff8", "C5 manifest permissions remain fixed at A6");
   const background = read("extension/background.js");
   requireTerms(background, ["indexedDbStorageFunc", "indexedDB.databases()", "openCursor", "indexeddb"], "background.js");
   assert.ok(!background.includes("browser.cookies") && !background.includes("cookies.getAll") && !background.includes("cookies.get("), "cookies APIを使わないこと");
@@ -470,7 +471,7 @@ test("C10: select集約・操作後navigation・fail-closedなexpectをJA/ENとR
     "C10", "selectedValues", "selectedTexts", "selectionTruncated", "pending", "committed", "unknown",
   ], "test/c10-feature-tests.ts");
   const manifest = read("extension/manifest.json");
-  assert.equal(createHash("sha256").update(manifest).digest("hex"), "d43c744e5f1a2de753cc82c3c6a45a29122e1df439bab0d1d4d4679260f1fc37", "C10 must not add a manifest permission");
+  assert.equal(createHash("sha256").update(manifest).digest("hex"), "6043b58824fa424a9434be4a9a7a5238fc8d564ae2d121acd7203dac0e04aff8", "C10 must not add a manifest permission");
   const forbidden = "実" + "機";
   assert.ok(!read("test/c10-feature-tests.ts").includes(forbidden), "C10 test uses Firefox観察 or 実ブラウザ terminology");
 });

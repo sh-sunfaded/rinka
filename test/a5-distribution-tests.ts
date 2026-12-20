@@ -24,7 +24,7 @@ import { gunzipSync } from "node:zlib";
 import { buildXpi, readCentralDirectory } from "../tools/build-xpi.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const VERSION = "0.4.7";
+const VERSION = JSON.parse(readFileSync(join(ROOT, "extension", "manifest.json"), "utf8")).version;
 const XPI_NAME = `rinka-${VERSION}.xpi`;
 const NATIVE_NAME = `rinka-native-${VERSION}.tar.gz`;
 const SOURCE_NAME = `rinka-${VERSION}-source.zip`;
@@ -319,7 +319,7 @@ test("A5: reviewable source・test runner・手動Minisign gateを文書とarchi
     "SHA256SUMS",
     "SHA256SUMS.minisig",
     "Minisign",
-    "38テスト",
+    "48テスト",
     "鍵生成",
   ], "README.md");
 });

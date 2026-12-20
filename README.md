@@ -203,7 +203,7 @@ Origin許可リスト（Vibe Workウェブ版対応）: http層はOriginが loca
 
 既存（v1）: `RINKA_TOKEN` / `RINKA_TOKEN_PATH` / `RINKA_HOST`（localhost系のみ）/ `RINKA_PORT` / `RINKA_READ_MAX_BYTES` / `RINKA_SCREENSHOT_MAX_BYTES` / `RINKA_HISTORY_MAX_ROWS` / `RINKA_AUDIT_PATH`。未知の `RINKA_*` は起動拒否。
 
-## セットアップ（Linux・NixOSを想定）
+## セットアップ（Generic Linux・Nix/NixOS）
 
 前提: Node 22（`--experimental-strip-types`）。依存パッケージなし。
 
@@ -251,9 +251,9 @@ node --experimental-strip-types --no-warnings tools/build-distribution.ts
 
 **A5は未署名 `build` まで。** release時はlocal Minisign秘密鍵で手動署名した `SHA256SUMS.minisig` を別 `gate` で用意し、公開鍵だけを公開する。鍵生成・署名・releaseは行わず、秘密鍵をrepo・Knowledge・memory・log・chatへ入れない。
 
-### B3: AMO assets (申請前)
+### B3/A6: AMO assets と 0.5.0 candidate (申請前)
 
-[JA listing](store/listing.ja.md) / [EN listing](store/listing.en.md)、[reviewer notes](store/REVIEWER_NOTES.md)、[support](store/SUPPORT.md)、[screenshots](store/SCREENSHOTS.md)、[migration JA](docs/MIGRATION-0.4-to-0.5.ja.md) / [EN](docs/MIGRATION-0.4-to-0.5.en.md)を追加。nameは `rinka`、categoryは `Web Development` だが、nameとAdd-on URLの空きは未確認。manifestは0.4.7でA6未実施、AMO申請・validator・Firefox観察・実Nix `build` も未実施。
+[JA listing](store/listing.ja.md) / [EN listing](store/listing.en.md)、[reviewer notes](store/REVIEWER_NOTES.md)、[support](store/SUPPORT.md)、[screenshots](store/SCREENSHOTS.md)、[migration JA](docs/MIGRATION-0.4-to-0.5.ja.md) / [EN](docs/MIGRATION-0.4-to-0.5.en.md)を追加。A6でmanifest・flake・SERVER_INFOを0.5.0へ揃え、27工具と支持環境を反映。nameは `rinka`、categoryは `Web Development` だが、nameとAdd-on URLの空きは未確認。署名済み `0.5.0` XPIと `release` は存在せず、AMO申請・validator・Firefox観察・実Nix `build` は未実施。
 
 ```sh
 node --experimental-strip-types --no-warnings tools/build-screenshots.ts
@@ -329,9 +329,9 @@ node --experimental-strip-types --no-warnings test/run-tests.ts      # 既存110
 
 node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別85テスト（A1・B2・C1〜C11）
 
-node --experimental-strip-types --no-warnings test/distribution-tests.ts  # A4まで31テスト＋A5の7テスト＝38テスト、B3の7テストを加えて45テスト (実Nix buildはopt-inで1件skip)
+node --experimental-strip-types --no-warnings test/distribution-tests.ts  # A4まで31テスト＋A5/B3/A6の7/7/3テスト＝48テスト (実Nix buildはopt-inで1件skip)
 
-bash tools/test.sh                                                   # 既存110＋機能85＋配布45を一括実行し、styleも検査
+bash tools/test.sh                                                   # 既存110＋機能85＋配布48を一括実行し、styleも検査
 
 bash tools/test-installer.sh                                         # A2のtemporary HOME往復（実HOMEを使わない）
 

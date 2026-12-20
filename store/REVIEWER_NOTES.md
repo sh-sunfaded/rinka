@@ -2,7 +2,7 @@
 
 ## Status and scope
 
-These notes describe the current source tree, whose manifest is still version 0.4.7. The cumulative v0.5.0 candidate still needs the separate A6 version bump. B3 does not submit to AMO, run AMO validator, create a signed release, or claim that name and Add-on URL availability is confirmed.
+These notes describe the current source tree at version 0.5.0. The A6 version bump is implemented. This candidate does not submit to AMO, run AMO validator, create a signed release, or claim that name and Add-on URL availability is confirmed.
 
 Rinka requires a native host and manual configuration. Target platforms are Generic Linux and Nix/NixOS with Firefox 140 or later. Windows, macOS, and Android are outside this release's scope. Installing only the extension does not provide a working bridge.
 
@@ -69,7 +69,7 @@ cd /absolute/path/output
 sha256sum -c SHA256SUMS
 ```
 
-The builder creates an unsigned XPI, native-host tar.gz, reviewable source ZIP, and `SHA256SUMS`. Archive order and metadata are fixed. `SHA256SUMS.minisig` is a separate manual Minisign release gate; B3 generates no key and no signature.
+The builder creates an unsigned XPI, native-host tar.gz, reviewable source ZIP, and `SHA256SUMS`. Archive order and metadata are fixed. `SHA256SUMS.minisig` is a separate manual Minisign release gate; this candidate generates no key and no signature.
 
 Screenshot PNGs can be reproduced from the committed SVG sources:
 

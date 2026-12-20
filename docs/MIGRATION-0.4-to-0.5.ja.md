@@ -4,9 +4,9 @@ English: [MIGRATION-0.4-to-0.5.en.md](MIGRATION-0.4-to-0.5.en.md)
 
 ## 現在の状態
 
-この `guide` は移行草案である。現行manifestは `0.4.7` のまま、A6の版上げは未実施である。署名済み `0.5.0` XPI、AMO listing、releaseは存在しない。以下の手順を、公開済み `0.5.0` がすでにあるかのように実行しないこと。
+この `guide` は移行草案である。現行manifestは `0.5.0` で、A6の版上げは実施済みである。署名済み `0.5.0` XPI、AMO listing、releaseは存在しない。以下の手順を、公開済み `0.5.0` がすでにあるかのように実行しないこと。
 
-対象は、0.4.7 release lineから、A1〜A5・B0〜B3・C1〜C11を累積したv0.5.0 candidateへ移る場合である。主な変更はFirefox 140以上、27工具、6項目の既定OFF同意、保存macro、response paging、Generic Linux installer、Nix package、汎用HTTPS診断、決定論的な未署名配布物である。
+対象は、0.4.7 release lineから、A1〜A6・B0〜B3・C1〜C11を累積したv0.5.0 candidateへ移る場合である。主な変更はFirefox 140以上、27工具、6項目の既定OFF同意、保存macro、response paging、Generic Linux installer、Nix package、汎用HTTPS診断、決定論的な未署名配布物である。
 
 ## 移行前のbackup
 
@@ -17,7 +17,7 @@ English: [MIGRATION-0.4-to-0.5.en.md](MIGRATION-0.4-to-0.5.en.md)
 
 ## Candidateのinstallと確認
 
-A6完了後、承認された `source` から次を実行する。
+この0.5.0 candidateの承認された `source` から次を実行する。
 
 ```sh
 bash tools/test.sh
@@ -26,7 +26,7 @@ cd /absolute/path/output
 sha256sum -c SHA256SUMS
 ```
 
-release candidateでは、別 `gate` の `SHA256SUMS.minisig` を `Minisign` で検証する。B3は鍵生成も署名も行わない。
+release candidateでは、別 `gate` の `SHA256SUMS.minisig` を `Minisign` で検証する。A6でも鍵生成と署名を行わない。
 
 ```sh
 bash tools/install-host.sh
