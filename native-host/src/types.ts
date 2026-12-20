@@ -118,8 +118,8 @@ export type BackendMode = "read" | "write";
 /** Firefox 140 optional data collection。B2で強制する2分類だけを既知とする。 */
 export type DataCollectionCapability = "personallyIdentifyingInfo" | "authenticationInfo";
 
-/** C3/C4: page storageの読み取りarea。IndexedDBは後続taskまで拒否する。 */
-export type StorageArea = "local" | "session" | "cookie";
+/** C3/C4/C5: page storageの読み取りarea。indexeddbはdatabaseとstoreを必須とする。 */
+export type StorageArea = "local" | "session" | "cookie" | "indexeddb";
 
 /** page_fill の入力欄（1..20）。valueの監査記録は長さのみ（家規5）。 */
 export type FillField = {
@@ -168,8 +168,8 @@ export type Backend = {
   fetchUrl: (url: string, method: "GET" | "HEAD", headers: HttpHeader[]) => Promise<FetchUrlResult>;
   /** C2: 指定タブと同一originへ、ページのprincipalでGET/HEADする。拡張fetchへのfallbackはない。 */
   fetchPage: (tabId: number, url: string, method: "GET" | "HEAD") => Promise<FetchPageResult>;
-  /** C3/C4: 指定タブのlocal/sessionStorageまたはdocument.cookieから1つの値（fetchフォールバックは不可）。 */
-  readStorage: (tabId: number, key: string, area: StorageArea) => Promise<StorageValue>;
+  /** C3/C4/C5: 指定タブのstorageから1つの値。indexeddbのみdatabase/storeを必須とする（fetchフォールバックは不可）。 */
+  readStorage: (tabId: number, key: string, area: StorageArea, database?: string, store?: string) => Promise<StorageValue>;
 
   // ---- v2 書込み（ここから下は WRITE 状態のみ。mode追跡は {t:"mode"} フレーム） ----
   /** 現在のmode。初期値read。addonからの {t:"mode"} 通知で変わる。 */

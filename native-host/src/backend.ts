@@ -44,7 +44,7 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
   let idSeq = 0;
   let mode: BackendMode = "read"; // addon の {t:"mode"} 通知で追従（初期はread）
   let dataCollection: DataCollectionCapability[] = []; // consent通知が届くまで空＝全optional機能を拒否
-  let storageAreas: StorageArea[] = []; // C3/C4: area通知が届くまで空＝全area拒否
+  let storageAreas: StorageArea[] = []; // C3/C4/C5: area通知が届くまで空＝全area拒否
   const pending = new Map<number, Pending>();
 
   const call = (cmd: string, args: Record<string, unknown>, failClosed: string): Promise<Record<string, unknown>> => {
@@ -211,10 +211,21 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
       return { tab: r.tab, url, method, responseUrl: r.responseUrl, status: r.status, ok: r.ok, contentType: r.contentType, body: r.body };
     },
 
-    readStorage: async (tabId: number, key: string, area: StorageArea): Promise<StorageValue> => {
-      const storageName = area === "cookie" ? "cookie" : `${area}Storage`;
-      const r = await callRecord("storage/get", { tabId, key, area }, `rinka: fail-closed（${storageName}を取得できません）`);
-      if (!isTabInfo(r.tab) || r.tab.tabId !== tabId || r.key !== key || r.area !== area) {
+    readStorage: async (tabId: number, key: string, area: StorageArea, database?: string, store?: string): Promise<StorageValue> => {
+      const indexed = area === "indexeddb";
+      if (indexed && (typeof database !== "string" || database.length === 0 || database.length > 200 || typeof store !== "string" || store.length === 0 || store.length > 200)) {
+        throw new Error("rinka: fail-closed（IndexedDBのdatabase/storeが不正です）");
+      }
+      if (!indexed && (database !== undefined || store !== undefined)) {
+        throw new Error("rinka: fail-closed（database/storeはIndexedDBだけに指定できます）");
+      }
+      const storageName = indexed ? "IndexedDB" : area === "cookie" ? "cookie" : `${area}Storage`;
+      const requestArgs: Record<string, unknown> = indexed ? { tabId, key, area, database, store } : { tabId, key, area };
+      const r = await callRecord("storage/get", requestArgs, `rinka: fail-closed（${storageName}を取得できません）`);
+      const locatorMismatch = indexed
+        ? r.database !== database || r.store !== store
+        : Object.prototype.hasOwnProperty.call(r, "database") || Object.prototype.hasOwnProperty.call(r, "store");
+      if (!isTabInfo(r.tab) || r.tab.tabId !== tabId || r.key !== key || r.area !== area || locatorMismatch) {
         throw new Error("rinka: fail-closed（read_storageの応答が要求と一致しません）");
       }
       if (typeof r.value !== "string" && r.value !== null || typeof r.exists !== "boolean" || typeof r.truncated !== "boolean") {

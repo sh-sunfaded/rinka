@@ -11,7 +11,7 @@
   <p>rinkaは、利用者が呼んだ工具に必要なタブ・ページ情報をnative hostへ渡し、MCPを呼んだVibe Workへ返します。Funnelやproxyを使う場合は、自機から外部へ送信されます。</p>
 
   <h2>最初に確認</h2>
-  <p class="note">optionalの2機能とstorageの3 areaは、すべて既定OFFです。このpageで利用者がチェックしたときだけ有効になります。storage同意はarea別のbooleanだけを拡張の<code>browser.storage.local</code>（<code>rinkaStorageArea.local</code>・<code>rinkaStorageArea.session</code>・<code>rinkaStorageArea.cookie</code>）に保存します。ページstorageのキー名と値は保存しません。</p>
+  <p class="note">optionalの2機能とstorageの4 areaは、すべて既定OFFです。このpageで利用者がチェックしたときだけ有効になります。storage同意はarea別のbooleanだけを拡張の<code>browser.storage.local</code>（<code>rinkaStorageArea.local</code>・<code>rinkaStorageArea.session</code>・<code>rinkaStorageArea.cookie</code>・<code>rinkaStorageArea.indexeddb</code>）に保存します。ページstorageのキー名と値は保存しません。</p>
   <p>native hostを使うには、READMEのNative Messaging登録とhost permissionの許可が別途必要です。</p>
 
   <h2>optional data collection</h2>
@@ -23,7 +23,7 @@
     <label><input type="checkbox" id="authenticationInfo"> 認証情報の利用を許可する（<code>authenticationInfo</code>）</label>
     <p><code>fetch_url</code>の<code>Authorization</code> header（大文字小文字を問わず）、<code>RINKA_SUDO_FILL</code>が有効なhostでの<code>page_fill</code>、<code>fetch_page</code>全体に必要です。<code>fetch_page</code>は対象タブと同一originのページ本人fetchだけで、<code>credentials: "include"</code>と<code>redirect: "error"</code>を固定します。他の<code>fetch_url</code> headerは従来通り使えます。</p>
   </div>
-  <h2>storage area（C3/C4）</h2>
+  <h2>storage area（C3/C4/C5）</h2>
   <div class="capability">
     <label><input type="checkbox" id="storageLocal"> localStorageの指定キー読み取りを許可する（<code>local</code>）</label>
     <p><code>read_storage</code>で<code>area</code>を省略したときの既定先です。キー1つだけで、一覧取得と書込みはしません。</p>
@@ -35,6 +35,10 @@
   <div class="capability">
     <label><input type="checkbox" id="storageCookie"> document.cookieの指定name読み取りを許可する（<code>cookie</code>）</label>
     <p>MAIN worldで読める1件だけです。HttpOnly cookieとcookies APIは使わず、一覧取得・書込み・同名重複の曖昧な読込みはしません。</p>
+  </div>
+  <div class="capability">
+    <label><input type="checkbox" id="storageIndexedDb"> IndexedDBの指定レコード読み取りを許可する（<code>indexeddb</code>）</label>
+    <p><code>database</code>と<code>store</code>を指定した1件だけをreadonly transactionの直接<code>openCursor(key)</code>で読みます。レコード・storeの一覧、cursor継続、書込み・削除はしません。</p>
   </div>
   <p id="status" role="status" aria-live="polite">同意状態を読んでいます。</p>
   <p>チェックを外すと、optional同意は<code>browser.permissions.remove</code>、storage同意はarea別設定のOFFで取り消し、拡張とnative hostの両方が次の実行から拒否します。sudo allowlistとWRITE対象ガードは、同意後も引き続き必要です。</p>

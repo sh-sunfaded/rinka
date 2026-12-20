@@ -93,17 +93,17 @@ async function requireDataCollection(capability) {
   rinkaCapabilities.require(snapshot.dataCollection, capability);
 }
 
-/** C3/C4: 選択areaの最新同意をin-page実行の直前に再読する。通知遅延を許可へ倒さない。 */
+/** C3/C4/C5: 選択areaの最新同意をin-page実行の直前に再読する。通知遅延を許可へ倒さない。 */
 async function requireStorageAreaConsent(area) {
   const snapshot = await refreshCapabilities();
   if (snapshot === null) throw new Error("rinka: 同意状態が更新中です。再実行してください");
   rinkaCapabilities.requireStorageArea(snapshot.storageAreas, area);
 }
 
-/** C3/C4: hostと同一の厳格な引数検査。area省略だけをlocalへ正規化し、未知argは拒否する。 */
+/** C3/C4/C5: hostと同一の厳格な引数検査。indexeddbだけdatabase/storeを必須とし、他areaでは明示undefinedも拒否する。 */
 function requireStorageArgs(args) {
   if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("read_storage: 引数の形が不正です");
-  const allowed = new Set(["tabId", "key", "area"]);
+  const allowed = new Set(["tabId", "key", "area", "database", "store"]);
   for (const key of Object.keys(args)) {
     if (!allowed.has(key)) throw new Error(`read_storage: 未知の引数は受付けません: ${key}`);
   }
@@ -112,10 +112,22 @@ function requireStorageArgs(args) {
     throw new Error("read_storage: keyは1〜200字の文字列です");
   }
   const area = args.area === undefined ? "local" : args.area;
-  if (area !== "local" && area !== "session" && area !== "cookie") throw new Error("read_storage: areaはlocal・session・cookieです");
+  if (area !== "local" && area !== "session" && area !== "cookie" && area !== "indexeddb") {
+    throw new Error("read_storage: areaはlocal・session・cookie・indexeddbです");
+  }
   if (area === "cookie" && !/^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,200}$/.test(args.key)) {
     throw new Error("read_storage: cookieのkeyは1〜200字のASCII tokenです");
   }
+  const hasDatabase = Object.prototype.hasOwnProperty.call(args, "database");
+  const hasStore = Object.prototype.hasOwnProperty.call(args, "store");
+  if (area === "indexeddb") {
+    if (!hasDatabase || !hasStore || typeof args.database !== "string" || args.database.length === 0 || args.database.length > 200 ||
+        typeof args.store !== "string" || args.store.length === 0 || args.store.length > 200) {
+      throw new Error("read_storage: indexeddbのdatabaseとstoreは1〜200字の文字列で必須です");
+    }
+    return { tabId: args.tabId, key: args.key, area, database: args.database, store: args.store };
+  }
+  if (hasDatabase || hasStore) throw new Error("read_storage: databaseとstoreはindexeddbだけに指定できます");
   return { tabId: args.tabId, key: args.key, area };
 }
 
@@ -445,7 +457,7 @@ function tablesFunc(selector, limit) {
   }
 }
 
-// C3/C4: local/sessionStorageとdocument.cookieの読み取り（read_storage）。1つの値のみで、一覧・書込み・任意JSは行わない。
+// C3/C4: local/sessionStorageとdocument.cookieの読み取り（read_storage）。C5のIndexedDBは専用funcへ分離する。1つの値のみで、一覧・書込み・任意JSは行わない。
 // areaはbackgroundでも検査済みだが、in-pageでも固定語彙だけを受理する。戻り値のkey/areaはbackendが要求と照合する。
 // cookieはMAIN worldのdocument.cookieだけを解析する。HttpOnly・cookies API・fetch fallback・decodeは使わない。
 // 同名の重複と、指定nameに=がない要素は値を一意に確定できないためfail-closedで拒否する。
@@ -488,6 +500,150 @@ function storageFunc(key, area) {
     var target = area === "cookie" ? "cookie" : area + "Storage";
     return { ok: false, error: "read_storage: " + target + " の読み取りが拒否されました（" + (e && e.message ? e.message : String(e)) + "）。タブの権限・cookie設定・コンテキストを確認してください" };
   }
+}
+
+// C5: IndexedDBの指定database/storeから1レコードだけを読む。version指定なしopen・readonly・直接openCursor(key)だけを使い、
+// レコード/storeの一覧・cursor継続・getAll・書込み/削除・任意JS・fetch fallbackは行わない。開いたDBは全経路でcloseする。
+async function indexedDbStorageFunc(key, database, store) {
+  var MAX_CHARS = 100000;
+  var db = null;
+  var outcome = null;
+  function failure(message) {
+    return { ok: false, error: "read_storage: IndexedDB " + message };
+  }
+  function success(value, exists, truncated) {
+    return {
+      ok: true, key: key, area: "indexeddb", database: database, store: store,
+      value: value, exists: exists, truncated: truncated,
+    };
+  }
+  function errorMessage(e) {
+    return e && e.message ? e.message : String(e);
+  }
+  try {
+    var validKey = typeof key === "string" && key.length > 0 && key.length <= 200;
+    var validDatabase = typeof database === "string" && database.length > 0 && database.length <= 200;
+    var validStore = typeof store === "string" && store.length > 0 && store.length <= 200;
+    if (!validKey || !validDatabase || !validStore) {
+      outcome = failure("key・database・storeは1〜200字の文字列で指定してください");
+    } else if (typeof indexedDB === "undefined" || !indexedDB || typeof indexedDB.databases !== "function") {
+      outcome = failure("databases()をこのブラウザから取得できません");
+    } else {
+      var infos = await indexedDB.databases();
+      if (!Array.isArray(infos)) {
+        outcome = failure("databases()の応答が配列ではありません");
+      } else {
+        var matches = [];
+        for (var i = 0; i < infos.length; i += 1) {
+          if (infos[i] && infos[i].name === database) matches.push(infos[i]);
+        }
+        if (matches.length === 0) {
+          outcome = success(null, false, false);
+        } else if (matches.length !== 1) {
+          outcome = failure("database名を一意に確定できません");
+        } else {
+          db = await new Promise(function (resolve, reject) {
+            var request = null;
+            var settled = false;
+            try {
+              request = indexedDB.open(database);
+            } catch (e) {
+              reject(e);
+              return;
+            }
+            request.onupgradeneeded = function (event) {
+              if (settled) return;
+              settled = true;
+              var upgradeDb = event && event.target ? event.target.result : null;
+              if (upgradeDb) db = upgradeDb;
+              var problems = [];
+              try {
+                var tx = event && event.transaction;
+                if (tx && typeof tx.abort === "function") tx.abort();
+              } catch (abortError) {
+                problems.push("abort: " + errorMessage(abortError));
+              }
+              reject(new Error("unexpected upgrade（意図しないバージョン更新）をabortしました" + (problems.length > 0 ? "（" + problems.join(", ") + "）" : "")));
+            };
+            request.onerror = function (event) {
+              if (settled) return;
+              settled = true;
+              var cause = event && event.target && event.target.error ? event.target.error : null;
+              reject(new Error("openに失敗しました（" + errorMessage(cause) + "）"));
+            };
+            request.onsuccess = function (event) {
+              if (settled) return;
+              settled = true;
+              var opened = event && event.target ? event.target.result : null;
+              if (!opened) {
+                reject(new Error("open成功応答にDBがありません"));
+                return;
+              }
+              db = opened;
+              resolve(opened);
+            };
+          });
+          if (!db.objectStoreNames || typeof db.objectStoreNames.contains !== "function" || !db.objectStoreNames.contains(store)) {
+            outcome = failure("指定したstoreが存在しないストアです: " + store);
+          } else {
+            var found = await new Promise(function (resolve, reject) {
+              var request = null;
+              try {
+                var tx = db.transaction(store, "readonly");
+                tx.onabort = function () {
+                  reject(new Error("readonly transactionがopenCursorの応答前にabortされました"));
+                };
+                request = tx.objectStore(store).openCursor(key);
+              } catch (e) {
+                reject(e);
+                return;
+              }
+              request.onsuccess = function (event) {
+                var cursor = event && event.target ? event.target.result : null;
+                if (!cursor) {
+                  resolve({ exists: false, value: null });
+                  return;
+                }
+                resolve({ exists: true, value: cursor.value });
+              };
+              request.onerror = function (event) {
+                var cause = event && event.target && event.target.error ? event.target.error : null;
+                reject(new Error("openCursor(key)に失敗しました（" + errorMessage(cause) + "）"));
+              };
+            });
+            if (!found.exists) {
+              outcome = success(null, false, false);
+            } else {
+              var serialized = null;
+              if (typeof found.value === "string") {
+                serialized = found.value;
+              } else {
+                serialized = JSON.stringify(found.value);
+                if (serialized === undefined) {
+                  outcome = failure("保存値がundefined等で、JSON文字列へ直列化できません");
+                }
+              }
+              if (serialized !== undefined && serialized !== null) {
+                var truncated = serialized.length > MAX_CHARS;
+                outcome = success(truncated ? serialized.slice(0, MAX_CHARS) : serialized, true, truncated);
+              }
+            }
+          }
+        }
+      }
+    }
+  } catch (e) {
+    outcome = failure("読み取りが拒否されました（" + errorMessage(e) + "）。DB・store・タブの権限とコンテキストを確認してください");
+  }
+  if (db !== null) {
+    try {
+      db.close();
+    } catch (closeError) {
+      var closeMessage = "closeに失敗しました（" + errorMessage(closeError) + "）";
+      outcome = outcome && outcome.ok === false ? failure(String(outcome.error) + " / " + closeMessage) : failure(closeMessage);
+    }
+  }
+  return outcome;
 }
 
 /** C2: ページ本人のfetchだけを使う。拡張principalへのfallbackはなく、CORS/CSP/cookie規則を迂回しない。
@@ -649,12 +805,18 @@ async function handleReq(m) {
     };
   }
   if (cmd === "storage/get") {
-    // C3/C4: 引数検査→対象tab取得→選択areaの同意再読→MAIN world実行の順。同意取消しは実行前に止まる。
+    // C3/C4/C5: 引数検査→対象tab取得→選択areaの同意再読→MAIN world実行の順。同意取消しは実行前に止まる。
     const storageArgs = requireStorageArgs(args);
     const tab = await browser.tabs.get(storageArgs.tabId);
     await requireStorageAreaConsent(storageArgs.area);
-    const r = await runInPage(storageArgs.tabId, storageFunc, [storageArgs.key, storageArgs.area], "MAIN");
-    if (r.key !== storageArgs.key || r.area !== storageArgs.area || typeof r.value !== "string" && r.value !== null || typeof r.exists !== "boolean" || typeof r.truncated !== "boolean") {
+    const indexed = storageArgs.area === "indexeddb";
+    const r = indexed
+      ? await runInPage(storageArgs.tabId, indexedDbStorageFunc, [storageArgs.key, storageArgs.database, storageArgs.store], "MAIN")
+      : await runInPage(storageArgs.tabId, storageFunc, [storageArgs.key, storageArgs.area], "MAIN");
+    const locatorMismatch = indexed
+      ? r.database !== storageArgs.database || r.store !== storageArgs.store
+      : Object.prototype.hasOwnProperty.call(r, "database") || Object.prototype.hasOwnProperty.call(r, "store");
+    if (r.key !== storageArgs.key || r.area !== storageArgs.area || locatorMismatch || typeof r.value !== "string" && r.value !== null || typeof r.exists !== "boolean" || typeof r.truncated !== "boolean") {
       throw new Error("read_storage: in-page応答が要求と一致しません");
     }
     if (r.exists === false && (r.value !== null || r.truncated) || r.exists === true && typeof r.value !== "string") {
@@ -664,6 +826,7 @@ async function handleReq(m) {
       tab: rinkaGuards.tabInfo(tab),
       key: storageArgs.key,
       area: storageArgs.area,
+      ...(indexed ? { database: storageArgs.database, store: storageArgs.store } : {}),
       value: r.value,
       exists: r.exists,
       truncated: r.truncated,

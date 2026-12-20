@@ -164,7 +164,7 @@ const storageResult = (area = "cookie") => ({
 
 test("C4 addon capabilities: cookieはlocal/sessionから独立した既定OFFで、booleanだけを保存する", async () => {
   const capabilities = loadCapabilities();
-  assert.deepEqual(record(capabilities).STORAGE_AREAS, ["local", "session", "cookie"]);
+  assert.deepEqual(record(capabilities).STORAGE_AREAS, ["local", "session", "cookie", "indexeddb"]);
   assert.equal(record(capabilities).STORAGE_KEYS && record(record(capabilities).STORAGE_KEYS).cookie, "rinkaStorageArea.cookie");
   assert.deepEqual(api(capabilities, "normalizeStorageAreas")(["cookie", "cookie", "unknown", "local"]), ["cookie", "local"]);
   assert.deepEqual(api(capabilities, "normalizeStorageAreas")("cookie"), []);

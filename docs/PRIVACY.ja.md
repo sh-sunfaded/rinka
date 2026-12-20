@@ -2,7 +2,7 @@
 
 この文書は、Firefox拡張・native host・MCP応答・ローカルファイル・外部接続経路について、何を読み、どこへ渡し、どこに残すかを対応づける。
 
-対象は **v0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4** の現行実装と、v0.5.0で計画中の機能である。各節の「現在の実装」と「予定（未実装）」を混同しないこと。予定機能を、現在すでに収集しているとは読めない。
+対象は **v0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5** の現行実装と、v0.5.0で計画中の機能である。各節の「現在の実装」と「予定（未実装）」を混同しないこと。予定機能を、現在すでに収集しているとは読めない。
 
 English: [PRIVACY.en.md](PRIVACY.en.md)
 
@@ -15,7 +15,7 @@ English: [PRIVACY.en.md](PRIVACY.en.md)
 | browsing activity | タブID・URL・タイトル、履歴検索語と検索結果、ナビゲーション先 | `list_tabs`、`search_history`、タブ操作時 | native host、MCPを呼んだVibe Work | 監査ログにURL・検索語などが残り得る |
 | website content / activity | ページ本文、select選択肢、要素・表、スクリーンショット、待機条件、`fetch_url`・`fetch_page`の応答本文 | 各READ工具の実行時 | native host、MCPを呼んだVibe Work | 取得した本文・画像は監査ログへ書かない |
 | フォーム入力と書込み | URL、selector、クリック対象、`page_fill`の値、`page_key`のkeyと回数 | WRITE工具の実行時 | Firefoxの対象ページ、結果はVibe Workへ | fill値そのものではなくフィールド数と値のバイト長、keyと回数を記録 |
-| storage | 指定キーの`localStorage` / `sessionStorage`値と、指定nameの`document.cookie`値を各1件（C3/C4・area別opt-in） | `read_storage`の実行時 | native host、MCPを呼んだVibe Work | 値は記録せず、タブID・キー名・areaを記録 |
+| storage | 指定キーの`localStorage` / `sessionStorage`値、指定nameの`document.cookie`値、指定DB・store・keyのIndexedDB値を各1件（C3/C4/C5・area別opt-in） | `read_storage`の実行時 | native host、MCPを呼んだVibe Work | 値は記録せず、タブID・キー名・areaとIndexedDBのdatabase/storeを記録 |
 | fetchヘッダーとcookie | `fetch_url`の`Authorization`を含む任意header、ブラウザが`credentials: "include"`で送るcookie | `fetch_url`、READのfetch fallback、`fetch_page`の実行時 | 指定した対象origin | `fetch_url`のheader値は記録せず名前とバイト長を記録。`fetch_page`はtabId・要求URL・methodのみ記録 |
 | マクロ | 現在は`run_macro`リクエストに含めるinline steps | 実行・dryRun時 | native host、各stepの結果はVibe Workへ | 名前・ステップ数・dryRunだけを記録し、steps本文は記録しない |
 | ローカルファイルと設定 | Bearer token、環境変数、native messaging登録、監査ログ | host起動・工具実行時 | tokenはMCP認証に使用 | 下の「保存と削除」を参照 |
@@ -24,7 +24,11 @@ English: [PRIVACY.en.md](PRIVACY.en.md)
 
 C2の`fetch_page`は、指定タブのページ本人（page principal、MAIN world）が同一originの絶対http(s) URLへGET/HEADする。`credentials: "include"`と`redirect: "error"`を固定し、ページのCORS・CSP・cookie規則を迂回しない。任意header・credential/redirect上書き・userinfo・POST・拡張fetch fallbackを拒否し、要求と応答のoriginをin-page・addon・hostで照合する。応答本文とcookie値は監査へ書かず、tabId・要求URL・methodだけを記録する。
 
-C3/C4の`read_storage`は、引数を`tabId`・`key`・`area`だけに限定し、`area`省略時は`local`、`local` / `session` / `cookie`以外と未知引数を拒否する。`cookie`のkeyは1〜200字のASCII tokenで、大文字小文字を区別して完全一致させる。指定1件だけをMAIN worldで読み、一覧・書込み・fetch fallback・任意JSは行わない。cookieは`document.cookie`だけを`;`で分割し、先頭のspace/tabを除き、最初の`=`でnameとvalueへ分ける。valueのspace・追加の`=`・percent encodingはdecodeせず保持し、空valueは`exists:true`・`value:""`、不存在は`exists:false`・`value:null`で返す。同名の重複と指定nameに`=`がない要素は、値を一意に確定できないためfail-closedで拒否する。HttpOnly cookie・cookies API・cookie関連permissionは使わない。MCP応答shapeは既存のまま、addonとhostがtabId・key・area・value・exists・truncatedを厳格に照合する。hostはbackend・監査の前、addonはMAIN world実行の直前にarea別同意を強制し、監査へ記録するのはtabId・key・areaだけで値は記録しない。
+C3/C4の`read_storage`は、`area`省略時を`local`とし、`cookie`のkeyを1〜200字のASCII tokenへ限定する。cookieは`document.cookie`だけを`;`で分割し、先頭のspace/tabを除き、最初の`=`でnameとvalueへ分ける。valueのspace・追加の`=`・percent encodingはdecodeせず保持し、空valueは`exists:true`・`value:""`、不存在は`exists:false`・`value:null`で返す。同名の重複と指定nameに`=`がない要素は、値を一意に確定できないためfail-closedで拒否する。HttpOnly cookie・cookies API・cookie関連permissionは使わない。
+
+C5の`area:"indexeddb"`は、`tabId`・`key`・`area`に加えて`database`と`store`を必須とする。key・database・storeはそれぞれ空でない1〜200字の文字列で、他のareaではdatabase/storeを明示`undefined`を含めて拒否し、未知引数も拒否する。MAIN worldで`indexedDB.databases()`のname完全一致だけを調べ、利用者が指定したDBが存在しない場合は新規作成せずopenもせず`exists:false`・`value:null`を返す。既存DBだけをversion指定なしでopenし、指定storeの存在を確認してからreadonly transactionの直接`openCursor(key)`を1回だけ使う。存在しないストア（store）と`databases()`非対応はhonest errorとし、意図しないupgradeとreadonly transactionのabortもhonest errorにする。開いたDBは成功・不存在・errorの全経路でcloseする。レコード・storeの一覧、cursor継続、`getAll`、key range、書込み・削除、任意JS、cookies API、新しいpermission、fetch fallbackは使わない。文字列はrawのまま、他の保存値は`JSON.stringify`した文字列で返す。空文字列は存在し、保存値の`null`は`"null"`、保存値の`undefined`と直列化不能値は拒否し、存在しないrecordは`exists:false`・`value:null`である。既存の100000字sliceとhostのbyte上限を併用する。
+
+MCP応答shapeは`tab`・`key`・`exists`・`truncated`・`value`の既存5欄のまま、area・database・storeを追加しない。addonとhostは要求との一致としてarea・database・storeも厳格に照合してから、hostが既存shapeへ整える。hostはbackend・監査の前、addonはMAIN world実行の直前にarea別同意を強制する。監査へ記録するのはtabId・key・areaとIndexedDBのdatabase/storeだけで、値は記録しない。
 
 `websiteContent`には、URLだけではなくページ由来の本文・要素・画像・storage値が含まれる。`browsingActivity`には、タブや履歴に関する操作情報が含まれる。`websiteActivity`には、ページ上での操作ややり取りに関する情報が含まれる。`search_history`はlocalのFirefox historyを検索する機能で、第三者のsearch providerへ検索語を送信する機能ではないため、`browsingActivity`に分類する。
 
@@ -32,11 +36,11 @@ C3/C4の`read_storage`は、引数を`tabId`・`key`・`area`だけに限定し�
 
 **B2でoptional同意の強制を実装済みである。** `personallyIdentifyingInfo`は`page_fill`全体を既定OFFにする同意として扱う。hostがselectorだけからpassword欄を確実に判定できないため、fail-closedでfill全体を対象にする。`authenticationInfo`は、`fetch_url`のcase-insensitiveな`Authorization` header・`RINKA_SUDO_FILL`有効hostの`page_fill`・`fetch_page`全体を既定OFFにする同意として扱う。他の`fetch_url` headerは従来どおりである。
 
-`options_ui`の`options.html`は5つのcheckboxを持ち、すべて既定OFFである。B2の2つは変更というuser gestureから`browser.permissions.request` / `remove({data_collection: [...]})`を呼び、Firefoxのpermission状態を正本にする。C3/C4の3つは`browser.storage.local`の`rinkaStorageArea.local`・`rinkaStorageArea.session`・`rinkaStorageArea.cookie`へ、area毎に独立したbooleanだけを保存する。他areaの読込結果を上書きしないため、複数のOptions page間で取消しが復活しない。ページstorageの値はここへ保存しない。backgroundはready時・permission/storage変更時・機微cmd実行直前にpermissionと3 areaを再読し、古い非同期読込が新しいstateを上書きしないgeneration検査を入れ、hostへcapability名とarea名だけを通知する。hostは初期値を空にし、backend呼出し前に`requireCapability` / `requireStorageArea`で強制する。addonも実fetch・fill・`fetch_page`・storage読込みの直前で再検査し、切断時はmemory上の同意を空にする。
+`options_ui`の`options.html`は6つのcheckboxを持ち、すべて既定OFFである。B2の2つは変更というuser gestureから`browser.permissions.request` / `remove({data_collection: [...]})`を呼び、Firefoxのpermission状態を正本にする。C3/C4/C5の4つは`browser.storage.local`の`rinkaStorageArea.local`・`rinkaStorageArea.session`・`rinkaStorageArea.cookie`・`rinkaStorageArea.indexeddb`へ、area毎に独立したbooleanだけを保存する。他areaの読込結果を上書きしないため、複数のOptions page間で取消しが復活しない。ページstorageの値はここへ保存しない。backgroundはready時・permission/storage変更時・機微cmd実行直前にpermissionと4 areaを再読し、古い非同期読込が新しいstateを上書きしないgeneration検査を入れ、hostへcapability名とarea名だけを通知する。hostは初期値を空にし、backend呼出し前に`requireCapability` / `requireStorageArea`で強制する。addonも実fetch・fill・`fetch_page`・storage読込みの直前で再検査し、切断時はmemory上の同意を空にする。
 
 `page_key`は固定13語彙の`keydown`/`keyup`を`document.activeElement`へ1〜20回合成するWRITE工具である。modifier・F5等のbrowser reserved shortcut・任意JS/任意文字列はhost・addon・in-pageの3段で拒否する。合成イベントは`isTrusted:false`で、ページ側handlerが動いてもform送信・文字編集・browser既定動作を保証しない。監査にはtab ID・key・回数・write・実行前URLを記録し、ページ本文は記録しない。
 
-`run_macro`の実stepも同じ`callTool`経由で強制する。`dryRun`は静的検査だけでデータを収集しないため、optional同意もarea別同意も要求しない。capability検査・監査へheader値やfill値、storage値を書かない。C3/C4の実stepもarea別同意を要求する。未実装のIndexedDBにはtoggleを先行追加しない。
+`run_macro`の実stepも同じ`callTool`経由で強制する。`dryRun`は静的検査だけでデータを収集しないため、optional同意もarea別同意も要求しない。capability検査・監査へheader値やfill値、storage値を書かない。C3/C4/C5の実stepもarea別同意を要求する。
 
 ### ブラウザ外へ渡る流れ
 
@@ -47,7 +51,7 @@ C3/C4の`read_storage`は、引数を`tabId`・`key`・`area`だけに限定し�
 
 ### 監査ログの境界
 
-既定の監査ログは`~/.config/rinka/audit.jsonl`である。ツールがページから取得した本文・スクリーンショット・storage値・`document.cookie`値・`page_fill`の値・fetch header値・`fetch_page`の応答本文とcookie値は記録しない設計である。
+既定の監査ログは`~/.config/rinka/audit.jsonl`である。ツールがページから取得した本文・スクリーンショット・storage値・`document.cookie`値・IndexedDB値・`page_fill`の値・fetch header値・`fetch_page`の応答本文とcookie値は記録しない設計である。
 
 ただし、引数として渡されたURL、履歴検索語、selector、`wait_tab`の`textContains`などは記録され得る。文字列は200字で切り、書込み系には実行前URLを付ける。したがって「監査ログにページ由来の文字列が一切入らない」とは言えない。
 
@@ -76,7 +80,7 @@ Funnelを使わない汎用HTTPS proxyも、利用者が明示的に設定した
 | Bearer token | `~/.config/rinka/token`。ファイルは0600相当の権限を要求。環境変数や`RINKA_TOKEN_PATH`で変更可能 | host停止後にファイルを削除し、tokenを再生成すれば旧tokenを無効化できる。環境変数に置いた場合はその環境からも削除 |
 | 監査ログ | `~/.config/rinka/audit.jsonl`。新規作成時は0600 | 64KB（65,536バイト）に達すると`.1`へローテーションし、世代は1つ。`RINKA_AUDIT_PATH`で変更可能。host停止後に本体と`.1`を削除 |
 | Native messaging登録 | Firefoxが拡張とhostを接続するための登録ファイルとhost launcher | アンインストール時は登録ファイルとlauncherも削除 |
-| storage area同意 | Firefoxの`browser.storage.local`に`rinkaStorageArea.local` / `rinkaStorageArea.session`のbooleanだけ。ページstorage値は保存しない | OptionsでOFFにするとfalseへ更新。拡張を削除すればFirefoxが拡張storageも削除 |
+| storage area同意 | Firefoxの`browser.storage.local`に`rinkaStorageArea.local` / `rinkaStorageArea.session` / `rinkaStorageArea.cookie` / `rinkaStorageArea.indexeddb`のbooleanだけ。ページstorage値は保存しない | OptionsでOFFにするとfalseへ更新。拡張を削除すればFirefoxが拡張storageも削除 |
 | 保存マクロ | 現在は作らない。inline stepsは永続保存せず、リクエストと実行時メモリで扱う | 将来の`~/.config/rinka/macros.json`は下の予定節を参照 |
 
 ローテーションやファイル削除は、バックアップ、Copy-on-Write filesystem、SSDの残存データまで確実に消去することを保証しない。Firefox側の履歴・cookie・site dataはrinkaの監査ログとは別で、Firefoxの設定から管理する。
@@ -85,17 +89,16 @@ Vibe Work、Tailscale、proxy、`cron_relay`側のデータは、各サービス
 
 ## 予定（未実装）
 
-以下はv0.5.0以降の設計入力である。**現在のv0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4では未実装**の機能だけを列挙しており、現時点でこれらの値を収集しているという説明ではない。実装する変更では、コード・manifest・この文書・`test/distribution-tests.ts`を同じ変更で更新する。
+以下はv0.5.0以降の設計入力である。**現在のv0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5では未実装**の機能だけを列挙しており、現時点でこれらの値を収集しているという説明ではない。実装する変更では、コード・manifest・この文書・`test/distribution-tests.ts`を同じ変更で更新する。
 
-- **IndexedDB**: 利用者が指定したDB・store・keyの1件だけをREADする。不存在DBを新規作成せず、全storeの走査を既定にしない。
 - **保存マクロ**: `~/.config/rinka/macros.json`を0600のローカルplaintextで保存する案である。fill値やtokenが入り得るため、保存・一覧・実行時のMCP送信・削除を実装前に明示する。現在このファイルは作らない。
-追加の読み取り能力を実装するときは、opt-inと権限表示を同じ変更で導入する。既定で新しいデータカテゴリを収集しない。**B2/C3/C4は現行の`page_fill`・`Authorization` header・`fetch_page`・local/sessionStorage・`document.cookie`だけを強制済みへ更新しており、上の予定機能へ同意toggleを先行追加したものではない。**
+追加の読み取り能力を実装するときは、opt-inと権限表示を同じ変更で導入する。既定で新しいデータカテゴリを収集しない。**B2/C3/C4/C5は現行の`page_fill`・`Authorization` header・`fetch_page`・local/sessionStorage・`document.cookie`・IndexedDBだけを強制済みへ更新しており、上の予定機能へ同意toggleを先行追加したものではない。**
 
 ## 利用者の制御
 
 - ツールバーアイコンでOFFへすれば、拡張はnative hostを停止する。
 - READ/WRITEを分け、WRITEでは対象origin・sudo allowlist・自動落下を併用する。
 - Firefoxのhost permissionと、各工具へ渡すURL・キー・headerを必要最小限にする。
-- Options pageで、使う`page_fill`・`Authorization` header・`fetch_page`・local/sessionStorage・`document.cookie`に対応する同意だけをONにし、不要になったらOFFへ戻す。5つとも既定OFFである。
+- Options pageで、使う`page_fill`・`Authorization` header・`fetch_page`・local/sessionStorage・`document.cookie`・IndexedDBに対応する同意だけをONにし、不要になったらOFFへ戻す。6つとも既定OFFである。
 - リモート接続を使わないならFunnelとproxyを閉じ、`127.0.0.1`のローカル接続だけにする。
 - 不要になったtoken、監査ログ、保存マクロ、connector登録を上の手順で削除する。

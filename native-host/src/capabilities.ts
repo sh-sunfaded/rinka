@@ -29,14 +29,16 @@ export const requireCapability = (backend: Pick<Backend, "getCapabilities">, cap
   if (!backend.getCapabilities().includes(capability)) throw new Error(CAPABILITY_GUIDE[capability]);
 };
 
-/** C3/C4: local/session/cookieの同意だけを扱う。page storageのkey名とvalueはhostへ通知しない。 */
+/** C3/C4/C5: local/session/cookie/indexeddbの同意だけを扱う。page storageのkey名とvalueはhostへ通知しない。 */
 export const STORAGE_AREA_GUIDE: Record<StorageArea, string> = {
   local: "rinka: localStorageの読み取りは既定OFFです。rinkaオプションで localStorage を許可してください",
   session: "rinka: sessionStorageの読み取りは既定OFFです。rinkaオプションで sessionStorage を許可してください",
   cookie: "rinka: document.cookieの読み取りは既定OFFです。rinkaオプションで cookie を許可してください",
+  indexeddb: "rinka: IndexedDBの読み取りは既定OFFです。rinkaオプションで IndexedDB を許可してください",
 };
 
-export const isStorageArea = (value: unknown): value is StorageArea => value === "local" || value === "session" || value === "cookie";
+export const isStorageArea = (value: unknown): value is StorageArea =>
+  value === "local" || value === "session" || value === "cookie" || value === "indexeddb";
 
 export const normalizeStorageAreas = (value: unknown): StorageArea[] => {
   if (!Array.isArray(value)) return [];

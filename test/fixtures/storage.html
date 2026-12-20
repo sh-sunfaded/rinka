@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <title>rinka read_storage C3/C4 検証用フィクスチャ</title>
+  <title>rinka read_storage C3/C4/C5 検証用フィクスチャ</title>
   <style>
     body { font-family: sans-serif; margin: 2rem auto; max-width: 720px; line-height: 1.6; }
     button { margin: 0.25rem; padding: 0.5rem 0.8rem; }
@@ -10,7 +10,7 @@
   </style>
 </head>
 <body>
-  <h1>rinka read_storage C3/C4 検証</h1>
+  <h1>rinka read_storage C3/C4/C5 検証</h1>
   <p>
     このディレクトリで <code>python3 -m http.server 8000</code> を起動し、
     <code>http://127.0.0.1:8000/storage.html</code> を開く。file: では検証しない。
@@ -18,16 +18,22 @@
   <p>
     localStorage と sessionStorage には同じキー <code>rinka-ft-storage</code> で別の値を保存する。
     cookie には <code>rinka-ft-cookie=cookie%20secret==</code> と空値の <code>rinka-ft-empty=</code> を保存する。
+    IndexedDB にはDB <code>rinka-ft-idb</code>・store <code>records</code>を作り、
+    <code>rinka-ft-object-idb</code>と空文字列の <code>rinka-ft-empty-idb</code>を保存する。
     実在のtokenや個人情報は使わない。
   </p>
   <button id="setup" type="button">local/session/cookie の検証値を設定</button>
-  <button id="clear" type="button">検証値を削除</button>
+  <button id="clear" type="button">local/session/cookie の検証値を削除</button>
+  <button id="setup-idb" type="button">IndexedDB の検証値を設定</button>
+  <button id="delete-idb" type="button">IndexedDB の検証DBを削除</button>
+  <button id="check-idb" type="button">IndexedDB の検証値を表示</button>
   <output id="status" aria-live="polite"></output>
   <h2>Firefox観察の順序</h2>
   <ol>
-    <li>rinka Options の localStorage・sessionStorage・cookie をすべて OFF にする。</li>
+    <li>rinka Options の localStorage・sessionStorage・cookie・IndexedDB をすべて OFF にする。</li>
     <li>上のボタンで検証値を設定し、このタブの tabId を <code>tools/field-test.sh</code> へ伝える。</li>
     <li>C3の案内に従って local/session を切り替え、C4の案内では cookie だけを ON にする。</li>
+    <li>C5の案内では IndexedDB だけを ON にし、<code>check-idb</code> で設定値を確認する。</li>
   </ol>
   <p>sessionStorage はこのタブのtabセッションに固有。cookie はdocument.cookieで読める検証値だけで、HttpOnly cookieは対象外。</p>
   <script>
@@ -35,12 +41,62 @@
     const KEY = "rinka-ft-storage";
     const COOKIE_KEY = "rinka-ft-cookie";
     const EMPTY_KEY = "rinka-ft-empty";
+    const IDB_NAME = "rinka-ft-idb";
+    const IDB_STORE = "records";
+    const IDB_OBJECT_KEY = "rinka-ft-object-idb";
+    const IDB_EMPTY_KEY = "rinka-ft-empty-idb";
     const status = document.getElementById("status");
+
+    const readIdbKey = (db, key) => new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, "readonly");
+      const request = tx.objectStore(IDB_STORE).openCursor(key);
+      request.onsuccess = () => {
+        const cursor = request.result;
+        resolve(cursor ? { exists: true, value: cursor.value } : { exists: false, value: null });
+      };
+      request.onerror = () => reject(request.error);
+    });
+
+    const showIdb = async () => {
+      try {
+        if (typeof indexedDB.databases !== "function") {
+          status.textContent += "\nIndexedDB: databases()非対応";
+          return;
+        }
+        const infos = await indexedDB.databases();
+        if (!infos.some((info) => info.name === IDB_NAME)) {
+          status.textContent += "\nIndexedDB: 検証DBなし";
+          return;
+        }
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(IDB_NAME);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        try {
+          if (!db.objectStoreNames.contains(IDB_STORE)) {
+            status.textContent += "\nIndexedDB: 検証storeなし";
+            return;
+          }
+          const object = await readIdbKey(db, IDB_OBJECT_KEY);
+          const empty = await readIdbKey(db, IDB_EMPTY_KEY);
+          status.textContent += "\nIndexedDB object: " + JSON.stringify(object) +
+            "\nIndexedDB empty: " + JSON.stringify(empty);
+        } finally {
+          db.close();
+        }
+      } catch (error) {
+        status.textContent += "\nIndexedDB: " + String(error);
+      }
+    };
+
     const show = () => {
       status.textContent = "localStorage: " + String(localStorage.getItem(KEY)) +
         "\nsessionStorage: " + String(sessionStorage.getItem(KEY)) +
         "\ndocument.cookie: " + document.cookie;
+      void showIdb();
     };
+
     document.getElementById("setup").addEventListener("click", () => {
       localStorage.setItem(KEY, "local-secret");
       sessionStorage.setItem(KEY, "session-secret");
@@ -55,6 +111,34 @@
       document.cookie = EMPTY_KEY + "=; Max-Age=0; path=/; SameSite=Lax";
       show();
     });
+    document.getElementById("setup-idb").addEventListener("click", () => {
+      const request = indexedDB.open(IDB_NAME, 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+      };
+      request.onerror = () => { status.textContent = "IndexedDB setup: " + String(request.error); };
+      request.onsuccess = () => {
+        const db = request.result;
+        try {
+          const tx = db.transaction(IDB_STORE, "readwrite");
+          tx.objectStore(IDB_STORE).put({ message: "idb-secret", nested: { ok: true } }, IDB_OBJECT_KEY);
+          tx.objectStore(IDB_STORE).put("", IDB_EMPTY_KEY);
+          tx.oncomplete = () => { db.close(); show(); };
+          tx.onerror = () => { db.close(); status.textContent = "IndexedDB setup: " + String(tx.error); };
+        } catch (error) {
+          db.close();
+          status.textContent = "IndexedDB setup: " + String(error);
+        }
+      };
+    });
+    // 利用者が明示で押すテストsetupの後片付けだけ。production codeにはdeleteDatabaseを入れない。
+    document.getElementById("delete-idb").addEventListener("click", () => {
+      const request = indexedDB.deleteDatabase(IDB_NAME);
+      request.onsuccess = () => show();
+      request.onerror = () => { status.textContent = "IndexedDB delete: " + String(request.error); };
+    });
+    document.getElementById("check-idb").addEventListener("click", show);
     show();
   </script>
 </body>

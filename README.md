@@ -10,7 +10,7 @@ Firefox を [Vibe Work](https://vibe.mistral.ai) の Custom MCP Connector に繋
 - **書き込みは3層ガード**（fail-closed。下記「書込みのガード」）
 - **privateウィンドウは機械的不可視**: `incognito: "not_allowed"`
 - **履歴はhistory APIのみ**: 生の `places.sqlite` には触らない
-- **監査ログに本文なし**: 引数と書込み系の実行前URLのみ。fill値は長さのみ。`fetch_url` のヘッダー値（Bearer等）も名前とバイト長のみ、`read_storage` の値もキー名のみで記録されない
+- **監査ログに本文なし**: 引数と書込み系の実行前URLのみ。fill値は長さのみ。`fetch_url` のヘッダー値（Bearer等）も名前とバイト長のみ、`read_storage` の値も記録せずキー名・areaとIndexedDBのdatabase/storeのみ
 
 ## 仕組み
 
@@ -42,7 +42,7 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 | `wait_tab` | タブが条件を満たすまで待つ（urlContains/textContainsの先着。タイムアウトはmatched=nullでエラーにしない） | 500ms間隔・既定5秒・上限10秒 |
 | `fetch_url` | 指定URLを拡張fetchでGET/HEAD取得（cookie込み・CORS免除。送り先はrinkaがopen_tabで開いたタブと同一origin限定・対象外は拒否。`Authorization`はB2の同意まで既定拒否。値は監査に残らない。HTTP 401/403等はエラーでなく本文付きで返る） | headers 10件・本文100k字スライス後64KB |
 | `fetch_page` | 指定タブのページ本人のfetchで同一originのURLをGET/HEAD取得（C2。`credentials:"include"`・`redirect:"error"`固定。CORS/CSP/cookie規則を迂回せず、拡張fetchへのfallbackなし。`authenticationInfo`の同意まで既定拒否。任意header・userinfo・POSTは拒否） | 本文100k字スライス後64KB |
-| `read_storage` | 指定タブのlocalStorage/sessionStorage/document.cookieから1つの値を読み取り（C3/C4。`area:"local"|"session"|"cookie"`、省略時local。area別既定OFF同意。cookieはMAIN worldの`document.cookie`だけを解析し、HttpOnly・cookies API・一覧・書込み・fetch fallback不可。値は監査に残らずtabId/key/areaのみ記録） | key 1〜200字（cookieはASCII token）・値100k字スライス後64KB |
+| `read_storage` | 指定タブのlocalStorage/sessionStorage/document.cookie/IndexedDBから1つの値を読み取り（C3/C4/C5。`area:"local"|"session"|"cookie"|"indexeddb"`、省略時local。area別既定OFF同意。cookieはMAIN worldの`document.cookie`だけを解析し、IndexedDBはdatabase/store指定・readonly・直接`openCursor(key)`だけを使う。一覧・書込み・fetch fallback不可。値は監査に残らずtabId/key/areaとIndexedDBのdatabase/storeのみ記録） | key・database・storeは各1〜200字（cookieのkeyはASCII token）・値100k字スライス後64KB |
 
 ### 書き込み（WRITE状態のみ・即時実行）
 
@@ -107,7 +107,7 @@ C2の `fetch_page` はこれと別経路で、対象タブのページ本人（p
 - `fetch_url` の自開タブ記録（openedTabs）はアドオンの再読込で消える（fail-closed。`open_tab` から開き直せば復帰）
 - `fetch_url` はGET/HEADのみ。POST/PUT等の変更系検査は対象外
 - `fetch_page` はページのCORS/CSP/cookie規則に従うため、同一originでも応答を読めないことがある。redirectは拒否され、HEADは本文を読まない
-- `read_storage` はlocalStorage/sessionStorageと`document.cookie`の指定1件のみで、IndexedDBは対象外。cookieはHttpOnlyとcookies APIを使わず、名前は大文字小文字を区別して完全一致させる。値のpercent encodingと追加の`=`はdecodeせず保持し、空値は存在として返す。同名の重複と指定nameに`=`がない要素はfail-closedで拒否する。キーの一覧も出ない（キー名を知っている前提）。JSON/PDFビューア等のscripting拒否タブではfetchフォールバック無しで失敗する（honest error）
+- `read_storage` はlocalStorage/sessionStorage・`document.cookie`・IndexedDBの指定1件のみ。cookieはHttpOnlyとcookies APIを使わず、名前は大文字小文字を区別して完全一致させる。値のpercent encodingと追加の`=`はdecodeせず保持し、空値は存在として返す。同名の重複と指定nameに`=`がない要素はfail-closedで拒否する。IndexedDBは`indexedDB.databases()`の完全一致で既存DBを確認し、version指定なしでopen、readonly transactionの直接`openCursor(key)`だけを読む。存在しないDBはopenせず`exists:false`、存在しないstoreと`databases()`非対応はhonest error、意図しないupgradeはabortして、開いたDBは全経路でcloseする。文字列はraw、他の値はJSON文字列で返し、保存値の`undefined`は拒否する。キー・レコード・storeの一覧とcursor継続は出ない。JSON/PDFビューア等のscripting拒否タブではfetchフォールバック無しで失敗する（honest error）
 - `run_macro` の応答サイズに上限は無い。`screenshot` を含むステップを多数並べると応答が巨大になる（1枚が既定4MBまで。撮影は通常 単体工具で呼ぶ）。`read_tab` もステップ数 × 64KBまで積み上がる
 - `run_macro` は1リクエスト内で完走する。funnel経由の潜時（1呼び5〜15秒）がステップ数に効くため、大きいマクロはクライアント側の応答タイムアウトに掛かり得る（実行自体は済んでおり監査に記録が残る。届かないのは部分レポートの側）
 
@@ -132,9 +132,9 @@ addon と native host の間で、利用者向け `message` と診断用 `rawCau
 
 分類の優先順位は loading → viewer → permission → fetch。JSON viewer と権限不足が同じ生文言を返す実測があるため、viewer 判定には `permissions.contains` も併用し、URL 末尾だけでは判定しない。権限案内は `HOST_PERMISSION_DENIED` だけに出す。MCP は従来の `content[0].text` と `isError: true` を保ち、構造化エラーのときだけ `structuredContent.error` に `{code, message, rawCause}` を追加する。従来の文字列エラーには追加しない。
 
-## Optional data collection consent（B2/C3/C4）
+## Optional data collection consent（B2/C3/C4/C5）
 
-`page_fill`と`fetch_url`の`Authorization` header・sudo hostの`page_fill`・`fetch_page`はB2のoptional同意まで既定OFF、Firefoxのpermission状態が正本である。C3/C4の`read_storage`は`area:"local"|"session"|"cookie"`（省略時`local`）へ分け、Options pageの5 checkboxのうち3つが`browser.storage.local`の`rinkaStorageArea.local` / `rinkaStorageArea.session` / `rinkaStorageArea.cookie`を独立した既定OFF booleanで保存する。hostはbackend・監査の前、addonはMAIN world実行の直前にarea別同意を再検査し、切断時はaddon側の同意stateを清す。macroの`dryRun`は同意不要、実stepは必要。監査はtabId・key・areaだけで値を記録しない。C4でもmanifestとcookies permissionはC3から変更せず、IndexedDBにはtoggleを先行追加しない。詳細は[JA](docs/PRIVACY.ja.md) / [EN](docs/PRIVACY.en.md)を参照。
+`page_fill`と`fetch_url`の`Authorization` header・sudo hostの`page_fill`・`fetch_page`はB2のoptional同意まで既定OFF、Firefoxのpermission状態が正本である。C3/C4/C5の`read_storage`は`area:"local"|"session"|"cookie"|"indexeddb"`（省略時`local`）へ分け、Options pageの6 checkboxのうち4つが`browser.storage.local`の`rinkaStorageArea.local` / `rinkaStorageArea.session` / `rinkaStorageArea.cookie` / `rinkaStorageArea.indexeddb`を独立した既定OFF booleanで保存する。`indexeddb`だけ`database`と`store`を必須とし、他areaではこれらの引数を明示`undefined`を含めて拒否する。hostはbackend・監査の前、addonはMAIN world実行の直前にarea別同意を再検査し、切断時はaddon側の同意stateを清す。macroの`dryRun`は同意不要、実stepは必要。監査はtabId・key・areaとIndexedDBのdatabase/storeだけで値を記録しない。C5でもmanifestとpermissionsはC4から変更しない。詳細は[JA](docs/PRIVACY.ja.md) / [EN](docs/PRIVACY.en.md)を参照。
 
 ## セキュリティ設計（8箇条）
 
@@ -276,8 +276,8 @@ L1〜L4が緑で繋がらない場合、第一容疑は **L5（Vibe Work側の�
 
 ```sh
 node --experimental-strip-types --no-warnings test/run-tests.ts      # 既存110テスト（node:test / node:assert）
-node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別36テスト（A1・B2・C1 page_key・C2 fetch_page・C3/C4 read_storage）
-node --experimental-strip-types --no-warnings test/distribution-tests.ts  # B0/B1/B2/C4 privacy・Firefox 140・PNG・XPIの13テスト
+node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別41テスト（A1・B2・C1 page_key・C2 fetch_page・C3/C4/C5 read_storage）
+node --experimental-strip-types --no-warnings test/distribution-tests.ts  # B0/B1/B2/C4/C5 privacy・Firefox 140・PNG・XPIの14テスト
 node --experimental-strip-types --no-warnings tools/build-icons.ts         # store用PNG生成（commitしない）
 bash tools/ts-style-check.sh                                         # 構文規約のgrep機械検査。exit 0 = 規約どおり
 ```

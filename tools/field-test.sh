@@ -516,9 +516,10 @@ else
   echo "  [manual] 権限取消し: about:addonsで権限を外し、RINKA_FT_PERMISSION_TAB_ID=<tabId> を指定して HOST_PERMISSION_DENIED を確認"
 fi
 
-# ---- 12m. C3/C4: local/sessionStorage・document.cookie・area別同意（対話） ----
+# ---- 12m. C3/C4/C5: local/sessionStorage・document.cookie・IndexedDB・area別同意（対話） ----
 . "$(dirname "${BASH_SOURCE[0]}")/field-test-c3.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/field-test-c4.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/field-test-c5.sh"
 
 # ---- 13. OFF＝プロセス消失（家規1・対話） ----
 echo ""

@@ -439,3 +439,4 @@ await import("./c1-feature-tests.ts");
 await import("./c2-feature-tests.ts");
 await import("./c3-feature-tests.ts");
 await import("./c4-feature-tests.ts");
+await import("./c5-feature-tests.ts");
