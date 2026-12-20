@@ -54,7 +54,7 @@
 import { requireCapability, requireStorageArea } from "./capabilities.ts";
 import { addMacro, deleteMacro, listMacros, loadMacro, showMacro, validateMacroName } from "./macros.ts";
 import { isFillFieldResult, isMacroStep, isPageKey, isRecord, isTabInfo, PAGE_KEYS } from "./types.ts";
-import type { Backend, BackendMode, MacroExpect, MacroResponseTruncation, MacroStep, PageKey, StorageArea } from "./types.ts";
+import type { AddonPage, Backend, BackendMode, MacroExpect, MacroResponseTruncation, MacroStep, PageKey, PageRequest, StorageArea } from "./types.ts";
 import type { Config } from "./config.ts";
 import type { Audit } from "./audit.ts";
 
@@ -89,6 +89,12 @@ const MACRO_WRITE_NOTE =
   UNTRUSTED_NOTE;
 const MACRO_ADMIN_GUIDE =
   "macro_add/macro_deleteにはWRITE状態に加えてlocal administration guardが必要です。localでRINKA_MACRO_ADMIN=1を設定してhostを起動し直してください";
+const PAGE_INPUT_PROPERTIES = {
+  offset: { type: "integer", minimum: 0, description: "読み始め位置（Unicode code point・0以上）" },
+  limit: { type: "integer", minimum: 1, description: "1 pageの最大code point数（既定RINKA_SLICE_CHARS・それ以下）" },
+};
+const PAGE_NOTE =
+  " offset/limitはUnicode code point単位のresponse pagingです。明示指定または超過時だけtruncated/nextOffsetを返し、RINKA_READ_MAX_BYTESを最終byte防衛として再計算します。実行・副作用・外側MCP envelopeの上限ではありません。";
 
 export const TOOLS: ToolDef[] = [
   {
@@ -102,10 +108,10 @@ export const TOOLS: ToolDef[] = [
       "指定タブの本文を innerText で読み取ります（1回全文・上限あり）。SPA対応。" +
       "scriptingが拒否されたタブ（JSON/PDFビューア等）では、そのタブのURLを拡張fetch（cookie込み）で取得し、" +
       "本文先頭に[fetch経由]の印を付けて返します（仕様会議第4回）。" +
-      UNTRUSTED_NOTE,
+      PAGE_NOTE + UNTRUSTED_NOTE,
     inputSchema: {
       type: "object",
-      properties: { tabId: { type: "integer", description: "list_tabs で得た tabId" } },
+      properties: { ...PAGE_INPUT_PROPERTIES, tabId: { type: "integer", description: "list_tabs で得た tabId" } },
       required: ["tabId"],
     },
   },
@@ -191,10 +197,11 @@ export const TOOLS: ToolDef[] = [
       "headers で Authorization 等を渡せますが、authenticationInfo のoptional同意が既定OFFで、Firefoxのrinkaオプションで許可するまで拒否します。値は監査ログに残りません（名前と長さのみ）。" +
       "HTTPエラーstatus（401/403等）はエラーにせず本文付きで返ります。ネットワーク失敗のみエラー。" +
       "読み取りなのでREAD/WRITE両状態で可。" +
-      UNTRUSTED_NOTE,
+      PAGE_NOTE + UNTRUSTED_NOTE,
     inputSchema: {
       type: "object",
       properties: {
+        ...PAGE_INPUT_PROPERTIES,
         url: { type: "string", description: "取得するURL（http:// または https://・2048字上限）" },
         method: { type: "string", enum: ["GET", "HEAD"], description: "HTTPメソッド（既定GET）" },
         headers: {
@@ -222,10 +229,11 @@ export const TOOLS: ToolDef[] = [
       "拡張fetchへのfallback・任意header・credential/redirect上書きはなく、http(s)の絶対URLでuserinfoは拒否します。" +
       "authenticationInfo のoptional同意が既定OFFで、Firefoxのrinkaオプションで許可するまでbackend呼出し前に拒否します。" +
       "HTTPエラーstatusも応答として返します。本文とcookie値は監査ログに記録しません（tabId・要求URL・methodのみ）。" +
-      UNTRUSTED_NOTE,
+      PAGE_NOTE + UNTRUSTED_NOTE,
     inputSchema: {
       type: "object",
       properties: {
+        ...PAGE_INPUT_PROPERTIES,
         tabId: { type: "integer", description: "list_tabs で得た tabId" },
         url: { type: "string", description: "対象タブと同一originの絶対http(s) URL（2048字上限・userinfo不可）" },
         method: { type: "string", enum: ["GET", "HEAD"], description: "HTTPメソッド（既定GET）" },
@@ -239,10 +247,11 @@ export const TOOLS: ToolDef[] = [
     name: "read_storage",
     description:
       "指定タブの localStorage・sessionStorage・document.cookie・IndexedDB から1つの値を読み取ります（C3/C4/C5・READ/WRITE両状態で可）。area は local／session／cookie／indexeddb で、省略時は local です。cookie はMAIN worldのdocument.cookieだけを解析し、HttpOnlyとcookies APIは読みません。indexeddb はdatabaseとstoreを必須とし、version指定なしopen・readonly transaction・直接openCursor(key)だけで、一覧・cursor継続・書込み/削除をしません。area ごとの同意が既定OFFで、rinkaオプションで選択areaを許可するまでbackend呼出し前に拒否します。キーの一覧と書込みはなく、scripting拒否タブではfetchフォールバックもしません。値は監査ログに残さず、tabId・キー名・areaとindexeddbのdatabase/storeだけを記録します。JWT等の機微値が入っていることもあるので取り扱いに注意。" +
-      UNTRUSTED_NOTE,
+      PAGE_NOTE + UNTRUSTED_NOTE,
     inputSchema: {
       type: "object",
       properties: {
+        ...PAGE_INPUT_PROPERTIES,
         tabId: { type: "integer", description: "list_tabs で得た tabId" },
         key: { type: "string", description: "読み取るキー名（1〜200字。cookieはASCII token）" },
         area: { type: "string", enum: ["local", "session", "cookie", "indexeddb"], description: "読み取りarea（既定local）" },
@@ -536,6 +545,29 @@ const truncateBytes = (s: string, maxBytes: number): string => {
   return b.length <= maxBytes ? s : b.subarray(0, maxBytes).toString("utf8").replace(/\uFFFD$/, "");
 };
 
+/** C11: code-point windowの切り出し。addonがpage metadataを返した場合はwindow済みのtextとtotalをそのまま正本とし、
+ *  metadataなし（旧addon/mock）の場合はhostがfull textからwindowを切り出す（後方互換fallback）。 */
+const pageWindowText = (text: string, addonPage: AddonPage | undefined, page: PageRequest): { windowText: string; total: number; start: number } => {
+  if (addonPage !== undefined) {
+    return { windowText: text, total: addonPage.total, start: Math.min(addonPage.offset, addonPage.total) };
+  }
+  const chars = Array.from(text);
+  const total = chars.length;
+  const start = Math.min(page.offset, total);
+  const remaining = page.offset < total ? total - page.offset : 0;
+  const length = Math.min(page.limit, remaining);
+  return { windowText: chars.slice(start, start + length).join(""), total, start };
+};
+
+/** C11: RINKA_READ_MAX_BYTESで切った後の「実際に返すcode point数」からtruncated/nextOffsetを再計算する。
+ *  明示pagingまたは超過時だけmetadataを付け、通常の非超過応答は旧shapeのままにする。 */
+const pageMetadata = (paged: { total: number; start: number }, returnedText: string, page: PageRequest): { truncated?: boolean; nextOffset?: number | null } => {
+  const returned = Array.from(returnedText).length;
+  const truncated = paged.start + returned < paged.total;
+  const nextOffset = truncated ? paged.start + returned : null;
+  return page.explicit || truncated ? { truncated, nextOffset } : {};
+};
+
 /** ページ本文を信頼できないデータとして包む（家規7）。本文中に包装の閉じタグと同じ文言が
  *  含まれていても包装から脱出させない（仕様会議第3回・2026-11-28採決の案Bエスケープ）。 */
 export const wrapUntrusted = (text: string): string => {
@@ -677,16 +709,16 @@ const requireFetchHeaders = (raw: unknown): { name: string; value: string }[] =>
 
 export type ValidatedTool =
   | { tool: "list_tabs" }
-  | { tool: "read_tab"; tabId: number }
+  | { tool: "read_tab"; tabId: number; page: PageRequest }
   | { tool: "screenshot"; tabId: number }
   | { tool: "search_history"; query: string; limit: number }
   | { tool: "select_options"; tabId: number; selector: string }
   | { tool: "page_probe"; tabId: number; selector: string; limit: number }
   | { tool: "table_read"; tabId: number; selector: string; limit: number }
   | { tool: "wait_tab"; tabId: number; urlContains: string | null; textContains: string | null; timeoutSec: number }
-  | { tool: "fetch_url"; url: string; method: "GET" | "HEAD"; headers: { name: string; value: string }[] }
-  | { tool: "fetch_page"; tabId: number; url: string; method: "GET" | "HEAD" }
-  | { tool: "read_storage"; tabId: number; key: string; area: StorageArea; database?: string; store?: string }
+  | { tool: "fetch_url"; url: string; method: "GET" | "HEAD"; headers: { name: string; value: string }[]; page: PageRequest }
+  | { tool: "fetch_page"; tabId: number; url: string; method: "GET" | "HEAD"; page: PageRequest }
+  | { tool: "read_storage"; tabId: number; key: string; area: StorageArea; database?: string; store?: string; page: PageRequest }
   | { tool: "macro_list" }
   | { tool: "macro_show"; name: string }
   | { tool: "macro_add"; name: string; steps: unknown }
@@ -705,6 +737,21 @@ export type ValidatedTool =
 
 const COOKIE_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,200}$/;
 
+// C11: offset/limit は Unicode コードポイント単位。limit 省略時は config.sliceChars。
+const requirePageRequest = (args: Record<string, unknown>, config: Config): PageRequest => {
+  const offsetArg = args.offset;
+  const offset = offsetArg === undefined ? 0 : offsetArg;
+  if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) {
+    throw new Error("offset は0以上の安全な整数で指定してください");
+  }
+  const limitArg = args.limit;
+  const limit = limitArg === undefined ? config.sliceChars : limitArg;
+  if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > config.sliceChars) {
+    throw new Error(`limit は1〜${config.sliceChars}の整数で指定してください`);
+  }
+  return { offset, limit, explicit: offsetArg !== undefined || limitArg !== undefined };
+};
+
 export const validateToolArgs = (name: string, rawArgs: unknown, config: Config): ValidatedTool => {
   const args = isRecord(rawArgs) ? rawArgs : {};
 
@@ -713,7 +760,7 @@ export const validateToolArgs = (name: string, rawArgs: unknown, config: Config)
   }
 
   if (name === "read_tab") {
-    return { tool: "read_tab", tabId: requireTabId(args) };
+    return { tool: "read_tab", tabId: requireTabId(args), page: requirePageRequest(args, config) };
   }
 
   if (name === "screenshot") {
@@ -798,11 +845,11 @@ export const validateToolArgs = (name: string, rawArgs: unknown, config: Config)
     if (methodArg !== "GET" && methodArg !== "HEAD") {
       throw new Error('method は "GET" または "HEAD" で指定してください');
     }
-    return { tool: "fetch_url", url, method: methodArg, headers: requireFetchHeaders(args.headers) };
+    return { tool: "fetch_url", url, method: methodArg, headers: requireFetchHeaders(args.headers), page: requirePageRequest(args, config) };
   }
 
   if (name === "fetch_page") {
-    const allowed = new Set(["tabId", "url", "method"]);
+    const allowed = new Set(["tabId", "url", "method", "offset", "limit"]);
     for (const key of Object.keys(args)) {
       if (!allowed.has(key)) throw new Error(`fetch_page: headers・credential/redirect上書き・関数・未知の引数は受付けません: ${key}`);
     }
@@ -812,11 +859,11 @@ export const validateToolArgs = (name: string, rawArgs: unknown, config: Config)
     if (methodArg !== "GET" && methodArg !== "HEAD") {
       throw new Error('fetch_page: method は "GET" または "HEAD" で指定してください');
     }
-    return { tool: "fetch_page", tabId, url, method: methodArg };
+    return { tool: "fetch_page", tabId, url, method: methodArg, page: requirePageRequest(args, config) };
   }
 
   if (name === "read_storage") {
-    const allowed = new Set(["tabId", "key", "area", "database", "store"]);
+    const allowed = new Set(["tabId", "key", "area", "database", "store", "offset", "limit"]);
     for (const key of Object.keys(args)) {
       if (!allowed.has(key)) throw new Error(`read_storage: 未知の引数は受付けません: ${key}`);
     }
@@ -832,6 +879,7 @@ export const validateToolArgs = (name: string, rawArgs: unknown, config: Config)
     if (area === "cookie" && !COOKIE_NAME.test(key)) {
       throw new Error("read_storage: cookie の key は1〜200字のASCII tokenで指定してください");
     }
+    const page = requirePageRequest(args, config);
     const hasDatabase = Object.prototype.hasOwnProperty.call(args, "database");
     const hasStore = Object.prototype.hasOwnProperty.call(args, "store");
     if (area === "indexeddb") {
@@ -841,12 +889,12 @@ export const validateToolArgs = (name: string, rawArgs: unknown, config: Config)
           typeof store !== "string" || store.length === 0 || store.length > 200) {
         throw new Error("read_storage: indexeddb の database と store は1〜200字の文字列で必須です");
       }
-      return { tool: "read_storage", tabId, key, area, database, store };
+      return { tool: "read_storage", tabId, key, area, database, store, page };
     }
     if (hasDatabase || hasStore) {
       throw new Error("read_storage: database と store は indexeddb だけに指定できます");
     }
-    return { tool: "read_storage", tabId, key, area };
+    return { tool: "read_storage", tabId, key, area, page };
   }
 
   if (name === "macro_list") {
@@ -973,11 +1021,16 @@ const execTool = async (v: ValidatedTool, deps: ToolDeps): Promise<Record<string
 
   if (v.tool === "read_tab") {
     deps.audit.record("read_tab", { tabId: v.tabId });
-    const r = await deps.backend.readTab(v.tabId);
+    const r = await deps.backend.readTab(v.tabId, v.page);
     // 仕様会議第4回・会議決定1: scripting拒否時のfetchフォールバック経由の印（無印=scripting）
     const prefix = r.via === "fetch" ? "[fetch経由: scriptingが拒否されたため拡張fetchで取得]\n" : "";
-    // バイト上限の唯一の強制点（ページ内では固定100k字スライスの安全網のみ）
-    return { tab: r.tab, content: wrapUntrusted(truncateBytes(prefix + r.text, deps.config.readMaxBytes)) };
+    // C11: code-point windowへ切り、バイト上限（印の分を除く）の唯一の強制点で最終防衛する
+    const paged = pageWindowText(r.text, r.page, v.page);
+    const budget = Math.max(0, deps.config.readMaxBytes - Buffer.byteLength(prefix, "utf8"));
+    const text = truncateBytes(paged.windowText, budget);
+    // 印自体が上限を超える縮退した設定でも、旧経路と同じく全体をバイト上限内に収める
+    const content = truncateBytes(prefix + text, deps.config.readMaxBytes);
+    return { tab: r.tab, content: wrapUntrusted(content), ...pageMetadata(paged, text, v.page) };
   }
 
   if (v.tool === "screenshot") {
@@ -1038,15 +1091,19 @@ const execTool = async (v: ValidatedTool, deps: ToolDeps): Promise<Record<string
   if (v.tool === "fetch_url") {
     // 監査: 家規5のfetch_url版。ヘッダー値（Bearer等）は絶対に書かない（名前とバイト長のみ）
     deps.audit.record("fetch_url", { url: v.url, method: v.method, headerNames: v.headers.map((h) => h.name), headerValueLengths: v.headers.map((h) => Buffer.byteLength(h.value, "utf8")) });
-    const r = await deps.backend.fetchUrl(v.url, v.method, v.headers);
+    const r = await deps.backend.fetchUrl(v.url, v.method, v.headers, v.page);
     // 応答本文はページ由来と同じく信頼しないデータ（wrapUntrusted）。バイト上限の唯一の強制点
-    return { url: v.url, status: r.status, ok: r.ok, contentType: r.contentType, body: wrapUntrusted(truncateBytes(r.body, deps.config.readMaxBytes)) };
+    const paged = pageWindowText(r.body, r.page, v.page);
+    const body = truncateBytes(paged.windowText, deps.config.readMaxBytes);
+    return { url: v.url, status: r.status, ok: r.ok, contentType: r.contentType, body: wrapUntrusted(body), ...pageMetadata(paged, body, v.page) };
   }
 
   if (v.tool === "fetch_page") {
     // C2: 同意検査はcallToolがbackend/監査より前で行う。本文・cookie値は監査へ渡さない。
     deps.audit.record("fetch_page", { tabId: v.tabId, url: v.url, method: v.method });
-    const r = await deps.backend.fetchPage(v.tabId, v.url, v.method);
+    const r = await deps.backend.fetchPage(v.tabId, v.url, v.method, v.page);
+    const paged = pageWindowText(r.body, r.page, v.page);
+    const body = truncateBytes(paged.windowText, deps.config.readMaxBytes);
     return {
       tab: r.tab,
       url: r.url,
@@ -1055,7 +1112,8 @@ const execTool = async (v: ValidatedTool, deps: ToolDeps): Promise<Record<string
       status: r.status,
       ok: r.ok,
       contentType: r.contentType,
-      body: wrapUntrusted(truncateBytes(r.body, deps.config.readMaxBytes)),
+      body: wrapUntrusted(body),
+      ...pageMetadata(paged, body, v.page),
     };
   }
 
@@ -1067,14 +1125,20 @@ const execTool = async (v: ValidatedTool, deps: ToolDeps): Promise<Record<string
       area: v.area,
       ...(v.area === "indexeddb" ? { database: v.database, store: v.store } : {}),
     });
-    const r = await deps.backend.readStorage(v.tabId, v.key, v.area, v.database, v.store);
+    const r = await deps.backend.readStorage(v.tabId, v.key, v.area, v.database, v.store, v.page);
     // 値はページ由来と同じくuntrustedデータ（wrapUntrusted）。バイト上限の唯一の強制点。exists=falseならvalueはnull
+    const paged = pageWindowText(r.value ?? "", r.page, v.page);
+    const value = truncateBytes(paged.windowText, deps.config.readMaxBytes);
+    // truncatedは旧shapeとの互換のため常に残し、nextOffsetは明示pagingまたは超過時だけ付ける
+    const metadata = pageMetadata(paged, value, v.page);
+    const pagingTruncated = metadata.truncated === true;
     return {
       tab: r.tab,
       key: v.key,
       exists: r.exists,
-      truncated: r.truncated,
-      value: r.exists ? wrapUntrusted(truncateBytes(r.value ?? "", deps.config.readMaxBytes)) : null,
+      truncated: r.truncated || pagingTruncated,
+      ...(v.page.explicit || pagingTruncated ? { nextOffset: metadata.nextOffset ?? null } : {}),
+      value: r.exists ? wrapUntrusted(value) : null,
     };
   }
 

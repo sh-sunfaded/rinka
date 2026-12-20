@@ -63,6 +63,7 @@ const testConfig = (): Config => ({
   sudoFillUrls: [],
   fillMaxBytes: 4096,
   macroBudgetSec: 300,
+  sliceChars: 100000,
   macroMaxResponseBytes: null,
 });
 
@@ -448,3 +449,4 @@ await import("./c7-feature-tests.ts");
 await import("./c8-feature-tests.ts");
 await import("./c9-feature-tests.ts");
 await import("./c10-feature-tests.ts");
+await import("./c11-feature-tests.ts");

@@ -2,7 +2,7 @@
 
 This document maps what the Firefox extension, native host, MCP responses, local files, and external connection paths read, where they send it, and where it remains.
 
-The scope is the **current v0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5/C6/C7/C8/C9/C10 implementation**. Do not confuse the sections labeled "Current implementation" and "Planned (not implemented)". A planned feature does not mean that rinka currently collects that data.
+The scope is the **current v0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5/C6/C7/C8/C9/C10/C11 implementation**. Do not confuse the sections labeled "Current implementation" and "Planned (not implemented)". A planned feature does not mean that rinka currently collects that data.
 
 Japanese: [PRIVACY.ja.md](PRIVACY.ja.md)
 
@@ -58,6 +58,10 @@ C10 `navigate_tab`, `reload_tab`, `go_back`, `go_forward`, `page_click`, `page_f
 
 C10 expectation values can contain option text and URLs, so they remain in inline steps and saved-macro local plaintext. The acceptance audit still records only name, step count, and dryRun, not expectation values, option text, `tabAfter`, or `navigation`. Existing per-tool audits keep their previous pre-execution URL and argument summaries. C10 adds no new data category or manifest permission.
 
+C11 `offset`/`limit` paginate the response body of `read_tab`, `fetch_url`, `fetch_page`, and `read_storage` in Unicode code point units. `RINKA_SLICE_CHARS` is the default and the cap of one page: default 100000, allowed range 1 to 1000000. `limit` defaults to `RINKA_SLICE_CHARS` and must be an integer between 1 and that value; `offset` must be a nonnegative safe integer. `truncated` and `nextOffset` are returned only for explicit paging or overflow, and ordinary non-overflow responses keep their existing shape. `read_storage` always keeps `truncated` for compatibility. The addon `page` metadata (offset, total, truncated, nextOffset) is checked fail-closed by the host against the request and the window length; only responses without metadata from older addons are sliced on the host side.
+
+`RINKA_READ_MAX_BYTES` remains the final byte defense, and `truncated`/`nextOffset` are recomputed from the code points actually returned after the UTF-8 cut. Paging is not execution cancellation, a memory/CPU cap, or a rollback of side effects, and the outer MCP envelope is not capped. The acceptance audit keeps the existing argument summary and does not additionally record `offset`, `limit`, or the body. `run_macro` dryRun also statically validates paging arguments, while its acceptance audit remains name, step count, and dryRun only.
+
 ### Flows outside the browser
 
 1. The Firefox extension passes requested tab data, page data, and operation results to the native host.
@@ -67,7 +71,7 @@ C10 expectation values can contain option text and URLs, so they remain in inlin
 
 ### Audit log boundary
 
-The default audit log is `~/.config/rinka/audit.jsonl`. The design does not record page text collected by a tool, screenshots, storage values, `document.cookie` values, IndexedDB values, `page_fill` values, fetch header values, or `fetch_page` response bodies and cookie values. C7 macro management also excludes step bodies and fill/header values, keeping only names and step counts. C8 `run_macro` acceptance audit likewise records only the saved name, step count, and dryRun, not saved step bodies or original fill/header values. C10 also adds no expectation values, option text, `tabAfter`, or `navigation` to the acceptance audit. Local administration entries have no browser pre-execution URL.
+The default audit log is `~/.config/rinka/audit.jsonl`. The design does not record page text collected by a tool, screenshots, storage values, `document.cookie` values, IndexedDB values, `page_fill` values, fetch header values, or `fetch_page` response bodies and cookie values. C7 macro management also excludes step bodies and fill/header values, keeping only names and step counts. C8 `run_macro` acceptance audit likewise records only the saved name, step count, and dryRun, not saved step bodies or original fill/header values. C10 also adds no expectation values, option text, `tabAfter`, or `navigation` to the acceptance audit. C11 likewise adds no `offset` or `limit`. Local administration entries have no browser pre-execution URL.
 
 However, arguments can be recorded, including URLs, history queries, selectors, and `wait_tab` `textContains` values. Strings are truncated to 200 characters, and write operations include the URL captured before execution. Therefore, do not claim that no page-derived string can ever appear in the audit log.
 
@@ -105,7 +109,7 @@ Data on Vibe Work, Tailscale, a proxy, or `cron_relay` requires that service's c
 
 ## Planned (not implemented)
 
-There are no additional planned features at present. Future design inputs must be labeled **not implemented in the current v0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5/C6/C7/C8/C9/C10**, without implying that their values are collected now. Every implementing change must update the code, manifest, this document, and `test/distribution-tests.ts` together.
+There are no additional planned features at present. Future design inputs must be labeled **not implemented in the current v0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5/C6/C7/C8/C9/C10/C11**, without implying that their values are collected now. Every implementing change must update the code, manifest, this document, and `test/distribution-tests.ts` together.
 Introduce additional read capabilities through opt-in and visible permissions in the same change. Do not collect a new data category by default. **B2/C3/C4/C5 enforces consent only for the current `page_fill`, `Authorization` header, `fetch_page`, local/sessionStorage, `document.cookie`, and IndexedDB features. It does not add consent toggles ahead of future planned features.**
 
 ## User controls

@@ -15,6 +15,7 @@
  * - C6 保存macro: RINKA_MACROS_PATH（絶対path・既定 ~/.config/rinka/macros.json。実fileは0600を強制）。
  * - C7 MCP macro管理: RINKA_MACRO_ADMIN（local administration guard・既定false。add/deleteへWRITE状態と併せて必須）。
  * - C9 run_macro応答上限: RINKA_MACRO_MAX_RESPONSE_BYTES（未設定/空=無制限。1〜67108864バイト）。
+ * - C11 response paging: RINKA_SLICE_CHARS（Unicode code point。既定100000、1〜1000000）。
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -25,6 +26,8 @@ export type Config = {
   port: number;
   token: string;
   readMaxBytes: number;
+  /** C11: 4読取工具の1 pageあたりUnicode code point数。 */
+  sliceChars: number;
   screenshotMaxBytes: number;
   historyMaxRows: number;
   auditPath: string;
@@ -52,6 +55,7 @@ const KNOWN_VARS: ReadonlySet<string> = new Set([
   "RINKA_HOST",
   "RINKA_PORT",
   "RINKA_READ_MAX_BYTES",
+  "RINKA_SLICE_CHARS",
   "RINKA_SCREENSHOT_MAX_BYTES",
   "RINKA_HISTORY_MAX_ROWS",
   "RINKA_AUDIT_PATH",
@@ -147,7 +151,7 @@ const parseHttpUrl = (raw: string): URL | null => {
 export const validateEnvironment = (env: Record<string, string | undefined>, homeDir: string): Config => {
   for (const key of Object.keys(env)) {
     if (key.startsWith("RINKA_") && !KNOWN_VARS.has(key)) {
-      throw new Error(`rinka: 未知の環境変数です: ${key}（既知は $(RINKA_TOKEN, RINKA_TOKEN_PATH, RINKA_HOST, RINKA_PORT, RINKA_READ_MAX_BYTES, RINKA_SCREENSHOT_MAX_BYTES, RINKA_HISTORY_MAX_ROWS, RINKA_AUDIT_PATH, RINKA_MACROS_PATH, RINKA_MACRO_ADMIN, RINKA_WRITE_TIMEOUT_SECONDS, RINKA_SUDO_FILL, RINKA_SUDO_FILL_URLS, RINKA_FILL_MAX_BYTES, RINKA_MACRO_BUDGET_SECONDS, RINKA_MACRO_MAX_RESPONSE_BYTES)）`);
+      throw new Error(`rinka: 未知の環境変数です: ${key}（既知は $(RINKA_TOKEN, RINKA_TOKEN_PATH, RINKA_HOST, RINKA_PORT, RINKA_READ_MAX_BYTES, RINKA_SLICE_CHARS, RINKA_SCREENSHOT_MAX_BYTES, RINKA_HISTORY_MAX_ROWS, RINKA_AUDIT_PATH, RINKA_MACROS_PATH, RINKA_MACRO_ADMIN, RINKA_WRITE_TIMEOUT_SECONDS, RINKA_SUDO_FILL, RINKA_SUDO_FILL_URLS, RINKA_FILL_MAX_BYTES, RINKA_MACRO_BUDGET_SECONDS, RINKA_MACRO_MAX_RESPONSE_BYTES)）`);
     }
   }
 
@@ -169,6 +173,7 @@ export const validateEnvironment = (env: Record<string, string | undefined>, hom
   }
 
   const readMaxBytes = intRange("RINKA_READ_MAX_BYTES", env.RINKA_READ_MAX_BYTES, 65536, 1, 10 * 1024 * 1024);
+  const sliceChars = intRange("RINKA_SLICE_CHARS", env.RINKA_SLICE_CHARS, 100000, 1, 1000000);
   const screenshotMaxBytes = intRange("RINKA_SCREENSHOT_MAX_BYTES", env.RINKA_SCREENSHOT_MAX_BYTES, 4 * 1024 * 1024, 1, 64 * 1024 * 1024);
   const historyMaxRows = intRange("RINKA_HISTORY_MAX_ROWS", env.RINKA_HISTORY_MAX_ROWS, 20, 1, 1000);
   // 既定は ~/.config/rinka/audit.jsonl（Firefox spawn の working directory が不定なため相対パスは避ける）
@@ -197,5 +202,5 @@ export const validateEnvironment = (env: Record<string, string | undefined>, hom
 
   const token = loadToken(env, homeDir);
 
-  return { host, port, token, readMaxBytes, screenshotMaxBytes, historyMaxRows, auditPath, macrosPath, macroAdmin, writeTimeoutSec, sudoFill, sudoFillUrls, fillMaxBytes, macroBudgetSec, macroMaxResponseBytes };
+  return { host, port, token, readMaxBytes, sliceChars, screenshotMaxBytes, historyMaxRows, auditPath, macrosPath, macroAdmin, writeTimeoutSec, sudoFill, sudoFillUrls, fillMaxBytes, macroBudgetSec, macroMaxResponseBytes };
 };

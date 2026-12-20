@@ -2,7 +2,7 @@
 
 この文書は、Firefox拡張・native host・MCP応答・ローカルファイル・外部接続経路について、何を読み、どこへ渡し、どこに残すかを対応づける。
 
-対象は **v0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5/C6/C7/C8/C9/C10** の現行実装である。各節の「現在の実装」と「予定（未実装）」を混同しないこと。予定機能を、現在すでに収集しているとは読めない。
+対象は **v0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5/C6/C7/C8/C9/C10/C11** の現行実装である。各節の「現在の実装」と「予定（未実装）」を混同しないこと。予定機能を、現在すでに収集しているとは読めない。
 
 English: [PRIVACY.en.md](PRIVACY.en.md)
 
@@ -58,6 +58,10 @@ C10の`navigate_tab`・`reload_tab`・`go_back`・`go_forward`・`page_click`・
 
 C10のexpect値には選択表示文言やURLを含み得るため、inline stepsと保存`macro`のローカルプレーンテキストへ残る。受付監査は名前・ステップ数・dryRunだけで、expect値・選択文言・`tabAfter`・`navigation`を記録しない。既存の工具別監査も実行前URLと従来の引数概要だけを記録する。新しいデータカテゴリとmanifest permissionは追加しない。
 
+C11の`offset`/`limit`は、`read_tab`・`fetch_url`・`fetch_page`・`read_storage`の応答本文をUnicode code point単位でpage分割するresponse pagingである。`RINKA_SLICE_CHARS`は1 pageの既定と上限で、既定100000、指定範囲は1〜1000000である。`limit`は省略時に`RINKA_SLICE_CHARS`、指定時はその以下の1以上の整数、`offset`は0以上の安全な整数である。明示指定または超過のときだけ`truncated`と`nextOffset`を返し、通常の非超過応答は既存shapeのまま返す。`read_storage`は互換のため`truncated`を常に残す。addonが返す`page` metadata（offset・total・truncated・nextOffset）はhostが要求とwindow長までfail-closedで照合し、metadataがない旧addonへの応答だけhost側でsliceする。
+
+`RINKA_READ_MAX_BYTES`は従来通り最終byte防衛で、UTF-8で切った後に実際に返したcode point数から`truncated`/`nextOffset`を再計算する。pagingは実行cancel・メモリ/CPU上限・副作用の巻き戻しではなく、外側のMCP envelope全体も上限の対象外である。受付監査は従来の引数概要だけで、`offset`・`limit`と本文を追加記録しない。`run_macro`のdryRunはpaging引数も静的検査するが、受付監査は名前・ステップ数・dryRunのままである。
+
 ### ブラウザ外へ渡る流れ
 
 1. Firefox拡張は、要求されたタブ情報・ページデータ・操作結果をnative hostへ渡す。
@@ -67,7 +71,7 @@ C10のexpect値には選択表示文言やURLを含み得るため、inline step
 
 ### 監査ログの境界
 
-既定の監査ログは`~/.config/rinka/audit.jsonl`である。ツールがページから取得した本文・スクリーンショット・storage値・`document.cookie`値・IndexedDB値・`page_fill`の値・fetch header値・`fetch_page`の応答本文と `cookie` 値は記録しない設計である。C7の `macro` 管理もstep本文・fill/header値を記録せず、名前とstep数だけを残す。C8の `run_macro` 受付監査も保存名・step数・dryRunだけで、保存step本文とfill/headerの保存原文を記録しない。C10でもexpect値・選択文言・tabAfter・navigationを受付監査へ追加しない。local管理には `browser` の実行前URLを付けない。
+既定の監査ログは`~/.config/rinka/audit.jsonl`である。ツールがページから取得した本文・スクリーンショット・storage値・`document.cookie`値・IndexedDB値・`page_fill`の値・fetch header値・`fetch_page`の応答本文と `cookie` 値は記録しない設計である。C7の `macro` 管理もstep本文・fill/header値を記録せず、名前とstep数だけを残す。C8の `run_macro` 受付監査も保存名・step数・dryRunだけで、保存step本文とfill/headerの保存原文を記録しない。C10でもexpect値・選択文言・tabAfter・navigationを受付監査へ追加しない。C11でも`offset`・`limit`を追加しない。local管理には `browser` の実行前URLを付けない。
 
 ただし、引数として渡されたURL、履歴検索語、selector、`wait_tab`の`textContains`などは記録され得る。文字列は200字で切り、書込み系には実行前URLを付ける。したがって「監査ログにページ由来の文字列が一切入らない」とは言えない。
 
@@ -105,7 +109,7 @@ Vibe Work、Tailscale、proxy、`cron_relay`側のデータは、各サービス
 
 ## 予定（未実装）
 
-現時点で追加の予定機能は無い。将来の設計入力を追加するときは、**現在のv0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5/C6/C7/C8/C9/C10では未実装**であることを明記し、現時点でその値を収集しているとは読めないようにする。実装する変更では、コード・manifest・この文書・`test/distribution-tests.ts`を同じ変更で更新する。
+現時点で追加の予定機能は無い。将来の設計入力を追加するときは、**現在のv0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5/C6/C7/C8/C9/C10/C11では未実装**であることを明記し、現時点でその値を収集しているとは読めないようにする。実装する変更では、コード・manifest・この文書・`test/distribution-tests.ts`を同じ変更で更新する。
 追加の読み取り能力を実装するときは、opt-inと権限表示を同じ変更で導入する。既定で新しいデータカテゴリを収集しない。**B2/C3/C4/C5は現行の`page_fill`・`Authorization` header・`fetch_page`・local/sessionStorage・`document.cookie`・IndexedDBだけを強制済みへ更新しており、将来の予定機能へ同意toggleを先行追加したものではない。**
 
 ## 利用者の制御

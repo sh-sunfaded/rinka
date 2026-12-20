@@ -157,6 +157,25 @@ test("C9: run_macro応答上限・集約後truncation・副作用非巻き戻し
   assert.ok(!read(EN).includes("**`run_macro` response cap (C9)**"), "実装済みC9を予定節へ残さない");
 });
 
+test("C11: Unicode code-point paging・byte defense・監査とMCP envelopeの境界をJA/ENとREADMEへ明記する", () => {
+  requireTerms(read(JA), [
+    "C11", "RINKA_SLICE_CHARS", "100000", "1000000", "offset", "limit",
+    "Unicode", "code point", "truncated", "nextOffset", "RINKA_READ_MAX_BYTES",
+    "MCP envelope", "受付監査", "副作用",
+  ], JA);
+  requireTerms(read(EN), [
+    "C11", "RINKA_SLICE_CHARS", "100000", "1000000", "offset", "limit",
+    "Unicode", "code point", "truncated", "nextOffset", "RINKA_READ_MAX_BYTES",
+    "MCP envelope", "acceptance audit", "side effects",
+  ], EN);
+  requireTerms(read("README.md"), [
+    "C11", "RINKA_SLICE_CHARS", "100000", "1000000", "offset", "limit",
+    "Unicode", "truncated", "nextOffset", "RINKA_READ_MAX_BYTES", "副作用", "85テスト", "20テスト",
+  ], "README.md");
+  assert.ok(!read(JA).includes("`offset`と`limit`は未実装"), "C11を未実装のまま説明しない");
+  assert.ok(!read(EN).includes("`offset` and `limit` are not implemented"), "C11を未実装のまま説明しない");
+});
+
 test("B0: storage・cookie・IndexedDB・fetch headerの境界を固定する", () => {
   requireTerms(read(JA), [
     "指定キー", "document.cookie", "HttpOnly", "cookies API", "指定したDB",
@@ -440,7 +459,7 @@ test("C10: select集約・操作後navigation・fail-closedなexpectをJA/ENとR
   ], EN);
   requireTerms(read("README.md"), [
     "C10", "selectedValues", "selectedTexts", "optionCount", "selectionTruncated",
-    "tabAfter", "navigation", "pending", "committed", "unknown", "wait_tab", "75テスト", "19テスト",
+    "tabAfter", "navigation", "pending", "committed", "unknown", "wait_tab", "85テスト", "20テスト",
   ], "README.md");
   requireTerms(read("test/c10-feature-tests.ts"), [
     "C10", "selectedValues", "selectedTexts", "selectionTruncated", "pending", "committed", "unknown",

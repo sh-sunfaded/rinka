@@ -17,6 +17,21 @@ export type TabInfo = {
   active: boolean;
 };
 
+/** C11: hostが正規化したpage要求。explicitは応答metadata政策だけでaddonへは送らない。 */
+export type PageRequest = {
+  offset: number;
+  limit: number;
+  explicit: boolean;
+};
+
+/** C11: addonが実際に返したcode-point windowの根拠。hostのbyte切断前の値を照合する。 */
+export type AddonPage = {
+  offset: number;
+  total: number;
+  truncated: boolean;
+  nextOffset: number | null;
+};
+
 /** C10: 操作直後の観察状態。same-URL completeだけではcommittedへ昇格させない。 */
 export type NavigationState = "pending" | "committed" | "unknown";
 
@@ -105,6 +120,7 @@ export type FetchUrlResult = {
   ok: boolean;
   contentType: string;
   body: string;
+  page?: AddonPage;
 };
 
 /** fetch_page の応答（C2）。ページ本人のfetchだけを使い、要求と応答のoriginをbackendでも照合する。 */
@@ -117,6 +133,7 @@ export type FetchPageResult = {
   ok: boolean;
   contentType: string;
   body: string;
+  page?: AddonPage;
 };
 
 /** read_storage の応答（v0.4.4）。exists=falseのときvalueはnull。包装は tools.ts の wrapUntrusted。 */
@@ -125,6 +142,7 @@ export type StorageValue = {
   value: string | null;
   exists: boolean;
   truncated: boolean;
+  page?: AddonPage;
 };
 
 export type BackendMode = "read" | "write";
@@ -164,7 +182,7 @@ export type Backend = {
   /** タブ一覧。privateウィンドウは manifest の incognito:not_allowed により不可視。 */
   listTabs: () => Promise<{ tabs: TabInfo[] }>;
   /** 指定タブの本文（innerText・maxCharsはbackend側で計算済み）。via="fetch"はscripting拒否時のfetchフォールバック経由（仕様会議第4回・無印=scripting）。 */
-  readTab: (tabId: number) => Promise<{ tab: TabInfo; text: string; via?: "fetch" }>;
+  readTab: (tabId: number, page?: PageRequest) => Promise<{ tab: TabInfo; text: string; via?: "fetch"; page?: AddonPage }>;
   /** 指定タブのPNG（base64・1メッセージで受ける）。 */
   screenshot: (tabId: number) => Promise<{ tab: TabInfo; base64: string }>;
   /** 履歴検索（browser.history API 経由のみ・新しい順）。 */
@@ -179,11 +197,11 @@ export type Backend = {
   waitTab: (tabId: number, urlContains: string | null, textContains: string | null, timeoutSec: number) => Promise<{ tab: TabInfo; matched: "url" | "text" | null; elapsedMs: number }>;
   /** 拡張fetchでのURL取得（GET/HEAD・cookie込み・仕様会議第5回）。送り先originは自開タブ限定をaddon側で強制。
    *  HTTP statusはそのまま返す（401等もエラーにしない）。bodyはaddon側で100k字スライス済み・バイト上限はhost側。 */
-  fetchUrl: (url: string, method: "GET" | "HEAD", headers: HttpHeader[]) => Promise<FetchUrlResult>;
+  fetchUrl: (url: string, method: "GET" | "HEAD", headers: HttpHeader[], page?: PageRequest) => Promise<FetchUrlResult>;
   /** C2: 指定タブと同一originへ、ページのprincipalでGET/HEADする。拡張fetchへのfallbackはない。 */
-  fetchPage: (tabId: number, url: string, method: "GET" | "HEAD") => Promise<FetchPageResult>;
+  fetchPage: (tabId: number, url: string, method: "GET" | "HEAD", page?: PageRequest) => Promise<FetchPageResult>;
   /** C3/C4/C5: 指定タブのstorageから1つの値。indexeddbのみdatabase/storeを必須とする（fetchフォールバックは不可）。 */
-  readStorage: (tabId: number, key: string, area: StorageArea, database?: string, store?: string) => Promise<StorageValue>;
+  readStorage: (tabId: number, key: string, area: StorageArea, database?: string, store?: string, page?: PageRequest) => Promise<StorageValue>;
 
   // ---- v2 書込み（ここから下は WRITE 状態のみ。mode追跡は {t:"mode"} フレーム） ----
   /** 現在のmode。初期値read。addonからの {t:"mode"} 通知で変わる。 */
@@ -215,6 +233,28 @@ export type Backend = {
 /** JSONオブジェクト（配列は含めない）。未知の応答はまずこれで受ける。 */
 export const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
+
+export const isAddonPage = (v: unknown): v is AddonPage =>
+  isRecord(v) &&
+  typeof v.offset === "number" && Number.isSafeInteger(v.offset) && v.offset >= 0 &&
+  typeof v.total === "number" && Number.isSafeInteger(v.total) && v.total >= 0 &&
+  typeof v.truncated === "boolean" &&
+  (v.nextOffset === null || typeof v.nextOffset === "number" && Number.isSafeInteger(v.nextOffset) && v.nextOffset >= 0);
+
+/** C11: addonのwindowが要求と総code point数から一意に導けることまで検査する。 */
+export const requireAddonPage = (value: unknown, request: PageRequest, text: string): AddonPage => {
+  const fail = (): never => { throw new Error("rinka: fail-closed（page metadataが要求と一致しません）"); };
+  if (!isAddonPage(value) || value.offset !== request.offset) return fail();
+  const start = Math.min(request.offset, value.total);
+  const remaining = request.offset < value.total ? value.total - request.offset : 0;
+  const expectedLength = Math.min(request.limit, remaining);
+  const expectedTruncated = start + expectedLength < value.total;
+  const expectedNextOffset = expectedTruncated ? start + expectedLength : null;
+  if (Array.from(text).length !== expectedLength || value.truncated !== expectedTruncated || value.nextOffset !== expectedNextOffset) {
+    return fail();
+  }
+  return value;
+};
 
 /** TabInfo は4欄とも検査（fail-closed。応答は信頼しない）。 */
 export const isTabInfo = (v: unknown): v is TabInfo =>

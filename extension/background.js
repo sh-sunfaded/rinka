@@ -103,7 +103,7 @@ async function requireStorageAreaConsent(area) {
 /** C3/C4/C5: hostと同一の厳格な引数検査。indexeddbだけdatabase/storeを必須とし、他areaでは明示undefinedも拒否する。 */
 function requireStorageArgs(args) {
   if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("read_storage: 引数の形が不正です");
-  const allowed = new Set(["tabId", "key", "area", "database", "store"]);
+  const allowed = new Set(["tabId", "key", "area", "database", "store", "offset", "limit"]);
   for (const key of Object.keys(args)) {
     if (!allowed.has(key)) throw new Error(`read_storage: 未知の引数は受付けません: ${key}`);
   }
@@ -120,15 +120,28 @@ function requireStorageArgs(args) {
   }
   const hasDatabase = Object.prototype.hasOwnProperty.call(args, "database");
   const hasStore = Object.prototype.hasOwnProperty.call(args, "store");
+  const paging = rinkaGuards.hasPagingArgs(args) ? rinkaGuards.requirePaging(args) : null;
+  const pagingField = paging === null ? {} : { paging };
   if (area === "indexeddb") {
     if (!hasDatabase || !hasStore || typeof args.database !== "string" || args.database.length === 0 || args.database.length > 200 ||
         typeof args.store !== "string" || args.store.length === 0 || args.store.length > 200) {
       throw new Error("read_storage: indexeddbのdatabaseとstoreは1〜200字の文字列で必須です");
     }
-    return { tabId: args.tabId, key: args.key, area, database: args.database, store: args.store };
+    return { tabId: args.tabId, key: args.key, area, database: args.database, store: args.store, ...pagingField };
   }
   if (hasDatabase || hasStore) throw new Error("read_storage: databaseとstoreはindexeddbだけに指定できます");
-  return { tabId: args.tabId, key: args.key, area };
+  return { tabId: args.tabId, key: args.key, area, ...pagingField };
+}
+
+/** C11: paging要求なのにin-page応答へpage metadataがなければhostが二重sliceするので、ここでfail-closedにする。 */
+function requirePageMetadata(page, paging, label) {
+  if (paging === null) return undefined;
+  if (!page || typeof page !== "object" || page.offset !== paging.offset ||
+      typeof page.total !== "number" || typeof page.truncated !== "boolean" ||
+      !(page.nextOffset === null || typeof page.nextOffset === "number")) {
+    throw new Error(label + ": paging要求に応答のpage metadataがありません");
+  }
+  return page;
 }
 
 /** in-page実行の共通化。scripting拒否だけを構造化し、func自身の検査errorは従来文言のまま返す。 */
@@ -462,8 +475,21 @@ function tablesFunc(selector, limit) {
 // cookieはMAIN worldのdocument.cookieだけを解析する。HttpOnly・cookies API・fetch fallback・decodeは使わない。
 // 同名の重複と、指定nameに=がない要素は値を一意に確定できないためfail-closedで拒否する。
 // scriptingが拒否されるタブではhonest error。100k字スライスとhostのバイト上限を併用する。
-function storageFunc(key, area) {
+function storageFunc(key, area, paging) {
   var MAX_CHARS = 100000;
+  // C11: in-page関数は直列化注入なのでpageWindowへは依存せず、同じcode-point計算を内包する。
+  function windowOf(text, p) {
+    var chars = Array.from(text);
+    var total = chars.length;
+    var start = Math.min(p.offset, total);
+    var remaining = p.offset < total ? total - p.offset : 0;
+    var length = Math.min(p.limit, remaining);
+    var truncated = start + length < total;
+    return {
+      text: chars.slice(start, start + length).join(""),
+      page: { offset: p.offset, total: total, truncated: truncated, nextOffset: truncated ? start + length : null },
+    };
+  }
   try {
     var validArea = area === "local" || area === "session" || area === "cookie";
     var validKey = typeof key === "string" && key.length > 0 && key.length <= 200;
@@ -492,7 +518,14 @@ function storageFunc(key, area) {
       v = area === "session" ? window.sessionStorage.getItem(key) : window.localStorage.getItem(key);
     }
     if (v === null) {
-      return { ok: true, key: key, area: area, value: null, exists: false, truncated: false };
+      return {
+        ok: true, key: key, area: area, value: null, exists: false, truncated: false,
+        ...(paging ? { page: { offset: paging.offset, total: 0, truncated: false, nextOffset: null } } : {}),
+      };
+    }
+    if (paging) {
+      var w = windowOf(v, paging);
+      return { ok: true, key: key, area: area, value: w.text, exists: true, truncated: w.page.truncated, page: w.page };
     }
     var truncated = v.length > MAX_CHARS;
     return { ok: true, key: key, area: area, value: truncated ? v.slice(0, MAX_CHARS) : v, exists: true, truncated: truncated };
@@ -504,18 +537,35 @@ function storageFunc(key, area) {
 
 // C5: IndexedDBの指定database/storeから1レコードだけを読む。version指定なしopen・readonly・直接openCursor(key)だけを使い、
 // レコード/storeの一覧・cursor継続・getAll・書込み/削除・任意JS・fetch fallbackは行わない。開いたDBは全経路でcloseする。
-async function indexedDbStorageFunc(key, database, store) {
+async function indexedDbStorageFunc(key, database, store, paging) {
   var MAX_CHARS = 100000;
   var db = null;
   var outcome = null;
+  // C11: storageFuncと同じcode-point windowを内包する（直列化注入のため外部関数へ依存しない）。
+  function windowOf(text, p) {
+    var chars = Array.from(text);
+    var total = chars.length;
+    var start = Math.min(p.offset, total);
+    var remaining = p.offset < total ? total - p.offset : 0;
+    var length = Math.min(p.limit, remaining);
+    var truncated = start + length < total;
+    return {
+      text: chars.slice(start, start + length).join(""),
+      page: { offset: p.offset, total: total, truncated: truncated, nextOffset: truncated ? start + length : null },
+    };
+  }
   function failure(message) {
     return { ok: false, error: "read_storage: IndexedDB " + message };
   }
-  function success(value, exists, truncated) {
+  function success(value, exists, truncated, page) {
     return {
       ok: true, key: key, area: "indexeddb", database: database, store: store,
       value: value, exists: exists, truncated: truncated,
+      ...(page === undefined ? {} : { page: page }),
     };
+  }
+  function absentPage() {
+    return paging ? { offset: paging.offset, total: 0, truncated: false, nextOffset: null } : undefined;
   }
   function errorMessage(e) {
     return e && e.message ? e.message : String(e);
@@ -538,7 +588,7 @@ async function indexedDbStorageFunc(key, database, store) {
           if (infos[i] && infos[i].name === database) matches.push(infos[i]);
         }
         if (matches.length === 0) {
-          outcome = success(null, false, false);
+          outcome = success(null, false, false, absentPage());
         } else if (matches.length !== 1) {
           outcome = failure("database名を一意に確定できません");
         } else {
@@ -612,7 +662,7 @@ async function indexedDbStorageFunc(key, database, store) {
               };
             });
             if (!found.exists) {
-              outcome = success(null, false, false);
+              outcome = success(null, false, false, absentPage());
             } else {
               var serialized = null;
               if (typeof found.value === "string") {
@@ -624,8 +674,13 @@ async function indexedDbStorageFunc(key, database, store) {
                 }
               }
               if (serialized !== undefined && serialized !== null) {
-                var truncated = serialized.length > MAX_CHARS;
-                outcome = success(truncated ? serialized.slice(0, MAX_CHARS) : serialized, true, truncated);
+                if (paging) {
+                  var w = windowOf(serialized, paging);
+                  outcome = success(w.text, true, w.page.truncated, w.page);
+                } else {
+                  var truncated = serialized.length > MAX_CHARS;
+                  outcome = success(truncated ? serialized.slice(0, MAX_CHARS) : serialized, true, truncated);
+                }
               }
             }
           }
@@ -650,8 +705,21 @@ async function indexedDbStorageFunc(key, database, store) {
  * 要求・応答のoriginをin-pageでも照合し、HEADでは本文を読まない。100k字スライスはnative frameの安全網で、
  * バイト上限はhost側が強制する。HTTPのokとin-page実行のokを混同しないよう、応答をvalueへ包む。
  */
-async function fetchPageFunc(requestUrl, method, expectedOrigin) {
+async function fetchPageFunc(requestUrl, method, expectedOrigin, paging) {
   var MAX_CHARS = 100000;
+  // C11: code-point windowを内包する（直列化注入のため外部関数へ依存しない）。
+  function windowOf(text, p) {
+    var chars = Array.from(text);
+    var total = chars.length;
+    var start = Math.min(p.offset, total);
+    var remaining = p.offset < total ? total - p.offset : 0;
+    var length = Math.min(p.limit, remaining);
+    var truncated = start + length < total;
+    return {
+      text: chars.slice(start, start + length).join(""),
+      page: { offset: p.offset, total: total, truncated: truncated, nextOffset: truncated ? start + length : null },
+    };
+  }
   try {
     var request = new URL(requestUrl);
     if ((request.protocol !== "https:" && request.protocol !== "http:") || request.username !== "" || request.password !== "") {
@@ -666,9 +734,18 @@ async function fetchPageFunc(requestUrl, method, expectedOrigin) {
       return { ok: false, error: "fetch_page: 応答URLのoriginが対象タブと一致しません" };
     }
     var body = "";
+    var page;
     if (method !== "HEAD") {
       body = await response.text();
-      if (body.length > MAX_CHARS) body = body.slice(0, MAX_CHARS);
+      if (paging) {
+        var w = windowOf(body, paging);
+        body = w.text;
+        page = w.page;
+      } else if (body.length > MAX_CHARS) {
+        body = body.slice(0, MAX_CHARS);
+      }
+    } else if (paging) {
+      page = { offset: paging.offset, total: 0, truncated: false, nextOffset: null };
     }
     return {
       ok: true,
@@ -678,6 +755,7 @@ async function fetchPageFunc(requestUrl, method, expectedOrigin) {
         ok: response.ok,
         contentType: response.headers.get("content-type") || "",
         body: body,
+        ...(page === undefined ? {} : { page: page }),
       },
     };
   } catch (e) {
@@ -697,20 +775,51 @@ async function handleReq(m) {
   }
   if (cmd === "tabs/read") {
     const tab = await browser.tabs.get(args.tabId);
+    // C11: offset/limitがあるときだけcode-point paging。旧hostのdirect callは従来の100k UTF-16 sliceのまま。
+    const paging = rinkaGuards.hasPagingArgs(args) ? rinkaGuards.requirePaging(args) : null;
     let text;
     let via;
+    let page;
+    let results = null;
+    let e = null;
     try {
-      const results = await browser.scripting.executeScript({
+      results = await browser.scripting.executeScript({
         target: { tabId: args.tabId },
-        func: () => {
+        // C11: 注入関数も自己完結させる（外部のpageWindowを参照させない）。paging未指定なら旧戻り値（文字列）。
+        func: (p) => {
           const el = document.body;
-          const text = el ? el.innerText : "";
-          return text.length > 100000 ? text.slice(0, 100000) : text;
+          const full = el ? el.innerText : "";
+          if (!p) return full.length > 100000 ? full.slice(0, 100000) : full;
+          const chars = Array.from(full);
+          const total = chars.length;
+          const start = Math.min(p.offset, total);
+          const remaining = p.offset < total ? total - p.offset : 0;
+          const length = Math.min(p.limit, remaining);
+          const truncated = start + length < total;
+          return {
+            text: chars.slice(start, start + length).join(""),
+            page: { offset: p.offset, total, truncated, nextOffset: truncated ? start + length : null },
+          };
         },
+        ...(paging === null ? {} : { args: [paging] }),
       });
-      text = results && results[0] && typeof results[0].result === "string" ? results[0].result : "";
+    } catch (err) {
+      e = err;
+    }
+    if (e === null) {
+      // 応答shapeの検査エラーはfetchフォールバックへ飲み込ませない（fail-closed）。
+      const extracted = results && results[0] ? results[0].result : undefined;
+      if (paging === null) {
+        text = typeof extracted === "string" ? extracted : "";
+      } else {
+        if (!extracted || typeof extracted !== "object" || typeof extracted.text !== "string") {
+          throw new Error("read_tab: paging応答の形が不正です");
+        }
+        text = extracted.text;
+        page = requirePageMetadata(extracted.page, paging, "read_tab");
+      }
       via = "scripting";
-    } catch (e) {
+    } else {
       // 仕様会議第4回・会議決定1: scripting拒否時のみfetchフォールバック。cookie込み・host権限内でブラウザ準拠。
       let fetched = null;
       let fetchErr = null;
@@ -726,13 +835,19 @@ async function handleReq(m) {
       }
       if (fetched !== null) {
         via = "fetch";
-        text = fetched.length > 100000 ? fetched.slice(0, 100000) : fetched;
+        if (paging === null) {
+          text = fetched.length > 100000 ? fetched.slice(0, 100000) : fetched;
+        } else {
+          const w = rinkaGuards.pageWindow(fetched, paging);
+          text = w.text;
+          page = w.page;
+        }
       } else {
         // loading→viewer→permissionがfetch失敗より優先。それ以外だけFETCH_FAILEDにする。
         throw rinkaErrors.classify(e, await errorContext(tab, fetchErr ?? "fetch failed"));
       }
     }
-    return { tab: rinkaGuards.tabInfo(tab), text, via };
+    return { tab: rinkaGuards.tabInfo(tab), text, via, ...(page === undefined ? {} : { page }) };
   }
   if (cmd === "tabs/capture") {
     if (typeof browser.tabs.captureTab !== "function") {
@@ -788,11 +903,13 @@ async function handleReq(m) {
     const expectedOrigin = rinkaGuards.originOf(tab.url ?? "");
     if (expectedOrigin === null) throw new Error("fetch_page: 対象タブのoriginを確定できません");
     // MAIN worldを明示し、拡張principalのfetchへ取り違えない。page自身のCORS/CSP/cookie規則をそのまま適用する。
-    const r = await runInPage(pageArgs.tabId, fetchPageFunc, [pageArgs.url, pageArgs.method, expectedOrigin], "MAIN");
+    const paging = pageArgs.paging ?? null;
+    const r = await runInPage(pageArgs.tabId, fetchPageFunc, [pageArgs.url, pageArgs.method, expectedOrigin, paging], "MAIN");
     const value = r.value;
     if (!value || typeof value !== "object" || rinkaGuards.originOf(value.responseUrl) !== expectedOrigin) {
       throw new Error("fetch_page: 応答originをaddonで照合できません");
     }
+    const page = requirePageMetadata(value.page, paging, "fetch_page");
     return {
       tab: rinkaGuards.tabInfo(tab),
       url: pageArgs.url,
@@ -802,6 +919,7 @@ async function handleReq(m) {
       ok: value.ok,
       contentType: value.contentType,
       body: value.body,
+      ...(page === undefined ? {} : { page }),
     };
   }
   if (cmd === "storage/get") {
@@ -810,9 +928,10 @@ async function handleReq(m) {
     const tab = await browser.tabs.get(storageArgs.tabId);
     await requireStorageAreaConsent(storageArgs.area);
     const indexed = storageArgs.area === "indexeddb";
+    const paging = storageArgs.paging ?? null;
     const r = indexed
-      ? await runInPage(storageArgs.tabId, indexedDbStorageFunc, [storageArgs.key, storageArgs.database, storageArgs.store], "MAIN")
-      : await runInPage(storageArgs.tabId, storageFunc, [storageArgs.key, storageArgs.area], "MAIN");
+      ? await runInPage(storageArgs.tabId, indexedDbStorageFunc, [storageArgs.key, storageArgs.database, storageArgs.store, paging], "MAIN")
+      : await runInPage(storageArgs.tabId, storageFunc, [storageArgs.key, storageArgs.area, paging], "MAIN");
     const locatorMismatch = indexed
       ? r.database !== storageArgs.database || r.store !== storageArgs.store
       : Object.prototype.hasOwnProperty.call(r, "database") || Object.prototype.hasOwnProperty.call(r, "store");
@@ -822,6 +941,7 @@ async function handleReq(m) {
     if (r.exists === false && (r.value !== null || r.truncated) || r.exists === true && typeof r.value !== "string") {
       throw new Error("read_storage: in-page応答のexists/value/truncatedが矛盾しています");
     }
+    const page = requirePageMetadata(r.page, paging, "read_storage");
     return {
       tab: rinkaGuards.tabInfo(tab),
       key: storageArgs.key,
@@ -830,6 +950,7 @@ async function handleReq(m) {
       value: r.value,
       exists: r.exists,
       truncated: r.truncated,
+      ...(page === undefined ? {} : { page }),
     };
   }
   if (cmd === "tabs/wait") {
@@ -876,6 +997,8 @@ async function handleReq(m) {
 
   if (cmd === "net/fetch") {
     // READ系（仕様会議第5回・決定3: GET/HEADのみ・決定4: 送り先originはrinka自開タブと同一origin限定）
+    // C11: paging引数はfetchへ行く前に検証する（不正値で副作用のある要求を飛ばさない）
+    const paging = rinkaGuards.hasPagingArgs(args) ? rinkaGuards.requirePaging(args) : null;
     rinkaGuards.requireHttpUrl(args.url);
     const method = args.method === "HEAD" ? "HEAD" : "GET";
     const headers = rinkaGuards.fetchHeaders(args.headers);
@@ -908,6 +1031,17 @@ async function handleReq(m) {
       } catch {
         body = ""; // 本文読込失敗でもstatus等は返す（本文なし）
       }
+    }
+    // C11: offset/limitがあるときだけcode-point paging＋page metadata。旧hostのdirect callは従来の100k字安全網のまま。
+    if (paging !== null) {
+      const w = rinkaGuards.pageWindow(body, paging);
+      return {
+        status: resp.status,
+        ok: resp.ok,
+        contentType: resp.headers.get("content-type") ?? "",
+        body: w.text,
+        page: w.page,
+      };
     }
     return {
       status: resp.status,

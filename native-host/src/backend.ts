@@ -14,8 +14,8 @@
 
 import { fromAddonError, makeError } from "./errors.ts";
 import { normalizeCapabilities, normalizeStorageAreas } from "./capabilities.ts";
-import { isFillFieldResult, isHistoryRow, isOperationNavigation, isProbeElement, isRecord, isSelectInfo, isTabInfo, isTableInfo } from "./types.ts";
-import type { Backend, BackendMode, DataCollectionCapability, FetchPageResult, FetchUrlResult, FillField, FillFieldResult, HistoryRow, HttpHeader, OperationNavigation, PageClickResult, PageFillResult, PageKey, PageKeyResult, PageScrollResult, ProbeElement, SelectInfo, StorageArea, StorageValue, TabInfo, TableInfo } from "./types.ts";
+import { isFillFieldResult, isHistoryRow, isOperationNavigation, isProbeElement, isRecord, isSelectInfo, isTabInfo, isTableInfo, requireAddonPage } from "./types.ts";
+import type { AddonPage, Backend, BackendMode, DataCollectionCapability, FetchPageResult, FetchUrlResult, FillField, FillFieldResult, HistoryRow, HttpHeader, OperationNavigation, PageClickResult, PageFillResult, PageKey, PageKeyResult, PageRequest, PageScrollResult, ProbeElement, SelectInfo, StorageArea, StorageValue, TabInfo, TableInfo } from "./types.ts";
 
 export const BACKEND_CALL_TIMEOUT_MS = 15000;
 
@@ -72,6 +72,20 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
       return r;
     });
 
+  /** C11: paging省略のdirect callは旧argsのまま。新hostだけoffset/limitを送る。 */
+  const pagingFields = (page: PageRequest | undefined): Record<string, unknown> =>
+    page === undefined ? {} : { offset: page.offset, limit: page.limit };
+
+  /** metadataなしは旧addon/mockへのhost側fallbackを許し、ありならwindowまで厳格に照合する。 */
+  const addonPage = (r: Record<string, unknown>, page: PageRequest | undefined, text: string): AddonPage | undefined => {
+    const present = Object.prototype.hasOwnProperty.call(r, "page");
+    if (page === undefined) {
+      if (present) throw new Error("rinka: fail-closed（paging要求のない応答にpage metadataがあります）");
+      return undefined;
+    }
+    return present ? requireAddonPage(r.page, page, text) : undefined;
+  };
+
   /** C10: 全操作系でtab/tabAfter/navigationを必須にし、要求tabIdとの不一致もfail-closedで拒否する。 */
   const operationNavigation = (r: Record<string, unknown>, tabId: number): OperationNavigation => {
     if (!isOperationNavigation(r) || r.tab.tabId !== tabId || (r.tabAfter !== null && r.tabAfter.tabId !== tabId)) {
@@ -123,13 +137,19 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
       return { tabs };
     },
 
-    readTab: async (tabId: number): Promise<{ tab: TabInfo; text: string; via?: "fetch" }> => {
-      const r = await callRecord("tabs/read", { tabId }, "rinka: fail-closed（本文を取得できません）");
+    readTab: async (tabId: number, page?: PageRequest): Promise<{ tab: TabInfo; text: string; via?: "fetch"; page?: AddonPage }> => {
+      const r = await callRecord("tabs/read", { tabId, ...pagingFields(page) }, "rinka: fail-closed（本文を取得できません）");
       if (!isTabInfo(r.tab)) throw new Error("rinka: fail-closed（タブ情報が不正です）");
       if (typeof r.text !== "string") throw new Error("rinka: fail-closed（本文が文字列ではありません）");
+      const validPage = addonPage(r, page, r.text);
+      const via = r.via === "fetch" ? "fetch" : undefined;
       // 仕様会議第4回・会議決定1: fetchフォールバック経由の印のみ通す（無印=scripting）
-      if (r.via === "fetch") return { tab: r.tab, text: r.text, via: "fetch" };
-      return { tab: r.tab, text: r.text };
+      return {
+        tab: r.tab,
+        text: r.text,
+        ...(via === undefined ? {} : { via }),
+        ...(validPage === undefined ? {} : { page: validPage }),
+      };
     },
 
     screenshot: async (tabId: number): Promise<{ tab: TabInfo; base64: string }> => {
@@ -196,16 +216,23 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
       return { tab: r.tab, matched, elapsedMs: r.elapsedMs };
     },
 
-    fetchUrl: async (url: string, method: "GET" | "HEAD", headers: HttpHeader[]): Promise<FetchUrlResult> => {
-      const r = await callRecord("net/fetch", { url, method, headers }, "rinka: fail-closed（URLを取得できません）");
+    fetchUrl: async (url: string, method: "GET" | "HEAD", headers: HttpHeader[], page?: PageRequest): Promise<FetchUrlResult> => {
+      const r = await callRecord("net/fetch", { url, method, headers, ...pagingFields(page) }, "rinka: fail-closed（URLを取得できません）");
       if (typeof r.status !== "number" || typeof r.ok !== "boolean" || typeof r.body !== "string" || typeof r.contentType !== "string") {
         throw new Error("rinka: fail-closed（fetch応答の形が不正です）");
       }
-      return { status: r.status, ok: r.ok, contentType: r.contentType, body: r.body };
+      const validPage = addonPage(r, page, r.body);
+      return {
+        status: r.status,
+        ok: r.ok,
+        contentType: r.contentType,
+        body: r.body,
+        ...(validPage === undefined ? {} : { page: validPage }),
+      };
     },
 
-    fetchPage: async (tabId: number, url: string, method: "GET" | "HEAD"): Promise<FetchPageResult> => {
-      const r = await callRecord("page/fetch", { tabId, url, method }, "rinka: fail-closed（ページからURLを取得できません）");
+    fetchPage: async (tabId: number, url: string, method: "GET" | "HEAD", page?: PageRequest): Promise<FetchPageResult> => {
+      const r = await callRecord("page/fetch", { tabId, url, method, ...pagingFields(page) }, "rinka: fail-closed（ページからURLを取得できません）");
       if (!isTabInfo(r.tab) || r.tab.tabId !== tabId || r.url !== url || r.method !== method) {
         throw new Error("rinka: fail-closed（fetch_pageの応答が要求と一致しません）");
       }
@@ -216,10 +243,15 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
       if (typeof r.responseUrl !== "string" || typeof r.status !== "number" || !Number.isInteger(r.status) || r.status < 100 || r.status > 599 || typeof r.ok !== "boolean" || typeof r.contentType !== "string" || typeof r.body !== "string") {
         throw new Error("rinka: fail-closed（fetch_page応答の形が不正です）");
       }
-      return { tab: r.tab, url, method, responseUrl: r.responseUrl, status: r.status, ok: r.ok, contentType: r.contentType, body: r.body };
+      const validPage = addonPage(r, page, r.body);
+      return {
+        tab: r.tab, url, method, responseUrl: r.responseUrl, status: r.status, ok: r.ok,
+        contentType: r.contentType, body: r.body,
+        ...(validPage === undefined ? {} : { page: validPage }),
+      };
     },
 
-    readStorage: async (tabId: number, key: string, area: StorageArea, database?: string, store?: string): Promise<StorageValue> => {
+    readStorage: async (tabId: number, key: string, area: StorageArea, database?: string, store?: string, page?: PageRequest): Promise<StorageValue> => {
       const indexed = area === "indexeddb";
       if (indexed && (typeof database !== "string" || database.length === 0 || database.length > 200 || typeof store !== "string" || store.length === 0 || store.length > 200)) {
         throw new Error("rinka: fail-closed（IndexedDBのdatabase/storeが不正です）");
@@ -228,7 +260,9 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
         throw new Error("rinka: fail-closed（database/storeはIndexedDBだけに指定できます）");
       }
       const storageName = indexed ? "IndexedDB" : area === "cookie" ? "cookie" : `${area}Storage`;
-      const requestArgs: Record<string, unknown> = indexed ? { tabId, key, area, database, store } : { tabId, key, area };
+      const requestArgs: Record<string, unknown> = indexed
+        ? { tabId, key, area, database, store, ...pagingFields(page) }
+        : { tabId, key, area, ...pagingFields(page) };
       const r = await callRecord("storage/get", requestArgs, `rinka: fail-closed（${storageName}を取得できません）`);
       const locatorMismatch = indexed
         ? r.database !== database || r.store !== store
@@ -242,7 +276,17 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
       if (r.exists === false && (r.value !== null || r.truncated) || r.exists === true && typeof r.value !== "string") {
         throw new Error("rinka: fail-closed（read_storageのexists/value/truncatedが矛盾しています）");
       }
-      return { tab: r.tab, value: r.value, exists: r.exists, truncated: r.truncated };
+      const validPage = addonPage(r, page, typeof r.value === "string" ? r.value : "");
+      if (validPage !== undefined && r.truncated !== validPage.truncated) {
+        throw new Error("rinka: fail-closed（read_storageのtruncatedとpage metadataが矛盾しています）");
+      }
+      return {
+        tab: r.tab,
+        value: r.value,
+        exists: r.exists,
+        truncated: r.truncated,
+        ...(validPage === undefined ? {} : { page: validPage }),
+      };
     },
 
     // ---- v2 書込み ----

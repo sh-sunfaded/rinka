@@ -184,10 +184,45 @@ function requirePageKeyArgs(args) {
   return { tabId: args.tabId, key: args.key, times };
 }
 
-/** C2: fetch_pageはtabId/url/methodだけ。対象タブと同一originの絶対http(s)、userinfoなし、GET/HEADに固定する。 */
+/** C11: offset/limitのどちらかがあるときだけpaging要求とみなす（旧hostのdirect callは旧shapeのまま）。 */
+function hasPagingArgs(args) {
+  return typeof args === "object" && args !== null && !Array.isArray(args) &&
+    (Object.prototype.hasOwnProperty.call(args, "offset") || Object.prototype.hasOwnProperty.call(args, "limit"));
+}
+
+/** C11: response pagingの正規化（Unicode code point単位・addon側の絶対上限は100万）。 */
+function requirePaging(args) {
+  if (typeof args !== "object" || args === null || Array.isArray(args)) throw new Error("paging: 引数が不正です");
+  const offset = args.offset === undefined ? 0 : args.offset;
+  if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) {
+    throw new Error("offset は0以上の安全な整数で指定してください");
+  }
+  const limit = args.limit === undefined ? 100000 : args.limit;
+  if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 1000000) {
+    throw new Error("limit は1〜1000000の整数で指定してください");
+  }
+  return { offset, limit, explicit: args.offset !== undefined || args.limit !== undefined };
+}
+
+/** C11: code-point window。page.offsetは要求値のまま、nextOffsetはclampしたstartから計算する（hostの照合と同一）。
+ *  in-page関数は直列化注入で外部スコープを参照できないため、同じ計算を関数内にもインラインで持たせる。 */
+function pageWindow(text, paging) {
+  const chars = Array.from(text);
+  const total = chars.length;
+  const start = Math.min(paging.offset, total);
+  const remaining = paging.offset < total ? total - paging.offset : 0;
+  const length = Math.min(paging.limit, remaining);
+  const truncated = start + length < total;
+  return {
+    text: chars.slice(start, start + length).join(""),
+    page: { offset: paging.offset, total, truncated, nextOffset: truncated ? start + length : null },
+  };
+}
+
+/** C2: fetch_pageはtabId/url/methodとC11のoffset/limitだけ。対象タブと同一originの絶対http(s)、userinfoなし、GET/HEADに固定する。 */
 function requirePageFetchArgs(args, tabUrl) {
   if (typeof args !== "object" || args === null || Array.isArray(args)) throw new Error("fetch_page: 引数が不正です");
-  const allowed = new Set(["tabId", "url", "method"]);
+  const allowed = new Set(["tabId", "url", "method", "offset", "limit"]);
   for (const name of Object.keys(args)) {
     if (!allowed.has(name)) throw new Error("fetch_page: headers・credential/redirect上書き・関数・未知の引数は受付けません: " + name);
   }
@@ -210,7 +245,8 @@ function requirePageFetchArgs(args, tabUrl) {
   }
   const method = args.method === undefined ? "GET" : args.method;
   if (method !== "GET" && method !== "HEAD") throw new Error("fetch_page: method は GET または HEAD で指定してください");
-  return { tabId: args.tabId, url: rawUrl, method };
+  const paging = hasPagingArgs(args) ? requirePaging(args) : null;
+  return { tabId: args.tabId, url: rawUrl, method, ...(paging === null ? {} : { paging }) };
 }
 
 globalThis.rinkaGuards = {
@@ -231,4 +267,7 @@ globalThis.rinkaGuards = {
   requireFetchOrigin,
   requirePageKeyArgs,
   requirePageFetchArgs,
+  hasPagingArgs,
+  requirePaging,
+  pageWindow,
 };
