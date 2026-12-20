@@ -1,6 +1,6 @@
 /**
  * rinka test/distribution-tests.ts: 配布・privacy文書と実装の一致検査。
- * A2: Generic Linux installer。A3: Nix package。A4: 汎用HTTPS診断。B0: data inventory。B1: Firefox 140 consent・PNG icons。B2: options・capability強制。C6/C7/C8/C9: 保存macroとMCP管理・名前実行・応答上限文書。
+ * A2: Generic Linux installer。A3: Nix package。A4: 汎用HTTPS診断。A5: 再現可能な配布物。B0: data inventory。B1: Firefox 140 consent・PNG icons。B2: options・capability強制。C6/C7/C8/C9: 保存macroとMCP管理・名前実行・応答上限文書。
  * 既存 suite とは独立に実行する。
  *
  * 実行: node --experimental-strip-types --no-warnings test/distribution-tests.ts
@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import { buildExtensionXpi, readCentralDirectory } from "../tools/build-xpi.ts";
 import { createNativeReader } from "../native-host/src/native.ts";
 import "./a4-diagnostics-tests.ts";
+import "./a5-distribution-tests.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 

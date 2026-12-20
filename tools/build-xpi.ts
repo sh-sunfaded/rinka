@@ -1,5 +1,5 @@
 /**
- * rinka tools/build-xpi.ts — extension/ から配布用 .xpi（= zip）を組む。
+ * rinka tools/build-xpi.ts: extension/ から配布用 .xpi（= zip）を組む。
  * 依存ゼロ規約どおり Node 標準ライブラリのみ（zip本体は手組・STORED・固定日付で決定的）。
  *
  * 使い方（リポジトリのルートで）:
@@ -44,12 +44,28 @@ const writeU32 = (buf: Buffer, pos: number, v: number): void => {
   buf.writeUInt32LE(v >>> 0, pos);
 };
 
+/** ZIP内pathを1つの安全な相対pathに限定する。 */
+export const validateArchivePath = (name: string): void => {
+  const invalid = name.length === 0
+    || name.startsWith("/")
+    || /^[A-Za-z]:($|\/)/.test(name)
+    || name.includes("\\")
+    || /[\u0000-\u001f\u007f]/.test(name)
+    || Buffer.byteLength(name, "utf8") > 65535
+    || name.split("/").some((part) => part === "" || part === "." || part === "..");
+  if (invalid) throw new Error(`rinka: unsafe archive path: ${JSON.stringify(name)}`);
+};
+
 /** entries 全体を STORED の zip に組む。 */
 export const buildXpi = (entries: XpiEntry[]): Buffer => {
   const chunks: Buffer[] = [];
   const central: Buffer[] = [];
+  const seen = new Set<string>();
   let offset = 0;
   for (const e of entries) {
+    validateArchivePath(e.name);
+    if (seen.has(e.name)) throw new Error(`rinka: duplicate archive entry: ${e.name}`);
+    seen.add(e.name);
     const name = Buffer.from(e.name, "utf8");
     const crc = crc32(e.data) >>> 0;
     const size = e.data.length;

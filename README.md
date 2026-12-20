@@ -240,6 +240,19 @@ nix develop
 
 repo直実行では `RINKA_NODE=/absolute/path/node ./native-host/install/rinka-host.sh` と指定できる。絶対pathの実行fileだけを受け付け、PATHのnodeより優先する。launcherだけで消費してhostへは渡さないので、未知の `RINKA_*` 拒否は変わらない。実build検査はNix開発環境で `RINKA_NIX_BUILD=1 node --experimental-strip-types --no-warnings test/distribution-tests.ts`。
 
+### A5: 再現可能な配布物 (未署名)
+
+```sh
+node --experimental-strip-types --no-warnings tools/build-distribution.ts
+# 出力先を変える場合: node --experimental-strip-types --no-warnings tools/build-distribution.ts /absolute/path/output
+```
+
+既定の出力先は `dist/` で、`rinka-0.4.7.xpi`、`rinka-native-0.4.7.tar.gz`、`rinka-0.4.7-source.zip`、`SHA256SUMS` の4 fileだけを作る。`SHA256SUMS` は3つのpayloadだけを覆う。Node 22の標準libraryだけで、entry順・ZIP時刻・tar/gzip metadata・uid/gid・mtime・file modeを固定するので、同じsourceからはbyte一致するartifactを作れる。
+
+native tarは `native-host/**`、`extension/manifest.json`、`tools/install-host.sh`、`README.md`、`LICENSE` を収める。source ZIPはreview可能なsourceとtestを収め、`.git`、`dist`、選択した出力directory、local token/audit/macro/settings、生成PNGを排除する。symlinkと非regular file、危険なarchive path、秘密鍵file名を拒否し、出力fileのsymlinkも向き先へ書かずに停止する。既存の `SHA256SUMS.minisig` は削除せず、別gateへ進む前に停止する。secret scanはrule名とpathだけを報告して値を表示せずfail-closedで停止する。
+
+**A5は未署名buildまで。** release時は、既存のlocal Minisign秘密鍵で手動署名した `SHA256SUMS.minisig` を別途用意し、公開鍵だけを公開するgateを通す。A5は `SHA256SUMS.minisig` を作らず、鍵生成・署名・releaseも行わない。秘密鍵をrepo・Knowledge・memory・log・chatへ入れない。
+
 ### FirefoxとVibe Work
 
 1. `about:debugging` → 「このFirefox」→「一時的な拡張機能を読み込む」で `extension/` を選ぶ。
@@ -308,7 +321,9 @@ node --experimental-strip-types --no-warnings test/run-tests.ts      # 既存110
 
 node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別85テスト（A1・B2・C1〜C11）
 
-node --experimental-strip-types --no-warnings test/distribution-tests.ts  # A2/A3/A4/B0/B1/B2/C4〜C11のprivacy・installer・Nix・診断・PNG・XPIの31テスト
+node --experimental-strip-types --no-warnings test/distribution-tests.ts  # A4まで31テスト＋A5の7テスト＝38テスト (実Nix buildはopt-inで、未指定なら1件skip)
+
+bash tools/test.sh                                                   # 既存110＋機能85＋配布38を一括実行し、styleも検査
 
 bash tools/test-installer.sh                                         # A2のtemporary HOME往復（実HOMEを使わない）
 
