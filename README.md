@@ -73,6 +73,10 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 - **期待値（expect）**: 語彙は `urlContains` / `text`（read_tab）と `valueLengths`（page_fill）のみで、当該ステップの結果欄とだけ照合する。遷移系の応答は操作前スナップショットのため期待値評価に使わない
 - **監査**: 受付1行（名前・ステップ数・dryRunのみ）＋ステップ毎の既存監査行。実行時はレポート末尾に `list_tabs` の結果を同梱する（整合確認）
 
+#### C6 local CLI（名前付きmacroの保存）
+
+`rinka-host.sh macro add NAME [JSON_FILE|-]`、`macro list`、`macro show NAME`、`macro delete NAME` を使う。保存先は `~/.config/rinka/macros.json`（`RINKA_MACROS_PATH` で絶対pathへ変更可）で、0600のローカルplaintext。名前は `^[a-z][a-z0-9_-]{0,63}$`、100件、各20 steps、全体1MBまで。fill値やtokenがstepsに入り得るため、`macro show` はfill値とheader値を既定で `***` にmaskし、原文はlocalの `--reveal` を明示した場合だけ表示する。個別削除は `macro delete NAME`、全件削除はfileの削除。symlink・0600以外の権限・破損fileはfail-closedで拒否し、lockと同directory内の原子的置き換えで同時更新を扱う。C6ではMCPのmacro管理工具と `run_macro` の名前referenceは未実装で、保存macroがVibe Workへ送信される経路はない
+
 ページ由来の本文・URL・タイトルは信頼できないデータ。ツールの説明に明記し、本文は `<rinka-page-content untrusted="true">` で包んで返す。本文中に包装の閉じタグと同じ文言が含まれていても包装から脱出しないようエスケープする（脱出防止）。
 
 操作系ツールの応答に含まれるタブURLは**実行前のスナップショット**（navigate直後のコミット前URLなど）。遷移の成否は `list_tabs` / `read_tab` の追い確認で判定する。
@@ -158,6 +162,7 @@ Origin許可リスト（Vibe Workウェブ版対応）: http層はOriginが loca
 | `RINKA_SUDO_FILL_URLS` | 空 | sudo許可URLのカンマ区切りallowlist（`RINKA_SUDO_FILL=1` のとき空は起動拒否。境界照合） |
 | `RINKA_FILL_MAX_BYTES` | 4096 | fill値の1欄あたりバイト上限 |
 | `RINKA_MACRO_BUDGET_SECONDS` | 300 | `run_macro` の全体予算秒（1〜86400）。超過で打ち切り・部分レポート |
+| `RINKA_MACROS_PATH` | `~/.config/rinka/macros.json` | C6 名前付きmacroの保存先（絶対path・0600） |
 
 既存（v1）: `RINKA_TOKEN` / `RINKA_TOKEN_PATH` / `RINKA_HOST`（localhost系のみ）/ `RINKA_PORT` / `RINKA_READ_MAX_BYTES` / `RINKA_SCREENSHOT_MAX_BYTES` / `RINKA_HISTORY_MAX_ROWS` / `RINKA_AUDIT_PATH`。未知の `RINKA_*` は起動拒否。
 
@@ -276,8 +281,8 @@ L1〜L4が緑で繋がらない場合、第一容疑は **L5（Vibe Work側の�
 
 ```sh
 node --experimental-strip-types --no-warnings test/run-tests.ts      # 既存110テスト（node:test / node:assert）
-node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別41テスト（A1・B2・C1 page_key・C2 fetch_page・C3/C4/C5 read_storage）
-node --experimental-strip-types --no-warnings test/distribution-tests.ts  # B0/B1/B2/C4/C5 privacy・Firefox 140・PNG・XPIの14テスト
+node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別49テスト（A1・B2・C1〜C6）
+node --experimental-strip-types --no-warnings test/distribution-tests.ts  # B0/B1/B2/C4/C5/C6 privacy・Firefox 140・PNG・XPIの15テスト
 node --experimental-strip-types --no-warnings tools/build-icons.ts         # store用PNG生成（commitしない）
 bash tools/ts-style-check.sh                                         # 構文規約のgrep機械検査。exit 0 = 規約どおり
 ```

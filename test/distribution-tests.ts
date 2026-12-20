@@ -1,6 +1,6 @@
 /**
  * rinka test/distribution-tests.ts: 配布・privacy文書と実装の一致検査。
- * B0: data inventory。B1: Firefox 140 consent・PNG icons。B2: options・capability強制。
+ * B0: data inventory。B1: Firefox 140 consent・PNG icons。B2: options・capability強制。C6: 保存macro文書。
  * 既存 suite とは独立に実行する。
  *
  * 実行: node --experimental-strip-types --no-warnings test/distribution-tests.ts
@@ -82,6 +82,20 @@ test("B0: 保存場所・権限・rotation・削除方法をJA/ENへ明記する
   }
   requireTerms(read(JA), ["削除"], JA);
   requireTerms(read(EN), ["delete"], EN);
+});
+
+test("C6: 保存macroのlocal plaintext・mask・削除をJA/ENとREADMEへ明記する", () => {
+  requireTerms(read(JA), [
+    "C6", "macro add", "macro list", "macro show", "macro delete", "--reveal",
+    "ローカルplaintext", "fill値", "header値", "MCP",
+  ], JA);
+  requireTerms(read(EN), [
+    "C6", "macro add", "macro list", "macro show", "macro delete", "--reveal",
+    "local plaintext", "fill values", "header values", "MCP",
+  ], EN);
+  requireTerms(read("README.md"), ["macro add", "macro list", "macro show", "macro delete", "--reveal", "0600"], "README.md");
+  assert.ok(!read(JA).includes("現在このファイルは作らない"), "C6の保存fileを未作成と説明しない");
+  assert.ok(!read(EN).includes("This file is not created currently"), "C6の保存fileを未作成と説明しない");
 });
 
 test("B0: storage・cookie・IndexedDB・fetch headerの境界を固定する", () => {

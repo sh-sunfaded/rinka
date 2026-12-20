@@ -2,7 +2,7 @@
 
 This document maps what the Firefox extension, native host, MCP responses, local files, and external connection paths read, where they send it, and where it remains.
 
-The scope is the **current v0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5 implementation** and features planned for v0.5.0. Do not confuse the sections labeled "Current implementation" and "Planned (not implemented)". A planned feature does not mean that rinka currently collects that data.
+The scope is the **current v0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5/C6 implementation** and features planned for v0.5.0. Do not confuse the sections labeled "Current implementation" and "Planned (not implemented)". A planned feature does not mean that rinka currently collects that data.
 
 Japanese: [PRIVACY.ja.md](PRIVACY.ja.md)
 
@@ -17,8 +17,8 @@ Japanese: [PRIVACY.ja.md](PRIVACY.ja.md)
 | Form input and writes | URLs, selectors, click targets, `page_fill` values | WRITE tool execution | The target page in Firefox, with results returned to Vibe Work | Field counts and value byte lengths, not the values themselves |
 | Storage | One `localStorage` / `sessionStorage` value for a specified key, one `document.cookie` value for a specified name, and one IndexedDB value for a specified database, store, and key (C3/C4/C5, opt-in per area) | `read_storage` execution | Native host and the Vibe Work client calling MCP | The tab ID, key name, area, and IndexedDB database/store, not the value |
 | Fetch headers and cookies | `fetch_url` headers including `Authorization`, and cookies sent by the browser with `credentials: "include"` | `fetch_url`, the READ fetch fallback, and `fetch_page` | The specified target origin | `fetch_url` records header names and byte lengths, not values. `fetch_page` records only tab ID, request URL, and method |
-| Macros | Currently inline steps supplied in a `run_macro` request | Execution or dry run | Native host; each step result goes to Vibe Work | Name, step count, and dryRun only, not the step bodies |
-| Local files and configuration | Bearer token, environment variables, native messaging registration, audit log | Host startup and tool execution | The token is used for MCP authentication | See "Retention and deletion" |
+| Macros | Inline steps in `run_macro` and named macro steps saved by the C6 local CLI, which can contain fill values and header values | Inline execution or dry run, and local CLI add/show/delete | Inline execution goes to the native host and Vibe Work. C6 save/list/show/delete is local only; MCP management tools are not implemented | Inline audit keeps only name, step count, and dryRun. Saved macros remain as local plaintext in `~/.config/rinka/macros.json` (0600) |
+| Local files and configuration | Bearer token, environment variables, native messaging registration, audit log, and C6 saved macros | Host startup, tool execution, and local CLI use | The token is used for MCP authentication. The C6 local CLI alone reads and writes saved macros; they are not sent over MCP currently | See "Retention and deletion" |
 
 For `fetch_url`, header values arrive as Vibe Work arguments, pass through the native host and Firefox extension, and are sent to the specified target origin. Firefox can attach cookies to the target request according to its cookie settings. The fetch response body returns to Vibe Work in the MCP result.
 
@@ -41,6 +41,8 @@ The `options_ui` page has six checkboxes, all OFF by default. The two B2 change 
 `page_key` is a WRITE tool that dispatches `keydown`/`keyup` for a fixed 13-key vocabulary to `document.activeElement`, 1 to 20 times. Modifiers, browser reserved shortcuts such as F5, arbitrary JavaScript, and arbitrary strings are rejected at the host, addon, and in-page layers. Synthetic events have `isTrusted:false`; even when a page handler runs, form submission, text editing, and browser default actions are not guaranteed. The audit records tab ID, key, count, write flag, and pre-execution URL, never page body text.
 
 Real `run_macro` steps use the same `callTool` path and enforcement. A `dryRun` performs static validation only and collects no data, so it requires neither optional consent nor area consent. Capability checks and audit records do not contain header values, fill values, or storage values. Real C3/C4/C5 macro steps also require area consent.
+
+The C6 local CLI (`rinka-host.sh macro add NAME`, `macro list`, `macro show NAME`, `macro delete NAME`) saves named macros as local plaintext in `~/.config/rinka/macros.json` with mode 0600. Names match `^[a-z][a-z0-9_-]{0,63}$`, with at most 100 macros, 20 steps each, and 1MB total. Steps can contain fill values and tokens. `macro show` masks fill values and header values as `***` by default; only the explicit local `--reveal` option displays the original values. `macro delete NAME` deletes one macro, and deleting the file deletes all macros. Symlinks, permissions other than 0600, and corrupted files are rejected fail-closed. A lock and atomic replacement in the same directory handle concurrent updates. C6 does not implement MCP macro management tools or named macro execution, so there is currently no path that sends saved macros to Vibe Work. Any future MCP addition must separately document that definitions travel from the connected client to the native host.
 
 ### Flows outside the browser
 
@@ -81,7 +83,7 @@ This repository can neither inspect nor delete proxy-side logs. HTTPS alone does
 | Audit log | `~/.config/rinka/audit.jsonl`. New files are created as 0600 | At 64KB (65,536 bytes), it rotates to `.1` and keeps one generation. `RINKA_AUDIT_PATH` can change the path. Stop the host, then delete the main file and `.1` |
 | Native messaging registration | Registration file and host launcher that connect Firefox to the host | Remove the registration file and launcher when uninstalling |
 | Storage area consent | Only the `rinkaStorageArea.local`, `rinkaStorageArea.session`, `rinkaStorageArea.cookie`, and `rinkaStorageArea.indexeddb` booleans in Firefox `browser.storage.local`; no page storage values | Switching OFF in Options writes false. Uninstalling the extension removes its extension storage |
-| Saved macros | Not created currently. Inline steps are not persisted; they exist in the request and runtime memory | See the planned `~/.config/rinka/macros.json` below |
+| Saved macros | `~/.config/rinka/macros.json`. The C6 local CLI enforces mode 0600. This is local plaintext and can contain fill values and tokens | Delete one with `rinka-host.sh macro delete NAME`, or delete the file to remove all macros. If `RINKA_MACROS_PATH` changes the location, delete that file too |
 
 Rotation and file deletion do not guarantee secure erasure from backups, Copy-on-Write filesystems, or SSD residual data. Firefox history, cookies, and site data are separate from the rinka audit log and are managed through Firefox settings.
 
@@ -89,9 +91,9 @@ Data on Vibe Work, Tailscale, a proxy, or `cron_relay` requires that service's c
 
 ## Planned (not implemented)
 
-The following are design inputs for v0.5.0 and later. Only features **not implemented in the current v0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5** are listed, and this section does not say that these values are collected now. Every implementing change must update the code, manifest, this document, and `test/distribution-tests.ts` together.
+The following are design inputs for v0.5.0 and later. Only features **not implemented in the current v0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5/C6** are listed, and this section does not say that these values are collected now. Every implementing change must update the code, manifest, this document, and `test/distribution-tests.ts` together.
 
-- **Saved macros**: The proposal is local plaintext in `~/.config/rinka/macros.json` with mode 0600. Fill values and tokens can be present, so storage, listing, MCP transmission during use, and deletion must be explicit before implementation. This file is not created currently.
+- **MCP management and named execution for saved macros (C7/C8)**: C6 local CLI storage in `~/.config/rinka/macros.json` is implemented. The MCP `macro_add`/`macro_list`/`macro_show`/`macro_delete` tools and named `run_macro` references are not implemented. Any MCP addition must document in the same change that definitions travel from the connected client to the native host and that `macro_show` always masks values.
 Introduce additional read capabilities through opt-in and visible permissions in the same change. Do not collect a new data category by default. **B2/C3/C4/C5 enforces consent only for the current `page_fill`, `Authorization` header, `fetch_page`, local/sessionStorage, `document.cookie`, and IndexedDB features. It does not add consent toggles ahead of the planned features above.**
 
 ## User controls

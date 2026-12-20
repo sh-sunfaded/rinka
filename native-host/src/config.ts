@@ -1,7 +1,7 @@
 /**
  * rinka native-host/src/config.ts — 環境変数とトークンの規律（家規1・2の入口）。
  *
- * - RINKA_* の既知varは12種だけ。未知のRINKA_*があれば起動拒否（typo・乗取り防止）。
+ * - RINKA_* は既知varだけを許可。未知のRINKA_*があれば起動拒否（typo・乗取り防止）。
  * - RINKA_HOST は localhost 系のみ（0.0.0.0 等は拒否。家規1：露出は使用時のみかつ自機のみ）。
  * - トークン: RINKA_TOKEN env（テスト/CLI上書き用）> 0600 のトークンファイル
  *   ~/.config/rinka/token。権限が緩い（group/otherに読める/書ける）なら起動拒否。
@@ -12,10 +12,11 @@
  *   RINKA_FILL_MAX_BYTES（fill値の1欄あたり上限・既定4096）。
  * - v3 マクロ: RINKA_MACRO_BUDGET_SECONDS（run_macro全体の予算・既定300。
  *   ステップ毎の15秒打ち切りと合わせ、アドオンのWRITE自動落下とは別系統のhost側上限）。
+ * - C6 保存macro: RINKA_MACROS_PATH（絶対path・既定 ~/.config/rinka/macros.json。実fileは0600を強制）。
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 export type Config = {
   host: string;
@@ -25,6 +26,8 @@ export type Config = {
   screenshotMaxBytes: number;
   historyMaxRows: number;
   auditPath: string;
+  /** C6 名前付きmacroのlocal plaintext保存先。既定 ~/.config/rinka/macros.json。 */
+  macrosPath: string;
   /** WRITE自動落ちまでの秒（家規: 書き忘れ対策。既定30分）。host→addon へ {t:"cfg"} で渡す。 */
   writeTimeoutSec: number;
   /** password欄へのfillが許可されているか（sudo権限。既定false）。 */
@@ -46,6 +49,7 @@ const KNOWN_VARS: ReadonlySet<string> = new Set([
   "RINKA_SCREENSHOT_MAX_BYTES",
   "RINKA_HISTORY_MAX_ROWS",
   "RINKA_AUDIT_PATH",
+  "RINKA_MACROS_PATH",
   "RINKA_WRITE_TIMEOUT_SECONDS",
   "RINKA_SUDO_FILL",
   "RINKA_SUDO_FILL_URLS",
@@ -130,7 +134,7 @@ const parseHttpUrl = (raw: string): URL | null => {
 export const validateEnvironment = (env: Record<string, string | undefined>, homeDir: string): Config => {
   for (const key of Object.keys(env)) {
     if (key.startsWith("RINKA_") && !KNOWN_VARS.has(key)) {
-      throw new Error(`rinka: 未知の環境変数です: ${key}（既知は $(RINKA_TOKEN, RINKA_TOKEN_PATH, RINKA_HOST, RINKA_PORT, RINKA_READ_MAX_BYTES, RINKA_SCREENSHOT_MAX_BYTES, RINKA_HISTORY_MAX_ROWS, RINKA_AUDIT_PATH, RINKA_WRITE_TIMEOUT_SECONDS, RINKA_SUDO_FILL, RINKA_SUDO_FILL_URLS, RINKA_FILL_MAX_BYTES, RINKA_MACRO_BUDGET_SECONDS)）`);
+      throw new Error(`rinka: 未知の環境変数です: ${key}（既知は $(RINKA_TOKEN, RINKA_TOKEN_PATH, RINKA_HOST, RINKA_PORT, RINKA_READ_MAX_BYTES, RINKA_SCREENSHOT_MAX_BYTES, RINKA_HISTORY_MAX_ROWS, RINKA_AUDIT_PATH, RINKA_MACROS_PATH, RINKA_WRITE_TIMEOUT_SECONDS, RINKA_SUDO_FILL, RINKA_SUDO_FILL_URLS, RINKA_FILL_MAX_BYTES, RINKA_MACRO_BUDGET_SECONDS)）`);
     }
   }
 
@@ -156,6 +160,10 @@ export const validateEnvironment = (env: Record<string, string | undefined>, hom
   const historyMaxRows = intRange("RINKA_HISTORY_MAX_ROWS", env.RINKA_HISTORY_MAX_ROWS, 20, 1, 1000);
   // 既定は ~/.config/rinka/audit.jsonl（Firefox spawn の working directory が不定なため相対パスは避ける）
   const auditPath = env.RINKA_AUDIT_PATH ?? join(homeDir, ".config", "rinka", "audit.jsonl");
+  const macrosPath = env.RINKA_MACROS_PATH ?? join(homeDir, ".config", "rinka", "macros.json");
+  if (!isAbsolute(macrosPath)) {
+    throw new Error(`rinka: RINKA_MACROS_PATH は絶対pathで指定してください（実測: ${macrosPath}）`);
+  }
 
   const writeTimeoutSec = intRange("RINKA_WRITE_TIMEOUT_SECONDS", env.RINKA_WRITE_TIMEOUT_SECONDS, 1800, 1, 86400);
   const sudoFill = boolStrict("RINKA_SUDO_FILL", env.RINKA_SUDO_FILL);
@@ -169,5 +177,5 @@ export const validateEnvironment = (env: Record<string, string | undefined>, hom
 
   const token = loadToken(env, homeDir);
 
-  return { host, port, token, readMaxBytes, screenshotMaxBytes, historyMaxRows, auditPath, writeTimeoutSec, sudoFill, sudoFillUrls, fillMaxBytes, macroBudgetSec };
+  return { host, port, token, readMaxBytes, screenshotMaxBytes, historyMaxRows, auditPath, macrosPath, writeTimeoutSec, sudoFill, sudoFillUrls, fillMaxBytes, macroBudgetSec };
 };

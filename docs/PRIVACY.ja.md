@@ -2,7 +2,7 @@
 
 この文書は、Firefox拡張・native host・MCP応答・ローカルファイル・外部接続経路について、何を読み、どこへ渡し、どこに残すかを対応づける。
 
-対象は **v0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5** の現行実装と、v0.5.0で計画中の機能である。各節の「現在の実装」と「予定（未実装）」を混同しないこと。予定機能を、現在すでに収集しているとは読めない。
+対象は **v0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5/C6** の現行実装と、v0.5.0で計画中の機能である。各節の「現在の実装」と「予定（未実装）」を混同しないこと。予定機能を、現在すでに収集しているとは読めない。
 
 English: [PRIVACY.en.md](PRIVACY.en.md)
 
@@ -17,8 +17,8 @@ English: [PRIVACY.en.md](PRIVACY.en.md)
 | フォーム入力と書込み | URL、selector、クリック対象、`page_fill`の値、`page_key`のkeyと回数 | WRITE工具の実行時 | Firefoxの対象ページ、結果はVibe Workへ | fill値そのものではなくフィールド数と値のバイト長、keyと回数を記録 |
 | storage | 指定キーの`localStorage` / `sessionStorage`値、指定nameの`document.cookie`値、指定DB・store・keyのIndexedDB値を各1件（C3/C4/C5・area別opt-in） | `read_storage`の実行時 | native host、MCPを呼んだVibe Work | 値は記録せず、タブID・キー名・areaとIndexedDBのdatabase/storeを記録 |
 | fetchヘッダーとcookie | `fetch_url`の`Authorization`を含む任意header、ブラウザが`credentials: "include"`で送るcookie | `fetch_url`、READのfetch fallback、`fetch_page`の実行時 | 指定した対象origin | `fetch_url`のheader値は記録せず名前とバイト長を記録。`fetch_page`はtabId・要求URL・methodのみ記録 |
-| マクロ | 現在は`run_macro`リクエストに含めるinline steps | 実行・dryRun時 | native host、各stepの結果はVibe Workへ | 名前・ステップ数・dryRunだけを記録し、steps本文は記録しない |
-| ローカルファイルと設定 | Bearer token、環境変数、native messaging登録、監査ログ | host起動・工具実行時 | tokenはMCP認証に使用 | 下の「保存と削除」を参照 |
+| マクロ | `run_macro`のinline stepsと、C6 local CLIが保存した名前付きmacroのsteps（fill値・header値を含み得る） | inline実行・dryRun時、local CLIのadd/show/delete時 | inline実行はnative hostとVibe Work。C6の保存・一覧・表示・削除はlocal完結で、MCP管理工具は未実装 | inline監査は名前・ステップ数・dryRunだけ。保存macroは`~/.config/rinka/macros.json`（0600）にローカルplaintextで残る |
+| ローカルファイルと設定 | Bearer token、環境変数、native messaging登録、監査ログ、C6の保存macro | host起動・工具実行・local CLI時 | tokenはMCP認証に使用。C6の保存macroはlocal CLIだけが読み書きし、現時点ではMCPへ送らない | 下の「保存と削除」を参照 |
 
 `fetch_url`のheader値は、Vibe Workからの引数としてnative hostとFirefox拡張も経由し、指定した対象originへ送る。cookieはFirefoxがcookie設定に従って対象originへ付与し得る。fetch応答本文はMCP結果としてVibe Workへ戻る。
 
@@ -41,6 +41,8 @@ MCP応答shapeは`tab`・`key`・`exists`・`truncated`・`value`の既存5欄�
 `page_key`は固定13語彙の`keydown`/`keyup`を`document.activeElement`へ1〜20回合成するWRITE工具である。modifier・F5等のbrowser reserved shortcut・任意JS/任意文字列はhost・addon・in-pageの3段で拒否する。合成イベントは`isTrusted:false`で、ページ側handlerが動いてもform送信・文字編集・browser既定動作を保証しない。監査にはtab ID・key・回数・write・実行前URLを記録し、ページ本文は記録しない。
 
 `run_macro`の実stepも同じ`callTool`経由で強制する。`dryRun`は静的検査だけでデータを収集しないため、optional同意もarea別同意も要求しない。capability検査・監査へheader値やfill値、storage値を書かない。C3/C4/C5の実stepもarea別同意を要求する。
+
+C6のlocal CLI（`rinka-host.sh macro add NAME`、`macro list`、`macro show NAME`、`macro delete NAME`）は、名前付きmacroを`~/.config/rinka/macros.json`へ0600のローカルplaintextで保存する。名前は`^[a-z][a-z0-9_-]{0,63}$`、100件、各20 steps、全体1MBまで。fill値やtokenがstepsに入り得る。`macro show`はfill値とheader値を既定で`***`へmaskし、原文はlocalの`--reveal`を明示した場合だけ表示する。`macro delete NAME`で個別削除し、file自体を削除すれば全macroを削除できる。symlink、0600以外の権限、破損fileはfail-closedで拒否し、lockと同directory内の原子的置き換えで同時更新を扱う。C6ではMCPのmacro管理工具と名前reference実行は未実装なので、保存macroがVibe Workへ送信される経路はまだない。将来MCPから追加する場合は、定義が接続済みclientからnative hostへ渡ることを別途明示する。
 
 ### ブラウザ外へ渡る流れ
 
@@ -81,7 +83,7 @@ Funnelを使わない汎用HTTPS proxyも、利用者が明示的に設定した
 | 監査ログ | `~/.config/rinka/audit.jsonl`。新規作成時は0600 | 64KB（65,536バイト）に達すると`.1`へローテーションし、世代は1つ。`RINKA_AUDIT_PATH`で変更可能。host停止後に本体と`.1`を削除 |
 | Native messaging登録 | Firefoxが拡張とhostを接続するための登録ファイルとhost launcher | アンインストール時は登録ファイルとlauncherも削除 |
 | storage area同意 | Firefoxの`browser.storage.local`に`rinkaStorageArea.local` / `rinkaStorageArea.session` / `rinkaStorageArea.cookie` / `rinkaStorageArea.indexeddb`のbooleanだけ。ページstorage値は保存しない | OptionsでOFFにするとfalseへ更新。拡張を削除すればFirefoxが拡張storageも削除 |
-| 保存マクロ | 現在は作らない。inline stepsは永続保存せず、リクエストと実行時メモリで扱う | 将来の`~/.config/rinka/macros.json`は下の予定節を参照 |
+| 保存マクロ | `~/.config/rinka/macros.json`。C6 local CLIが0600を強制し、fill値やtokenを含み得るローカルplaintext | `rinka-host.sh macro delete NAME`で個別削除。fileを削除すれば全件削除。`RINKA_MACROS_PATH`で変更した場合はそのfileも削除 |
 
 ローテーションやファイル削除は、バックアップ、Copy-on-Write filesystem、SSDの残存データまで確実に消去することを保証しない。Firefox側の履歴・cookie・site dataはrinkaの監査ログとは別で、Firefoxの設定から管理する。
 
@@ -89,9 +91,9 @@ Vibe Work、Tailscale、proxy、`cron_relay`側のデータは、各サービス
 
 ## 予定（未実装）
 
-以下はv0.5.0以降の設計入力である。**現在のv0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5では未実装**の機能だけを列挙しており、現時点でこれらの値を収集しているという説明ではない。実装する変更では、コード・manifest・この文書・`test/distribution-tests.ts`を同じ変更で更新する。
+以下はv0.5.0以降の設計入力である。**現在のv0.4.7 + A1/B0/B1/B2/C1/C2/C3/C4/C5/C6では未実装**の機能だけを列挙しており、現時点でこれらの値を収集しているという説明ではない。実装する変更では、コード・manifest・この文書・`test/distribution-tests.ts`を同じ変更で更新する。
 
-- **保存マクロ**: `~/.config/rinka/macros.json`を0600のローカルplaintextで保存する案である。fill値やtokenが入り得るため、保存・一覧・実行時のMCP送信・削除を実装前に明示する。現在このファイルは作らない。
+- **保存macroのMCP管理と名前reference実行（C7/C8）**: C6のlocal CLIによる`~/.config/rinka/macros.json`の保存は実装済み。MCPの`macro_add`/`macro_list`/`macro_show`/`macro_delete`と`run_macro`の名前referenceは未実装。MCP追加時は定義が接続済みclientからnative hostへ渡り、`macro_show`は常にmaskすることを同じ変更で明示する。
 追加の読み取り能力を実装するときは、opt-inと権限表示を同じ変更で導入する。既定で新しいデータカテゴリを収集しない。**B2/C3/C4/C5は現行の`page_fill`・`Authorization` header・`fetch_page`・local/sessionStorage・`document.cookie`・IndexedDBだけを強制済みへ更新しており、上の予定機能へ同意toggleを先行追加したものではない。**
 
 ## 利用者の制御

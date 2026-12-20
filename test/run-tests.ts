@@ -66,6 +66,7 @@ const testConfig = (over: Partial<Config> = {}): Config => {
     screenshotMaxBytes: 4194304,
     historyMaxRows: 20,
     auditPath: "/dev/null",
+    macrosPath: join(tmp, "macros.json"),
     writeTimeoutSec: 1800,
     sudoFill: false,
     sudoFillUrls: [],

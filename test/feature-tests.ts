@@ -56,6 +56,7 @@ const testConfig = (): Config => ({
   screenshotMaxBytes: 4194304,
   historyMaxRows: 20,
   auditPath: "/dev/null",
+  macrosPath: join(tmp, "macros.json"),
   writeTimeoutSec: 1800,
   sudoFill: false,
   sudoFillUrls: [],
@@ -440,3 +441,4 @@ await import("./c2-feature-tests.ts");
 await import("./c3-feature-tests.ts");
 await import("./c4-feature-tests.ts");
 await import("./c5-feature-tests.ts");
+await import("./c6-feature-tests.ts");

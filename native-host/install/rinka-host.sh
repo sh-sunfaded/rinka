@@ -4,6 +4,8 @@
 # 使い方:
 #   rinka-host.sh              … host起動（Firefoxが使う。stdin/stdoutはNative Messaging素）
 #   rinka-host.sh token        … ~/.config/rinka/token に0600で32字トークンを生成
+#   rinka-host.sh macro add/list/show/delete … 名前付きmacroを~/.config/rinka/macros.json（0600）で管理
+#                                showは既定でfill/header値をmask。localの--revealだけが原文を表示
 #   rinka-host.sh check [URL]  … 接続点検。正トークン+許可Origin（chat.mistral.ai）で
 #                                pingを撃ち、応答から原因を1秒で断定する（要 curl）:
 #                                200/202=hostは正常（Vibe Work側の登録を見直す）
@@ -29,6 +31,11 @@ if [[ "${1:-}" == "token" ]]; then
   chmod 600 "$RINKA_TOKEN_PATH"
   echo "rinka: トークンを $RINKA_TOKEN_PATH に生成しました（0600）"
   exit 0
+fi
+
+if [[ "${1:-}" == "macro" ]]; then
+  shift
+  exec node --experimental-strip-types --no-warnings "$HERE/../src/macros.ts" "$@"
 fi
 
 if [[ "${1:-}" == "check" ]]; then
