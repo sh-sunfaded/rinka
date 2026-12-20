@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800">
+<rect x="0" y="0" width="1280" height="800" fill="#0b090f"/>
+<rect x="48" y="48" width="1184" height="704" fill="#fcF7FD"/>
+<text x="88" y="112" font-size="40" fill="#0b090f">RINKA MODES</text>
+<text x="88" y="154" font-size="20" fill="#0b090f">OFF / READ / WRITE WITH A REQUIRED NATIVE HOST</text>
+<rect x="88" y="202" width="336" height="360" fill="#0b090f"/>
+<rect x="472" y="202" width="336" height="360" fill="#d8d0dc"/>
+<rect x="856" y="202" width="336" height="360" fill="#0b090f"/>
+<text x="120" y="260" font-size="32" fill="#fcF7FD">OFF</text>
+<text x="120" y="322" font-size="20" fill="#fcF7FD">HOST PROCESS</text>
+<text x="120" y="354" font-size="20" fill="#fcF7FD">STOPPED</text>
+<text x="120" y="438" font-size="20" fill="#fcF7FD">NO LISTENER</text>
+<text x="504" y="260" font-size="32" fill="#0b090f">READ</text>
+<text x="504" y="322" font-size="20" fill="#0b090f">13 READ TOOLS</text>
+<text x="504" y="354" font-size="20" fill="#0b090f">DEFAULT MODE</text>
+<text x="504" y="438" font-size="20" fill="#0b090f">LOCAL HOST</text>
+<text x="888" y="260" font-size="32" fill="#fcF7FD">WRITE</text>
+<text x="888" y="322" font-size="20" fill="#fcF7FD">13 WRITE TOOLS</text>
+<text x="888" y="354" font-size="20" fill="#fcF7FD">TARGET GUARDS</text>
+<text x="888" y="438" font-size="20" fill="#fcF7FD">AUTO FALLBACK</text>
+<text x="88" y="622" font-size="24" fill="#0b090f">27 TOOLS TOTAL: 13 READ + 13 WRITE + 1 MACRO</text>
+<text x="88" y="704" font-size="20" fill="#0b090f">DUMMY DATA - NOT FIREFOX OBSERVATION</text>
+</svg>

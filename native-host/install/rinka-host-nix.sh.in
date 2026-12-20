@@ -1,0 +1,4 @@
+#!@bash@/bin/bash
+# Nix package wrapper。substituteInPlaceが絶対pathへ置換する。
+export RINKA_NODE="@node@/bin/node"
+exec "@bash@/bin/bash" "@out@/share/rinka/native-host/install/rinka-host.sh" "$@"

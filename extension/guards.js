@@ -20,6 +20,7 @@ var WRITE_CMDS = new Set([
   "page/click",
   "page/fill",
   "page/scroll",
+  "page/key",
 ]);
 
 var WRITE_MODE_GUIDE =
@@ -164,6 +165,90 @@ function requireFetchOrigin(targetUrl, origins) {
   throw new Error(FETCH_ORIGIN_GUIDE);
 }
 
+const PAGE_KEYS = [
+  "Enter", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+  "Home", "End", "PageUp", "PageDown", "Backspace", "Delete",
+];
+
+/** C1: host・addon・in-pageの3段で同じ語彙を強制する。modifier含む未知argは存在自体を拒否。 */
+function requirePageKeyArgs(args) {
+  if (typeof args !== "object" || args === null || Array.isArray(args)) throw new Error("page_key: 引数が不正です");
+  const allowed = new Set(["tabId", "key", "times"]);
+  for (const name of Object.keys(args)) {
+    if (!allowed.has(name)) throw new Error("page_key: modifier・browser reserved shortcut・未知の引数は受付けません: " + name);
+  }
+  if (typeof args.tabId !== "number" || !Number.isInteger(args.tabId)) throw new Error("page_key: tabId は整数で指定してください");
+  if (typeof args.key !== "string" || !PAGE_KEYS.includes(args.key)) throw new Error("page_key: key は固定13語彙で指定してください（F5等のbrowser reserved shortcutは不可）");
+  const times = args.times === undefined ? 1 : args.times;
+  if (typeof times !== "number" || !Number.isInteger(times) || times < 1 || times > 20) throw new Error("page_key: times は1〜20の整数で指定してください");
+  return { tabId: args.tabId, key: args.key, times };
+}
+
+/** C11: offset/limitのどちらかがあるときだけpaging要求とみなす（旧hostのdirect callは旧shapeのまま）。 */
+function hasPagingArgs(args) {
+  return typeof args === "object" && args !== null && !Array.isArray(args) &&
+    (Object.prototype.hasOwnProperty.call(args, "offset") || Object.prototype.hasOwnProperty.call(args, "limit"));
+}
+
+/** C11: response pagingの正規化（Unicode code point単位・addon側の絶対上限は100万）。 */
+function requirePaging(args) {
+  if (typeof args !== "object" || args === null || Array.isArray(args)) throw new Error("paging: 引数が不正です");
+  const offset = args.offset === undefined ? 0 : args.offset;
+  if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) {
+    throw new Error("offset は0以上の安全な整数で指定してください");
+  }
+  const limit = args.limit === undefined ? 100000 : args.limit;
+  if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 1000000) {
+    throw new Error("limit は1〜1000000の整数で指定してください");
+  }
+  return { offset, limit, explicit: args.offset !== undefined || args.limit !== undefined };
+}
+
+/** C11: code-point window。page.offsetは要求値のまま、nextOffsetはclampしたstartから計算する（hostの照合と同一）。
+ *  in-page関数は直列化注入で外部スコープを参照できないため、同じ計算を関数内にもインラインで持たせる。 */
+function pageWindow(text, paging) {
+  const chars = Array.from(text);
+  const total = chars.length;
+  const start = Math.min(paging.offset, total);
+  const remaining = paging.offset < total ? total - paging.offset : 0;
+  const length = Math.min(paging.limit, remaining);
+  const truncated = start + length < total;
+  return {
+    text: chars.slice(start, start + length).join(""),
+    page: { offset: paging.offset, total, truncated, nextOffset: truncated ? start + length : null },
+  };
+}
+
+/** C2: fetch_pageはtabId/url/methodとC11のoffset/limitだけ。対象タブと同一originの絶対http(s)、userinfoなし、GET/HEADに固定する。 */
+function requirePageFetchArgs(args, tabUrl) {
+  if (typeof args !== "object" || args === null || Array.isArray(args)) throw new Error("fetch_page: 引数が不正です");
+  const allowed = new Set(["tabId", "url", "method", "offset", "limit"]);
+  for (const name of Object.keys(args)) {
+    if (!allowed.has(name)) throw new Error("fetch_page: headers・credential/redirect上書き・関数・未知の引数は受付けません: " + name);
+  }
+  if (typeof args.tabId !== "number" || !Number.isInteger(args.tabId)) throw new Error("fetch_page: tabId は整数で指定してください");
+  const rawUrl = requireHttpUrl(args.url);
+  let url;
+  let tab;
+  try {
+    url = new URL(rawUrl);
+    tab = new URL(tabUrl);
+  } catch {
+    throw new Error("fetch_page: url とタブURLは絶対http(s) URLである必要があります");
+  }
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username !== "" || url.password !== "") {
+    throw new Error("fetch_page: url はuserinfoを含まない絶対http(s) URLで指定してください");
+  }
+  const tabOrigin = originOf(tabUrl);
+  if (tabOrigin === null || url.origin !== tabOrigin) {
+    throw new Error("fetch_page: 要求URLのoriginは対象タブと同一originでなければなりません");
+  }
+  const method = args.method === undefined ? "GET" : args.method;
+  if (method !== "GET" && method !== "HEAD") throw new Error("fetch_page: method は GET または HEAD で指定してください");
+  const paging = hasPagingArgs(args) ? requirePaging(args) : null;
+  return { tabId: args.tabId, url: rawUrl, method, ...(paging === null ? {} : { paging }) };
+}
+
 globalThis.rinkaGuards = {
   WRITE_CMDS,
   WRITE_MODE_GUIDE,
@@ -180,4 +265,9 @@ globalThis.rinkaGuards = {
   FETCH_ORIGIN_GUIDE,
   fetchHeaders,
   requireFetchOrigin,
+  requirePageKeyArgs,
+  requirePageFetchArgs,
+  hasPagingArgs,
+  requirePaging,
+  pageWindow,
 };

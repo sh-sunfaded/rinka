@@ -1,2 +1,5 @@
 .idea/
 dist/
+/extension/icons/icon-*.png
+/store/icons/
+/store/screenshots/png/

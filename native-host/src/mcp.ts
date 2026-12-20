@@ -12,12 +12,13 @@
  * - 構文規約: as断言不使用（raw/params は形状ガードで絞る・as const も使わず型で固定）。
  */
 
+import { toStructuredError } from "./errors.ts";
 import { TOOLS, callTool, isKnownTool } from "./tools.ts";
 import type { ToolDeps } from "./tools.ts";
 import { isRecord } from "./types.ts";
 
 export const SUPPORTED_PROTOCOL = "2025-06-18";
-export const SERVER_INFO = { name: "rinka", version: "0.4.7" }; // v0.4.7: page_fill contenteditable対応（execCommand insertText＋フォールバック・既存検査は不変）。直前v0.4.6: page_probeのpassword値マスク＋open_tab直後fetch_urlレース修正＋rinka-host.sh diagnose（5層復旧診断）
+export const SERVER_INFO = { name: "rinka", version: "0.5.0" }; // v0.5.0: A1〜A6・B0〜B3・C1〜C11を累積した未署名candidate。直前v0.4.7: page_fill contenteditable対応
 
 export type RpcOk = { jsonrpc: "2.0"; id: unknown; result: Record<string, unknown> };
 export type RpcErr = { jsonrpc: "2.0"; id: unknown; error: { code: number; message: string } };
@@ -95,11 +96,14 @@ export const handleRpcMessage = async (raw: unknown, deps: ToolDeps): Promise<Rp
           isError: false,
         });
       } catch (e) {
-        const message = e instanceof Error ? e.message : String(e);
-        return ok(id, {
+        const structured = toStructuredError(e);
+        const message = structured === null ? (e instanceof Error ? e.message : String(e)) : structured.message;
+        const result: Record<string, unknown> = {
           content: [{ type: "text", text: `rinka tool error: ${message}` }],
           isError: true,
-        });
+        };
+        if (structured !== null) result.structuredContent = { error: structured };
+        return ok(id, result);
       }
     }
 

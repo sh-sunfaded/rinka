@@ -1,5 +1,5 @@
 /**
- * rinka tools/build-xpi.ts — extension/ から配布用 .xpi（= zip）を組む。
+ * rinka tools/build-xpi.ts: extension/ から配布用 .xpi（= zip）を組む。
  * 依存ゼロ規約どおり Node 標準ライブラリのみ（zip本体は手組・STORED・固定日付で決定的）。
  *
  * 使い方（リポジトリのルートで）:
@@ -18,6 +18,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32 } from "node:zlib";
+import { renderIcon } from "./build-icons.ts";
 
 /** 決定的な固定日付（DOS時間: 1980-01-01 00:00。書庫ビルドに実測時刻を混ぜない）。 */
 const DOS_TIME = 0x0000;
@@ -43,12 +44,28 @@ const writeU32 = (buf: Buffer, pos: number, v: number): void => {
   buf.writeUInt32LE(v >>> 0, pos);
 };
 
+/** ZIP内pathを1つの安全な相対pathに限定する。 */
+export const validateArchivePath = (name: string): void => {
+  const invalid = name.length === 0
+    || name.startsWith("/")
+    || /^[A-Za-z]:($|\/)/.test(name)
+    || name.includes("\\")
+    || /[\u0000-\u001f\u007f]/.test(name)
+    || Buffer.byteLength(name, "utf8") > 65535
+    || name.split("/").some((part) => part === "" || part === "." || part === "..");
+  if (invalid) throw new Error(`rinka: unsafe archive path: ${JSON.stringify(name)}`);
+};
+
 /** entries 全体を STORED の zip に組む。 */
 export const buildXpi = (entries: XpiEntry[]): Buffer => {
   const chunks: Buffer[] = [];
   const central: Buffer[] = [];
+  const seen = new Set<string>();
   let offset = 0;
   for (const e of entries) {
+    validateArchivePath(e.name);
+    if (seen.has(e.name)) throw new Error(`rinka: duplicate archive entry: ${e.name}`);
+    seen.add(e.name);
     const name = Buffer.from(e.name, "utf8");
     const crc = crc32(e.data) >>> 0;
     const size = e.data.length;
@@ -168,11 +185,22 @@ export const buildExtensionXpi = (rootDir: string, outDir: string): string => {
   const manifest = JSON.parse(readFileSync(join(extDir, "manifest.json"), "utf8"));
   const version = typeof manifest.version === "string" ? manifest.version : "";
   if (version === "") throw new Error("rinka: manifest.json に version がありません");
+  const iconSvg = readFileSync(join(extDir, "icons", "icon.svg"));
+  const iconSvgText = iconSvg.toString("utf8");
   const entries: XpiEntry[] = [
     { name: "manifest.json", data: readFileSync(join(extDir, "manifest.json")) },
+    { name: "options.html", data: readFileSync(join(extDir, "options.html")) },
+    { name: "options.css", data: readFileSync(join(extDir, "options.css")) },
+    { name: "capabilities.js", data: readFileSync(join(extDir, "capabilities.js")) },
+    { name: "options.js", data: readFileSync(join(extDir, "options.js")) },
     { name: "guards.js", data: readFileSync(join(extDir, "guards.js")) },
+    { name: "errors.js", data: readFileSync(join(extDir, "errors.js")) },
     { name: "background.js", data: readFileSync(join(extDir, "background.js")) },
-    { name: "icons/icon.svg", data: readFileSync(join(extDir, "icons", "icon.svg")) },
+    { name: "icons/icon.svg", data: iconSvg },
+    ...[16, 32, 48, 64, 96, 128].map((size): XpiEntry => ({
+      name: `icons/icon-${size}.png`,
+      data: renderIcon(iconSvgText, size),
+    })),
   ];
   const xpi = buildXpi(entries);
   verifyStored(xpi, entries); // 出力前に自己検証（信頼できない配布物を作らない）

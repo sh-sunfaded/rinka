@@ -26,7 +26,7 @@ import { startServer, tokenMatches } from "../native-host/src/http.ts";
 import type { RunningServer } from "../native-host/src/http.ts";
 import { buildXpi, buildExtensionXpi, readCentralDirectory, verifyStored } from "../tools/build-xpi.ts";
 import { isRecord } from "../native-host/src/types.ts";
-import type { Backend, BackendMode, FillField, HttpHeader } from "../native-host/src/types.ts";
+import type { Backend, BackendMode, FillField, HttpHeader, PageKey } from "../native-host/src/types.ts";
 import type { ToolDeps } from "../native-host/src/tools.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -66,11 +66,15 @@ const testConfig = (over: Partial<Config> = {}): Config => {
     screenshotMaxBytes: 4194304,
     historyMaxRows: 20,
     auditPath: "/dev/null",
+    macrosPath: join(tmp, "macros.json"),
+    macroAdmin: false,
     writeTimeoutSec: 1800,
     sudoFill: false,
     sudoFillUrls: [],
     fillMaxBytes: 4096,
     macroBudgetSec: 300,
+  sliceChars: 100000,
+    macroMaxResponseBytes: null,
     ...over,
   };
 };
@@ -83,6 +87,9 @@ const createFakeBackend = (): Backend & { mode: BackendMode; seen: string[] } =>
     mode: "read",
     seen: [],
     getMode: (): BackendMode => fake.mode,
+    // 既存110件はB2/C3/C4前の成功経路を回帰検査する。既定OFFの証明はfeature-tests側の空consentで行う。
+    getCapabilities: () => ["personallyIdentifyingInfo", "authenticationInfo"],
+    getStorageAreas: () => ["local", "session", "cookie"],
     listTabs: async () => ({ tabs: [{ tabId: 7, url: "https://example.invalid/a", title: "例A", active: true }] }),
     readTab: async (tabId: number) => ({ tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, text: "本文SECRETTEXT-MARKERだよ" }),
     screenshot: async (tabId: number) => ({ tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, base64: "QUJDRA==" }),
@@ -112,7 +119,20 @@ const createFakeBackend = (): Backend & { mode: BackendMode; seen: string[] } =>
       fake.seen.push(`fetch:${method}:${url}:${headers.length}`);
       return { status: 200, ok: true, contentType: "application/json", body: "本文SECRETFETCH-MARKERだよ" };
     },
-    readStorage: async (tabId: number, key: string) => {
+    fetchPage: async (tabId: number, url: string, method: "GET" | "HEAD") => {
+      fake.seen.push(`page-fetch:${tabId}:${method}:${url}`);
+      return {
+        tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true },
+        url,
+        method,
+        responseUrl: url,
+        status: 200,
+        ok: true,
+        contentType: "text/plain",
+        body: method === "HEAD" ? "" : "本文SECRETPAGEFETCH-MARKERだよ",
+      };
+    },
+    readStorage: async (tabId: number, key: string, area: "local" | "session") => {
       fake.seen.push(`storage:${tabId}:${key}`);
       if (key === "absent") return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, value: null, exists: false, truncated: false };
       return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, value: `値SECRETSTORAGE-MARKER(${key})`, exists: true, truncated: false };
@@ -133,28 +153,32 @@ const createFakeBackend = (): Backend & { mode: BackendMode; seen: string[] } =>
     },
     navigateTab: async (tabId: number, url: string) => {
       fake.seen.push(`navigate:${tabId}:${url}`);
-      return { tab: { tabId, url: "https://example.invalid/before", title: "前", active: true }, tabAfter: { tabId, url, title: "後", active: true } };
+      return { tab: { tabId, url: "https://example.invalid/before", title: "前", active: true }, tabAfter: { tabId, url, title: "後", active: true }, navigation: "committed" };
     },
     reloadTab: async (tabId: number, bypassCache: boolean) => {
       fake.seen.push(`reload:${tabId}:${bypassCache}`);
-      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true } };
+      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, tabAfter: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, navigation: "unknown" };
     },
     goTab: async (tabId: number, dir: "back" | "forward") => {
       fake.seen.push(`go:${tabId}:${dir}`);
-      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true } };
+      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, tabAfter: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, navigation: "unknown" };
     },
     pageClick: async (tabId: number, target: { selector?: string; x?: number; y?: number }) => {
       const desc = target.selector !== undefined ? target.selector : `${target.x ?? "?"},${target.y ?? "?"}`;
       fake.seen.push(`click:${tabId}:${desc}`);
-      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, element: "a#top" };
+      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, tabAfter: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, navigation: "unknown", element: "a#top" };
     },
     pageFill: async (tabId: number, fields: FillField[], sudo: { fill: boolean; urls: string[] }) => {
       fake.seen.push(`fill:${tabId}:${fields.length}:${sudo.fill}`);
-      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, fields: fields.map((f) => ({ selector: f.selector, valueLength: f.value.length })) };
+      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, tabAfter: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, navigation: "unknown", fields: fields.map((f) => ({ selector: f.selector, valueLength: f.value.length })) };
     },
     pageScroll: async (tabId: number, direction: "up" | "down", amount: number) => {
       fake.seen.push(`scroll:${tabId}:${direction}:${amount}`);
-      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, scrollY: 600 };
+      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, tabAfter: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, navigation: "unknown", scrollY: 600 };
+    },
+    pageKey: async (tabId: number, key: PageKey, times: number) => {
+      fake.seen.push(`key:${tabId}:${key}:${times}`);
+      return { tab: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, tabAfter: { tabId, url: "https://example.invalid/a", title: "例A", active: true }, navigation: "unknown", key, times };
     },
   };
   return fake;
@@ -330,22 +354,27 @@ const toolDeps2 = (backend: Backend, cfg: Partial<Config> = {}): ToolDeps => {
   return { config: testConfig(cfg), audit: createAudit(join(tmp, "tools-audit.jsonl"), fixedClock), backend, now: () => 0 };
 };
 
-test("tools: 21ツール定義（読み取り10＋書込み10＋マクロ1）", () => {
-  assert.equal(TOOLS.length, 21);
+test("tools: 27ツール定義（読み取り13＋書込み13＋マクロ1）", () => {
+  assert.equal(TOOLS.length, 27);
   assert.deepEqual(
     TOOLS.map((t) => t.name),
     [
       "list_tabs", "read_tab", "screenshot", "search_history", "select_options",
-      "page_probe", "table_read", "wait_tab", "fetch_url", "read_storage",
+      "page_probe", "table_read", "wait_tab", "fetch_url", "fetch_page", "read_storage",
+      "macro_list", "macro_show",
       "open_tab", "close_tab", "activate_tab",
       "navigate_tab", "reload_tab", "go_back", "go_forward",
-      "page_click", "page_fill", "page_scroll",
+      "page_click", "page_fill", "page_scroll", "page_key", "macro_add", "macro_delete",
       "run_macro",
     ],
   );
-  for (const t of TOOLS) assert.ok(t.description.includes("信頼できない"), `${t.name}: untrusted注記が必要`);
-  for (const t of TOOLS.slice(10)) {
-    assert.ok(t.description.includes("WRITE状態"), `${t.name}: WRITE制限の注記が必要`);
+  for (const t of TOOLS) {
+    assert.ok(t.description.includes("信頼できない"), `${t.name}: untrusted注記が必要`);
+    if (isWriteTool(t.name)) assert.ok(t.description.includes("WRITE状態"), `${t.name}: WRITE制限の注記が必要`);
+  }
+  for (const name of ["macro_list", "macro_show"]) {
+    const tool = TOOLS.find((candidate) => candidate.name === name);
+    assert.ok(tool?.description.includes("READ/WRITE両状態"), `${name}: READ分類の注記が必要`);
   }
 });
 
@@ -409,6 +438,10 @@ test("tools v4: select_options wrapperで包む・監査に選択肢文言なし
   assert.equal(expectString(expectRecord(opts[0], "options[0]").value, "value"), "a");
   assert.equal(expectRecord(opts[0], "options[0]").selected, true);
   assert.equal(expectRecord(opts[1], "options[1]").selected, false);
+  assert.deepEqual(r.selectedValues, ["a"]);
+  assert.deepEqual(r.selectedTexts, ["A択 SECRETOPT-MARKER"]);
+  assert.equal(r.optionCount, 2);
+  assert.equal(r.selectionTruncated, false);
   assert.ok(!readFileSync(logPath, "utf8").includes("SECRETOPT-MARKER"), "監査ログに選択肢文言を書かない");
   assert.ok(readFileSync(logPath, "utf8").includes("select_options"), "監査に工具名");
 });
@@ -573,7 +606,7 @@ test("tools: fetch_url — readMaxBytes上限強制（read_tabと同一経路）
   assert.ok(!c.endsWith("\uFFFD"), "末尾の壊れたUTF-8は捨てる");
 });
 
-// ============ 5a5. tools read_storage（仕様会議第6回・READ工具・localStorage読み取り・監査はキー名のみ） ============
+// ============ 5a5. tools read_storage（仕様会議第6回・READ工具・local/session/cookie読み取り・監査はキー名のみ） ============
 
 test("tools: read_storage — wrapperで包む・監査に値を書かない", async () => {
   const logPath = join(tmp, "storage-audit.jsonl");
@@ -627,7 +660,7 @@ test("tools: fetch_url — READ工具（WRITE工具でない・macroのcallに�
 
 test("tools v2: READ状態の書込みは二次ガードで拒否（WRITE案内）", async () => {
   const deps = toolDeps(); // FakeBackend.mode = "read"
-  for (const name of ["open_tab", "close_tab", "activate_tab", "navigate_tab", "reload_tab", "go_back", "go_forward", "page_click", "page_fill", "page_scroll"]) {
+  for (const name of ["open_tab", "close_tab", "activate_tab", "navigate_tab", "reload_tab", "go_back", "go_forward", "page_click", "page_fill", "page_scroll", "page_key"]) {
     await assert.rejects(callTool(name, { tabId: 7, url: "https://example.invalid/x" }, deps), /WRITE/, `${name}: READでは拒否すべき`);
   }
 });
@@ -775,7 +808,7 @@ test("mcp: ping / tools/list", async () => {
   const l = await handleRpcMessage({ jsonrpc: "2.0", id: 3, method: "tools/list" }, mcpDeps);
   assert.ok(isRpcOk(l));
   assert.ok(l !== null);
-  assert.equal(expectArray(l.result.tools, "tools").length, 21);
+  assert.equal(expectArray(l.result.tools, "tools").length, 27);
 });
 
 test("mcp: 通知はnull（HTTP層が202）", async () => {
@@ -1083,8 +1116,8 @@ test("macro: dryRun:falseはラベル解決して既存経路を往復（open→
   assert.equal(lines[4].write, undefined, "list_tabsは読み取り");
 });
 
-test("macro: select_optionsは読み取りstepとして可（tabラベル必須・expectは不可）", async () => {
-  // 静的検査: tabラベルで参照・tabId直指定は拒否・expect語彙はread_tab/page_fillのみ
+test("macro: select_optionsは読み取りstepとして可（tabラベル必須・C10のselect expect）", async () => {
+  // 静的検査: tabラベルで参照・tabId直指定は拒否・select以外のexpect語彙は拒否
   const deps = macroDeps("m-sel.jsonl");
   await assert.rejects(callTool("run_macro", { steps: [
     { call: "select_options", tab: "t1", args: { selector: "#pref" } },
@@ -1092,11 +1125,11 @@ test("macro: select_optionsは読み取りstepとして可（tabラベル必須�
   await assert.rejects(callTool("run_macro", { steps: [
     { call: "open_tab", tab: "t1", args: { url: "https://example.invalid/" } },
     { call: "select_options", tab: "t1", args: { selector: "#pref" }, expect: { text: "x" } },
-  ] }, deps), /read_tab（urlContains\/text）または page_fill/, "select_optionsのexpectは拒否");
+  ] }, deps), /語彙は urlContains/, "select_optionsのtext expectは拒否");
   // 実行: READ状態のまま読み取りstepとして通る（open_tabはWRITE必要なのでdryRunで検査のみ）
   const r = await callTool("run_macro", { dryRun: true, steps: [
     { call: "open_tab", tab: "t1", args: { url: "https://example.invalid/" } },
-    { call: "select_options", tab: "t1", args: { selector: "#pref" } },
+    { call: "select_options", tab: "t1", args: { selector: "#pref" }, expect: { selectedValues: ["a"], selectedTexts: ["A択 SECRETOPT-MARKER"], optionCount: 2 } },
   ] }, deps);
   assert.equal(expectRecord(r, "r").ok, true, "dryRun静的検査は通る");
 });
@@ -1150,7 +1183,7 @@ test("macro: 静的検査の拒否系（上限・未知call・再帰・tabId直�
   const tooMany: unknown[] = [];
   for (let i = 0; i < 21; i += 1) tooMany.push({ call: "list_tabs", args: {} });
   await assert.rejects(callTool("run_macro", { steps: tooMany }, deps), /1〜20/, "21件は拒否");
-  await assert.rejects(callTool("run_macro", { steps: [{ call: "page_evaluate", args: {} }] }, deps), /既存20工具のみ/, "未知callは拒否");
+  await assert.rejects(callTool("run_macro", { steps: [{ call: "page_evaluate", args: {} }] }, deps), /既存22工具のみ/, "未知callは拒否");
   await assert.rejects(callTool("run_macro", { steps: [{ call: "run_macro", args: { steps: [] } }] }, deps), /再帰/, "run_macro再帰は拒否");
   await assert.rejects(callTool("run_macro", { steps: [{ call: "read_tab", tab: "t1", args: {} }] }, deps), /未束縛/, "未束縛ラベルは拒否");
   await assert.rejects(callTool("run_macro", { steps: [
@@ -1190,7 +1223,7 @@ test("macro: expectのキャリアと語彙は静的拒否", async () => {
   ] }, deps), /語彙は urlContains/, "語彙外は拒否");
   await assert.rejects(callTool("run_macro", { steps: [
     { call: "open_tab", tab: "t1", args: { url: "https://example.invalid/" } },
-    { call: "page_fill", tab: "t1", args: { fields: [{ selector: "#q", value: "rinka" }] }, expect: { urlContains: "x" } },
+    { call: "page_fill", tab: "t1", args: { fields: [{ selector: "#q", value: "rinka" }] }, expect: { text: "x" } },
   ] }, deps), /語彙は urlContains/, "キャリアと語彙の組み合わせも静かに断つ");
 });
 
@@ -1311,13 +1344,13 @@ const gState = (mode: string, selfTabs: number[], entryId: number | null, entryO
 });
 
 test("guards: API面（純関数群の一括公開・browser API不使用・importなし・決定的）", () => {
-  for (const k of ["WRITE_CMDS", "WRITE_MODE_GUIDE", "TARGET_GUIDE", "ENTRY_ORIGIN_GUIDE", "FETCH_ORIGIN_GUIDE", "msg", "tabInfo", "requireHttpUrl", "requireHttpTab", "guardWrite", "originOf", "requireEntryOrigin", "sudoUrlAllowed", "fetchHeaders", "requireFetchOrigin"]) {
+  for (const k of ["WRITE_CMDS", "WRITE_MODE_GUIDE", "TARGET_GUIDE", "ENTRY_ORIGIN_GUIDE", "FETCH_ORIGIN_GUIDE", "msg", "tabInfo", "requireHttpUrl", "requireHttpTab", "guardWrite", "originOf", "requireEntryOrigin", "sudoUrlAllowed", "fetchHeaders", "requireFetchOrigin", "requirePageKeyArgs", "requirePageFetchArgs"]) {
     assert.ok(k in GUARDS, `rinkaGuardsが ${k} を持つこと`);
   }
   const cmds: unknown = GUARDS.WRITE_CMDS;
   if (!(cmds instanceof Set)) throw fail("WRITE_CMDS");
-  assert.equal(cmds.size, 10, "WRITE_CMDSは10 cmd");
-  assert.ok(cmds.has("page/fill") && cmds.has("tabs/open"));
+  assert.equal(cmds.size, 11, "WRITE_CMDSは11 cmd");
+  assert.ok(cmds.has("page/fill") && cmds.has("tabs/open") && cmds.has("page/key"));
   assert.ok(guardsSrc.includes("globalThis.rinkaGuards"), "globalThisへの一括公開がある");
   assert.ok(!guardsSrc.includes("browser."), "browser APIを触らない純関数のみ");
   assert.ok(!/^import /m.test(guardsSrc), "依存ゼロ（importしない）");
@@ -1449,9 +1482,10 @@ test("ext: background.jsのread_storage/src実装の静的検査", () => {
   const bg = readFileSync(join(ROOT, "extension", "background.js"), "utf8");
   assert.ok(bg.includes('cmd === "storage/get"'), "storage/getのcmdハンドラがある");
   assert.ok(bg.includes("localStorage.getItem"), "localStorage.getItemで読む（getItemのみで書かない）");
-  assert.ok(!bg.includes("localStorage.setItem"), "localStorageへの書込みは無い");
+  assert.ok(bg.includes("sessionStorage.getItem"), "sessionStorage.getItemで読む（getItemのみで書かない）");
+  assert.ok(!bg.includes("localStorage.setItem") && !bg.includes("sessionStorage.setItem"), "page storageへの書込みは無い");
   assert.ok(bg.includes("SRC_TAGS"), "page_probeのsrc欄はSRC_TAGSで該当タグを限定している");
-  assert.ok(bg.includes("runInPage(args.tabId, storageFunc"), "storage/getはrunInPage経由");
+  assert.ok(bg.includes("runInPage(storageArgs.tabId, storageFunc"), "storage/getはarea付きでrunInPage経由");
 });
 
 test("ext: background.jsのpage_probe checked欄実装の静的検査（v0.4.5・仕様会議第7回）", () => {
@@ -1463,18 +1497,23 @@ test("ext: background.jsのpage_probe checked欄実装の静的検査（v0.4.5�
   assert.ok(toolsSrc.includes("checkedはinput[type=checkbox/radio]のみ真偽値"), "page_probe説明にcheckedの言及がある");
 });
 
-test("guards: xpi配布物とmanifest — guards.jsが入り、background.scriptsはguards→backgroundの順", () => {
+test("guards: xpi配布物とmanifest: guards/errors/capabilitiesがbackgroundより先に読まれる", () => {
   const manifestRaw: unknown = JSON.parse(readFileSync(join(ROOT, "extension", "manifest.json"), "utf8"));
   const manifest = expectRecord(manifestRaw, "manifest");
   const bgField = expectRecord(manifest.background, "background");
   const scripts = expectArray(bgField.scripts, "scripts");
-  assert.deepEqual(scripts, ["guards.js", "background.js"], "guards.jsが先に読み込まれる");
+  assert.deepEqual(scripts, ["guards.js", "errors.js", "capabilities.js", "background.js"], "共有scriptがbackgroundより先に読み込まれる");
   const outPath = buildExtensionXpi(ROOT, join(tmp, "xpi-guards"));
   const records = readCentralDirectory(readFileSync(outPath));
   assert.deepEqual(
     records.map((r) => r.name),
-    ["manifest.json", "guards.js", "background.js", "icons/icon.svg"],
-    "実xpiにguards.jsが入っている"
+    [
+      "manifest.json", "options.html", "options.css", "capabilities.js", "options.js",
+      "guards.js", "errors.js", "background.js", "icons/icon.svg",
+      "icons/icon-16.png", "icons/icon-32.png", "icons/icon-48.png",
+      "icons/icon-64.png", "icons/icon-96.png", "icons/icon-128.png",
+    ],
+    "実xpiにguards.js・errors.js・options・PNG iconsが入っている"
   );
 });
 
@@ -1497,15 +1536,17 @@ test("ext: open_tab直後about:blankレース対策（v0.4.6・openedTabOrigins�
   assert.ok(bg.includes("openedTabOrigins.set(args.tabId, rinkaGuards.originOf(args.url))"), "tabs/navigateで自開タブのoriginを記録し直す");
 });
 
-test("host: rinka-host.sh diagnose 5層復旧診断（v0.4.6）", () => {
+test("host: rinka-host.sh diagnose 5層復旧診断（A4・汎用HTTPSとTailscale分離）", () => {
   const sh = readFileSync(join(ROOT, "native-host", "install", "rinka-host.sh"), "utf8");
   assert.ok(sh.includes('"${1:-}" == "diagnose"'), "diagnoseサブコマンドがある");
-  const layers = ["L1 host到達", "L2 トークン", "L3 handshake", "L3 tools/list", "L4 funnel", "L5 Vibe Work側登録"];
+  const layers = ["L1 host到達", "L2 トークン", "L3 handshake", "L3 tools/list", "L4 上流経路", "L4 Tailscale", "L5 Vibe Work側登録"];
   for (const layer of layers) {
     assert.ok(sh.includes(layer), layer + " の層がある");
   }
+  assert.ok(sh.includes('"${1:-}" == "--tailscale"'), "Tailscale固有検査の明示フラグがある");
   assert.ok(sh.includes("tools/list"), "tools/listでツールカタログ件数を数える");
   assert.ok(sh.includes("enddate"), "ts.net証明書の残日数チェックがある");
+  assert.ok(!sh.includes("host/funnel落ち"), "Funnel限定の接続断文言を残さない");
 });
 
 // ============ 12. fillFunc（background.jsのin-page入力関数・contenteditable対応 v0.4.7） ============

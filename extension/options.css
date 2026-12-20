@@ -1,0 +1,9 @@
+body { max-width: 46rem; margin: 2rem auto; padding: 0 1rem; background: #1c1917; color: #f5f5f4; font: 16px/1.7 sans-serif; }
+a { color: #fbbf24; }
+li { margin: .35rem 0; }
+.note { border-left: 3px solid #f59e0b; padding-left: 1rem; }
+.capability { border: 1px solid #57534e; border-radius: .4rem; margin: 1rem 0; padding: .8rem 1rem; }
+.capability p { margin-bottom: 0; }
+code { color: #fde68a; }
+input { margin-right: .5rem; }
+#status { min-height: 1.7em; color: #fde68a; }

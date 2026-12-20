@@ -17,6 +17,35 @@ export type TabInfo = {
   active: boolean;
 };
 
+/** C11: hostが正規化したpage要求。explicitは応答metadata政策だけでaddonへは送らない。 */
+export type PageRequest = {
+  offset: number;
+  limit: number;
+  explicit: boolean;
+};
+
+/** C11: addonが実際に返したcode-point windowの根拠。hostのbyte切断前の値を照合する。 */
+export type AddonPage = {
+  offset: number;
+  total: number;
+  truncated: boolean;
+  nextOffset: number | null;
+};
+
+/** C10: 操作直後の観察状態。same-URL completeだけではcommittedへ昇格させない。 */
+export type NavigationState = "pending" | "committed" | "unknown";
+
+export type OperationNavigation = {
+  tab: TabInfo;
+  tabAfter: TabInfo | null;
+  navigation: NavigationState;
+};
+
+export type PageClickResult = OperationNavigation & { element: string };
+export type PageFillResult = OperationNavigation & { fields: FillFieldResult[] };
+export type PageScrollResult = OperationNavigation & { scrollY: number };
+export type PageKeyResult = OperationNavigation & { key: PageKey; times: number };
+
 export type HistoryRow = {
   url: string;
   title: string;
@@ -91,6 +120,20 @@ export type FetchUrlResult = {
   ok: boolean;
   contentType: string;
   body: string;
+  page?: AddonPage;
+};
+
+/** fetch_page の応答（C2）。ページ本人のfetchだけを使い、要求と応答のoriginをbackendでも照合する。 */
+export type FetchPageResult = {
+  tab: TabInfo;
+  url: string;
+  method: "GET" | "HEAD";
+  responseUrl: string;
+  status: number;
+  ok: boolean;
+  contentType: string;
+  body: string;
+  page?: AddonPage;
 };
 
 /** read_storage の応答（v0.4.4）。exists=falseのときvalueはnull。包装は tools.ts の wrapUntrusted。 */
@@ -99,9 +142,16 @@ export type StorageValue = {
   value: string | null;
   exists: boolean;
   truncated: boolean;
+  page?: AddonPage;
 };
 
 export type BackendMode = "read" | "write";
+
+/** Firefox 140 optional data collection。B2で強制する2分類だけを既知とする。 */
+export type DataCollectionCapability = "personallyIdentifyingInfo" | "authenticationInfo";
+
+/** C3/C4/C5: page storageの読み取りarea。indexeddbはdatabaseとstoreを必須とする。 */
+export type StorageArea = "local" | "session" | "cookie" | "indexeddb";
 
 /** page_fill の入力欄（1..20）。valueの監査記録は長さのみ（家規5）。 */
 export type FillField = {
@@ -114,11 +164,25 @@ export type FillFieldResult = {
   valueLength: number;
 };
 
+export type PageKey = "Enter" | "Tab" | "Escape" | "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "Home" | "End" | "PageUp" | "PageDown" | "Backspace" | "Delete";
+
+export const PAGE_KEYS: readonly PageKey[] = [
+  "Enter", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+  "Home", "End", "PageUp", "PageDown", "Backspace", "Delete",
+];
+
+export const isPageKey = (value: unknown): value is PageKey =>
+  typeof value === "string" && PAGE_KEYS.some((key) => key === value);
+
 export type Backend = {
+  /** addonから通知されたoptional data collection consent。初期値は空（fail-closed）。 */
+  getCapabilities: () => DataCollectionCapability[];
+  /** C3/C4: addonから通知されたarea別storage consent。初期値は空（fail-closed）。 */
+  getStorageAreas: () => StorageArea[];
   /** タブ一覧。privateウィンドウは manifest の incognito:not_allowed により不可視。 */
   listTabs: () => Promise<{ tabs: TabInfo[] }>;
   /** 指定タブの本文（innerText・maxCharsはbackend側で計算済み）。via="fetch"はscripting拒否時のfetchフォールバック経由（仕様会議第4回・無印=scripting）。 */
-  readTab: (tabId: number) => Promise<{ tab: TabInfo; text: string; via?: "fetch" }>;
+  readTab: (tabId: number, page?: PageRequest) => Promise<{ tab: TabInfo; text: string; via?: "fetch"; page?: AddonPage }>;
   /** 指定タブのPNG（base64・1メッセージで受ける）。 */
   screenshot: (tabId: number) => Promise<{ tab: TabInfo; base64: string }>;
   /** 履歴検索（browser.history API 経由のみ・新しい順）。 */
@@ -133,9 +197,11 @@ export type Backend = {
   waitTab: (tabId: number, urlContains: string | null, textContains: string | null, timeoutSec: number) => Promise<{ tab: TabInfo; matched: "url" | "text" | null; elapsedMs: number }>;
   /** 拡張fetchでのURL取得（GET/HEAD・cookie込み・仕様会議第5回）。送り先originは自開タブ限定をaddon側で強制。
    *  HTTP statusはそのまま返す（401等もエラーにしない）。bodyはaddon側で100k字スライス済み・バイト上限はhost側。 */
-  fetchUrl: (url: string, method: "GET" | "HEAD", headers: HttpHeader[]) => Promise<FetchUrlResult>;
-  /** 指定タブのlocalStorageからキー1つの値（v0.4.4。scripting拒否時のfetchフォールバックは不可＝honest error）。 */
-  readStorage: (tabId: number, key: string) => Promise<StorageValue>;
+  fetchUrl: (url: string, method: "GET" | "HEAD", headers: HttpHeader[], page?: PageRequest) => Promise<FetchUrlResult>;
+  /** C2: 指定タブと同一originへ、ページのprincipalでGET/HEADする。拡張fetchへのfallbackはない。 */
+  fetchPage: (tabId: number, url: string, method: "GET" | "HEAD", page?: PageRequest) => Promise<FetchPageResult>;
+  /** C3/C4/C5: 指定タブのstorageから1つの値。indexeddbのみdatabase/storeを必須とする（fetchフォールバックは不可）。 */
+  readStorage: (tabId: number, key: string, area: StorageArea, database?: string, store?: string, page?: PageRequest) => Promise<StorageValue>;
 
   // ---- v2 書込み（ここから下は WRITE 状態のみ。mode追跡は {t:"mode"} フレーム） ----
   /** 現在のmode。初期値read。addonからの {t:"mode"} 通知で変わる。 */
@@ -146,18 +212,20 @@ export type Backend = {
   closeTab: (tabId: number) => Promise<{ tab: TabInfo }>;
   /** activate は全タブ可（対象ガード外）。tab = 実行前採取。 */
   activateTab: (tabId: number) => Promise<{ tab: TabInfo }>;
-  /** tab = 実行前採取、tabAfter = 遷移直後。 */
-  navigateTab: (tabId: number, url: string) => Promise<{ tab: TabInfo; tabAfter: TabInfo }>;
-  /** tab = 実行前採取。 */
-  reloadTab: (tabId: number, bypassCache: boolean) => Promise<{ tab: TabInfo }>;
-  /** go_back / go_forward 共用。tab = 実行前採取（戻り先は事前検証不能・既知限界）。 */
-  goTab: (tabId: number, dir: "back" | "forward") => Promise<{ tab: TabInfo }>;
-  /** click。element = クリック先要素の概要（tagName#id など）。tab = 実行前採取。 */
-  pageClick: (tabId: number, target: { selector?: string; x?: number; y?: number }) => Promise<{ tab: TabInfo; element: string }>;
+  /** C10: tab = 実行前、tabAfter = 直後取得、navigation = pending/committed/unknown。 */
+  navigateTab: (tabId: number, url: string) => Promise<OperationNavigation>;
+  /** C10: same-URL reloadをcompleteだけでcommittedとはみなさない。 */
+  reloadTab: (tabId: number, bypassCache: boolean) => Promise<OperationNavigation>;
+  /** go_back / go_forward 共用。戻り先は事前検証不能・既知限界。 */
+  goTab: (tabId: number, dir: "back" | "forward") => Promise<OperationNavigation>;
+  /** click。element = クリック先要素の概要（tagName#id など）。 */
+  pageClick: (tabId: number, target: { selector?: string; x?: number; y?: number }) => Promise<PageClickResult>;
   /** fill（一括・全欄事前検査）。sudo は password 欄の許可（RINKA_SUDO_FILL / _URLS、境界照合はin-page）。 */
-  pageFill: (tabId: number, fields: FillField[], sudo: { fill: boolean; urls: string[] }) => Promise<{ tab: TabInfo; fields: FillFieldResult[] }>;
-  /** scroll。tab = 実行前採取。scrollY = 実行後のスクロール位置。 */
-  pageScroll: (tabId: number, direction: "up" | "down", amount: number) => Promise<{ tab: TabInfo; scrollY: number }>;
+  pageFill: (tabId: number, fields: FillField[], sudo: { fill: boolean; urls: string[] }) => Promise<PageFillResult>;
+  /** scroll。scrollY = 実行後のスクロール位置。 */
+  pageScroll: (tabId: number, direction: "up" | "down", amount: number) => Promise<PageScrollResult>;
+  /** C1: 固定語彙の合成key。modifierとbrowser reserved shortcutは受付ない。 */
+  pageKey: (tabId: number, key: PageKey, times: number) => Promise<PageKeyResult>;
 };
 
 // ---- 形状ガード（as断言の代替。全下流はこれで絞り込んだ型だけを使う） ----
@@ -166,6 +234,28 @@ export type Backend = {
 export const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
+export const isAddonPage = (v: unknown): v is AddonPage =>
+  isRecord(v) &&
+  typeof v.offset === "number" && Number.isSafeInteger(v.offset) && v.offset >= 0 &&
+  typeof v.total === "number" && Number.isSafeInteger(v.total) && v.total >= 0 &&
+  typeof v.truncated === "boolean" &&
+  (v.nextOffset === null || typeof v.nextOffset === "number" && Number.isSafeInteger(v.nextOffset) && v.nextOffset >= 0);
+
+/** C11: addonのwindowが要求と総code point数から一意に導けることまで検査する。 */
+export const requireAddonPage = (value: unknown, request: PageRequest, text: string): AddonPage => {
+  const fail = (): never => { throw new Error("rinka: fail-closed（page metadataが要求と一致しません）"); };
+  if (!isAddonPage(value) || value.offset !== request.offset) return fail();
+  const start = Math.min(request.offset, value.total);
+  const remaining = request.offset < value.total ? value.total - request.offset : 0;
+  const expectedLength = Math.min(request.limit, remaining);
+  const expectedTruncated = start + expectedLength < value.total;
+  const expectedNextOffset = expectedTruncated ? start + expectedLength : null;
+  if (Array.from(text).length !== expectedLength || value.truncated !== expectedTruncated || value.nextOffset !== expectedNextOffset) {
+    return fail();
+  }
+  return value;
+};
+
 /** TabInfo は4欄とも検査（fail-closed。応答は信頼しない）。 */
 export const isTabInfo = (v: unknown): v is TabInfo =>
   isRecord(v) &&
@@ -173,6 +263,17 @@ export const isTabInfo = (v: unknown): v is TabInfo =>
   typeof v.url === "string" &&
   typeof v.title === "string" &&
   typeof v.active === "boolean";
+
+export const isNavigationState = (v: unknown): v is NavigationState =>
+  v === "pending" || v === "committed" || v === "unknown";
+
+/** C10の操作応答。後取得失敗のnullはunknownだけに許し、成功状態への偽装を防ぐ。 */
+export const isOperationNavigation = (v: unknown): v is OperationNavigation =>
+  isRecord(v) &&
+  isTabInfo(v.tab) &&
+  (v.tabAfter === null || isTabInfo(v.tabAfter)) &&
+  isNavigationState(v.navigation) &&
+  (v.tabAfter !== null || v.navigation === "unknown");
 
 /** 履歴行。lastVisit はISO文字列かnull。 */
 export const isHistoryRow = (v: unknown): v is HistoryRow =>
@@ -238,12 +339,14 @@ export const isTableInfo = (v: unknown): v is TableInfo =>
 
 // ---- v3 マクロ（run_macro・仕様会議第1回 2026-11-27採決） ----
 
-/** ステップの期待値。語彙はurlContains/text/valueLengthsのみで、評価は当該ステップの結果欄に対して行う
- *  （遷移系の応答は操作前スナップショットのため期待値評価の対象外）。 */
+/** C10: ステップの期待値。select配列は順序まで完全一致し、遷移URLはcommittedなtabAfterだけを照合する。 */
 export type MacroExpect = {
   urlContains?: string;
   text?: string;
   valueLengths?: number[];
+  selectedValues?: string[];
+  selectedTexts?: string[];
+  optionCount?: number;
 };
 
 /** run_macro の1ステップ。callは既存工具名・tabはラベル参照（argsにtabIdは入れない）。 */
@@ -252,6 +355,16 @@ export type MacroStep = {
   tab?: string;
   args: Record<string, unknown>;
   expect?: MacroExpect;
+};
+
+/** C9 応答超過時だけ付与するtruncation metadata。省略は常にstep report単位。 */
+export type MacroResponseTruncation = {
+  truncated: boolean;
+  completedSteps: number;
+  omittedSteps: number;
+  totalSteps: number;
+  maxResponseBytes: number;
+  tabsOmitted?: boolean;
 };
 
 /** マクロステップの形状ガード（fail-closed。語彙・ラベル生命周期は tools.ts の静的検査が担う）。 */

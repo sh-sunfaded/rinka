@@ -5,16 +5,24 @@
 #   bash tools/field-test.sh               # 全観察点（OFF確認は対話）
 #   SKIP_IDLE=1 bash tools/field-test.sh   # 30秒放置（event page観察）を飛ばす
 #
+# 接続点検はlauncherの汎用診断を使う（このfield-testとは独立）:
+#   bash native-host/install/rinka-host.sh check [URL]
+#   bash native-host/install/rinka-host.sh diagnose [URL]
+#   bash native-host/install/rinka-host.sh diagnose --tailscale [URL]
+# 最後の--tailscaleだけがFunnel statusとts.net証明書を検査する。
+#
 # 差し替え可能な検査URL（example.comが到達不能な環境向け）:
 #   RINKA_FT_URL      既定 https://example.com/   open_tab/page_click用（<a>が1点だけのページであること）
 #   RINKA_FT_URL2     既定 https://example.org/   navigate_tab用
 #   RINKA_FT_FORM_URL 既定 https://httpbin.org/forms/post  page_fill用（[name=custname]/[name=custtel]があること）
 #   FT_WAIT           既定 15  読込コミット待ちの上限秒
+#   RINKA_FT_UNLOADED_TAB_ID / RINKA_FT_JSON_TAB_ID / RINKA_FT_PDF_TAB_ID /
+#   RINKA_FT_PERMISSION_TAB_ID  A1構造化errorの観察対象tabId（未指定なら手動観察案内だけを出す）
 #
-# 見る点: initialize / tools/list(21) / list_tabs / 401 / screenshot（活性・非活性・サイズ）/
+# 見る点: initialize / tools/list(27) / list_tabs / 401 / screenshot（活性・非活性・サイズ）/
 #         read_tab wrapper / search_history / event page持続 / READ時書込み拒否 /
 #         v3マクロ（READ静的検査dryRun・READ読み取り実行・READ書込みstep停止・WRITE open→close往復・監査受付1行）/
-#         WRITE書込み10本往復（open→click→back→forward→navigate→reload→scroll→fill→close）/
+#         WRITE書込み往復（open→click→back→forward→navigate→reload→scroll→key→fill→close）/
 #         対象ガード（非活性ユーザータブ拒否）/ 監査write:1+url / OFF＝プロセス消失 / 監査本文なし
 # WRITE自動落ちの観察はRINKA_WRITE_TIMEOUT_SECONDS（既定1800）が絡むためFirefox起動時に
 # 環境変数を与える必要がある。デフォルトでは検証しない（下の注記参照）。
@@ -79,7 +87,7 @@ NAME="$(j "$R" -r '.result.serverInfo.name // empty')"
 R="$(req '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')"
 _JQX_FALLBACK=0
 N="$(j "$R" '.result.tools | length')"
-[[ "$N" == "21" ]] && ok "tools/list: 21ツール（読み取り10＋書込み10＋マクロ1）" || { fail "tools/listが21ツールでない($N)"; head_ "$R"; }
+[[ "$N" == "27" ]] && ok "tools/list: 27ツール（読み取り13＋書込み13＋マクロ1）" || { fail "tools/listが27ツールでない($N)"; head_ "$R"; }
 
 # ---- 3. list_tabs（活性と非活性のIDを採る） ----
 R="$(req '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_tabs","arguments":{}}}')"
@@ -378,6 +386,54 @@ if [[ "$LOADED" == "1" ]]; then
   fi
 fi
 
+# 12g'. C1 page_key: 固定語彙の合成イベントを1往復（実Firefox観察点）
+R="$(req "{\"jsonrpc\":\"2.0\",\"id\":118,\"method\":\"tools/call\",\"params\":{\"name\":\"page_key\",\"arguments\":{\"tabId\":$SELF_ID,\"key\":\"ArrowDown\",\"times\":1}}}")"
+printf '%s' "$R" | grep -q '"key":"ArrowDown"' && ok "page_key: ArrowDownの合成イベント往復" || { fail "page_keyが失敗"; head_ "$R"; }
+R="$(req "{\"jsonrpc\":\"2.0\",\"id\":119,\"method\":\"tools/call\",\"params\":{\"name\":\"page_key\",\"arguments\":{\"tabId\":$SELF_ID,\"key\":\"F5\"}}}")"
+printf '%s' "$R" | grep -q '"isError":true' && ok "page_key: F5等のreserved keyは拒否" || { fail "page_keyのF5拒否が不在"; head_ "$R"; }
+
+# 12g''. C2 fetch_page:同意・同一origin・cross-origin拒否・監査欄を実Firefoxで観察
+# タブURLはuntrustedなので、JSONへ直接補間せずjqで構築する。
+if [[ -n "$SELF_ID" && "$SELF_ID" != "null" ]]; then
+  read -r -p "OptionsのauthenticationInfoをONにするなら設定してEnter（OFFのままなら同意拒否を観察）: "
+  C2_CONSENT=0
+  C2_URL="$(tab_url "$SELF_ID")"
+  C2_REQ="$(jq -nc --argjson tabId "$SELF_ID" --arg url "$C2_URL" '{jsonrpc:"2.0",id:120,method:"tools/call",params:{name:"fetch_page",arguments:{tabId:$tabId,url:$url}}}')"
+  R="$(req "$C2_REQ")"
+  _JQX_FALLBACK=''
+  C2_ERR="$(j "$R" -r '.result.content[0].text // empty')"
+  if [[ "$(j "$R" '.result.isError')" == "true" && "$C2_ERR" == *"authenticationInfo"* ]]; then
+    ok "fetch_page: authenticationInfo未同意はbackend・監査の前に拒否"
+  elif [[ "$(j "$R" '.result.isError')" != "true" && "$(j "$R" '.result.structuredContent.method')" == "GET" ]]; then
+    C2_CONSENT=1
+    ok "fetch_page: 同一originをページ本人の既定GETで取得（responseUrl=$(j "$R" -r '.result.structuredContent.responseUrl // empty')）"
+  else
+    C2_CONSENT=1
+    fail "fetch_pageの同一origin取得が失敗"; head_ "$R"
+  fi
+  if [[ "$C2_CONSENT" == "1" ]]; then
+    C2_REQ="$(jq -nc --argjson tabId "$SELF_ID" '{jsonrpc:"2.0",id:121,method:"tools/call",params:{name:"fetch_page",arguments:{tabId:$tabId,url:"https://cross-origin.invalid/"}}}')"
+    R="$(req "$C2_REQ")"
+    C2_ERR="$(j "$R" -r '.result.content[0].text // empty')"
+    if [[ "$(j "$R" '.result.isError')" == "true" && "$C2_ERR" == *"origin"* ]]; then
+      ok "fetch_page: cross-originは実行前に拒否"
+    else
+      fail "fetch_pageのcross-origin拒否が不在"; head_ "$R"
+    fi
+  else
+    echo "  [info] cross-origin拒否を観察するにはauthenticationInfoをONにして再実行してください"
+  fi
+  if [[ -f "$AUDIT" ]] && grep -q '"tool":"fetch_page"' "$AUDIT"; then
+    if jq -s -e 'map(select(.tool=="fetch_page")) | length > 0 and all(.[]; (.args|keys) == ["method","tabId","url"])' "$AUDIT" >/dev/null; then
+      ok "fetch_page: 監査はtabId・URL・methodのみ（本文・cookie値なし）"
+    else
+      fail "fetch_pageの監査欄が固定語彙と一致しない"
+    fi
+  elif [[ "$C2_CONSENT" == "1" ]]; then
+    fail "fetch_pageの監査行が無い"
+  fi
+fi
+
 # 12h'. v3: run_macro（WRITE・dryRun:false）: open_tab→close_tab のラベル往復を実行
 #   ※ マクロ内にopen_tab直後のpage_scrollを入れない理由: tabs.create直後は遷移コミット前
 #      （about:blank）なので固定リミッタに確実に弾かれる。マクロに待ちステップはないため、
@@ -422,6 +478,54 @@ fi
 # 12k. 補足: WRITE自動落下の観察法（Firefox起動時に限る）
 echo "  [info] WRITE自動落ちの観察は RINKA_WRITE_TIMEOUT_SECONDS=20 でFirefoxを起動し直し、"
 echo "         WRITEのまま放置して20秒後にreadが弾かれることで見る（このスクリプトの外の一手順）"
+
+# ---- 12l. A1: 構造化error code（対象tabIdを環境変数で指定したときだけ自動判定） ----
+check_structured_error() { # check_structured_error <id> <label> <expected-code> <tabId>
+  local id="$1" label="$2" expected="$3" tab_id="$4"
+  local payload r code message raw_present legacy
+  if [[ "$tab_id" == *[!0-9]* ]]; then
+    fail "$label: tabIdが数値でない($tab_id)"
+    return
+  fi
+  printf -v payload '{"jsonrpc":"2.0","id":%s,"method":"tools/call","params":{"name":"page_probe","arguments":{"tabId":%s,"selector":"body","limit":1}}}' "$id" "$tab_id"
+  r="$(req "$payload")"
+  code="$(jq -r '.result.structuredContent.error.code // empty' <<<"$r" 2>/dev/null || true)"
+  message="$(jq -r '.result.structuredContent.error.message // empty' <<<"$r" 2>/dev/null || true)"
+  raw_present="$(jq -r '.result.structuredContent.error | has("rawCause") and (.rawCause | type == "string")' <<<"$r" 2>/dev/null || true)"
+  legacy="$(jq -r '.result.content[0].text // empty' <<<"$r" 2>/dev/null || true)"
+  if [[ "$code" == "$expected" && -n "$message" && "$raw_present" == "true" && "$legacy" == rinka\ tool\ error:* ]]; then
+    ok "structured_error_ok: $label ($code・message/rawCause・従来text)"
+  else
+    fail "$label: expected=$expected actual=$code"
+    head_ "$r"
+  fi
+}
+
+if [[ -n "${RINKA_FT_UNLOADED_TAB_ID:-}" ]]; then
+  check_structured_error 51 "未読込tab" "TAB_NOT_LOADED" "$RINKA_FT_UNLOADED_TAB_ID"
+else
+  echo "  [manual] 未読込tab: RINKA_FT_UNLOADED_TAB_ID=<tabId> を指定して TAB_NOT_LOADED を確認"
+fi
+if [[ -n "${RINKA_FT_JSON_TAB_ID:-}" ]]; then
+  check_structured_error 52 "JSON viewer" "VIEWER_UNSUPPORTED" "$RINKA_FT_JSON_TAB_ID"
+else
+  echo "  [manual] JSON viewer: RINKA_FT_JSON_TAB_ID=<tabId> を指定して VIEWER_UNSUPPORTED を確認"
+fi
+if [[ -n "${RINKA_FT_PDF_TAB_ID:-}" ]]; then
+  check_structured_error 53 "pdf.js" "VIEWER_UNSUPPORTED" "$RINKA_FT_PDF_TAB_ID"
+else
+  echo "  [manual] pdf.js: RINKA_FT_PDF_TAB_ID=<tabId> を指定して VIEWER_UNSUPPORTED を確認"
+fi
+if [[ -n "${RINKA_FT_PERMISSION_TAB_ID:-}" ]]; then
+  check_structured_error 54 "権限取消し" "HOST_PERMISSION_DENIED" "$RINKA_FT_PERMISSION_TAB_ID"
+else
+  echo "  [manual] 権限取消し: about:addonsで権限を外し、RINKA_FT_PERMISSION_TAB_ID=<tabId> を指定して HOST_PERMISSION_DENIED を確認"
+fi
+
+# ---- 12m. C3/C4/C5: local/sessionStorage・document.cookie・IndexedDB・area別同意（対話） ----
+. "$(dirname "${BASH_SOURCE[0]}")/field-test-c3.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/field-test-c4.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/field-test-c5.sh"
 
 # ---- 13. OFF＝プロセス消失（家規1・対話） ----
 echo ""

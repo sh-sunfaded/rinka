@@ -12,8 +12,10 @@
  *
  * host ←→ addon プロトコル:
  *   host→addon: {t:"req", id, cmd, args} / {t:"ready", port} / {t:"cfg", writeTimeoutSec}
- *   addon→host: {t:"resp", id, ok:bool, result|error}（大容量もこの1形。host側の32MBフレーム上限が防衛）
+ *   addon→host: {t:"resp", id, ok:bool, result|error, errorCode?, rawCause?}
+ *               （大容量もこの1形。host側の32MBフレーム上限が防衛）
  *               / {t:"mode", v:"read"|"write"}
+ *               / {t:"capabilities", dataCollection:[...], storageAreas:[...]}（B2/C3/C4: 同意状態）
  *
  * ガード（仕様書v1.1 §3。純関数は guards.js＝rinkaGuards。Node側テスト対象）:
  *   一次mode  : このファイル。rinkaGuards.WRITE_CMDS は mode==="write" でなければ拒否
@@ -45,6 +47,9 @@
 let port = null; // browser.runtime.Port
 let live = false;
 let mode = "read"; // "read" | "write" — host側modeガードと同一情報のaddon側一次
+let dataCollection = []; // B2: Firefoxのoptional同意。読込失敗時も空＝拒否
+let storageAreas = []; // C3/C4: local/session/cookie別同意。読込失敗時も空＝拒否
+let capabilityRefreshGeneration = 0; // 古い非同期読込が新しい同意stateを上書きしないための単調generation
 let writeTimeoutSec = 1800; // hostから {t:"cfg"} で上書きされる（RINKA_WRITE_TIMEOUT_SECONDS）
 let writeTimer = null; // WRITE自動落ちタイマー
 let selfTabs = new Set(); // WRITE区間中にrinkaがopen_tabした自開タブ
@@ -62,25 +67,120 @@ function writeState() {
   return { mode, selfTabs, entryActiveTabId, entryActiveTabOrigin };
 }
 
-/** in-page実行の共通化。 throwingの代わりに {ok:false, error} を返すfuncと組で使う。 */
-async function runInPage(tabId, func, args) {
+/** B2: Firefoxの同意状態をhostへ通知する。portが無いOFF間は通知せず、次回readyで再読する。 */
+function sendCapabilities() {
+  if (port) {
+    try { port.postMessage({ t: "capabilities", dataCollection: [...dataCollection], storageAreas: [...storageAreas] }); } catch { /* host落ち。onDisconnectが後処理する */ }
+  }
+}
+
+async function refreshCapabilities() {
+  const generation = ++capabilityRefreshGeneration;
+  const nextDataCollection = await rinkaCapabilities.read(browser.permissions);
+  const nextStorageAreas = await rinkaCapabilities.readStorageAreas(browser.storage);
+  // 先に開始した読込が後から完了しても、新しい同意stateを古い値で上書きさせない。
+  if (generation !== capabilityRefreshGeneration) return null;
+  dataCollection = nextDataCollection;
+  storageAreas = nextStorageAreas;
+  sendCapabilities();
+  return { dataCollection: [...dataCollection], storageAreas: [...storageAreas] };
+}
+
+/** 機微cmdの実行直前にも再読し、options変更の通知遅延を同意済みへ倒さない。 */
+async function requireDataCollection(capability) {
+  const snapshot = await refreshCapabilities();
+  if (snapshot === null) throw new Error("rinka: 同意状態が更新中です。再実行してください");
+  rinkaCapabilities.require(snapshot.dataCollection, capability);
+}
+
+/** C3/C4/C5: 選択areaの最新同意をin-page実行の直前に再読する。通知遅延を許可へ倒さない。 */
+async function requireStorageAreaConsent(area) {
+  const snapshot = await refreshCapabilities();
+  if (snapshot === null) throw new Error("rinka: 同意状態が更新中です。再実行してください");
+  rinkaCapabilities.requireStorageArea(snapshot.storageAreas, area);
+}
+
+/** C3/C4/C5: hostと同一の厳格な引数検査。indexeddbだけdatabase/storeを必須とし、他areaでは明示undefinedも拒否する。 */
+function requireStorageArgs(args) {
+  if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("read_storage: 引数の形が不正です");
+  const allowed = new Set(["tabId", "key", "area", "database", "store", "offset", "limit"]);
+  for (const key of Object.keys(args)) {
+    if (!allowed.has(key)) throw new Error(`read_storage: 未知の引数は受付けません: ${key}`);
+  }
+  if (typeof args.tabId !== "number" || !Number.isInteger(args.tabId)) throw new Error("read_storage: tabIdは整数です");
+  if (typeof args.key !== "string" || args.key.length === 0 || args.key.length > 200) {
+    throw new Error("read_storage: keyは1〜200字の文字列です");
+  }
+  const area = args.area === undefined ? "local" : args.area;
+  if (area !== "local" && area !== "session" && area !== "cookie" && area !== "indexeddb") {
+    throw new Error("read_storage: areaはlocal・session・cookie・indexeddbです");
+  }
+  if (area === "cookie" && !/^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,200}$/.test(args.key)) {
+    throw new Error("read_storage: cookieのkeyは1〜200字のASCII tokenです");
+  }
+  const hasDatabase = Object.prototype.hasOwnProperty.call(args, "database");
+  const hasStore = Object.prototype.hasOwnProperty.call(args, "store");
+  const paging = rinkaGuards.hasPagingArgs(args) ? rinkaGuards.requirePaging(args) : null;
+  const pagingField = paging === null ? {} : { paging };
+  if (area === "indexeddb") {
+    if (!hasDatabase || !hasStore || typeof args.database !== "string" || args.database.length === 0 || args.database.length > 200 ||
+        typeof args.store !== "string" || args.store.length === 0 || args.store.length > 200) {
+      throw new Error("read_storage: indexeddbのdatabaseとstoreは1〜200字の文字列で必須です");
+    }
+    return { tabId: args.tabId, key: args.key, area, database: args.database, store: args.store, ...pagingField };
+  }
+  if (hasDatabase || hasStore) throw new Error("read_storage: databaseとstoreはindexeddbだけに指定できます");
+  return { tabId: args.tabId, key: args.key, area, ...pagingField };
+}
+
+/** C11: paging要求なのにin-page応答へpage metadataがなければhostが二重sliceするので、ここでfail-closedにする。 */
+function requirePageMetadata(page, paging, label) {
+  if (paging === null) return undefined;
+  if (!page || typeof page !== "object" || page.offset !== paging.offset ||
+      typeof page.total !== "number" || typeof page.truncated !== "boolean" ||
+      !(page.nextOffset === null || typeof page.nextOffset === "number")) {
+    throw new Error(label + ": paging要求に応答のpage metadataがありません");
+  }
+  return page;
+}
+
+/** in-page実行の共通化。scripting拒否だけを構造化し、func自身の検査errorは従来文言のまま返す。 */
+async function runInPage(tabId, func, args, executionWorld) {
   let results;
+  const request = { target: { tabId }, func, args };
+  if (executionWorld !== undefined) request.world = executionWorld;
   try {
-    results = await browser.scripting.executeScript({ target: { tabId }, func, args });
+    results = await browser.scripting.executeScript(request);
   } catch (e) {
-    // Firefox MV3は host_permissions を optional 扱いにする。未許可のタブでは scripting が拒否される。
-    // 仕様会議第4回・文言分岐修正: JSON/PDFビューアのタブも同文言になるため、失敗理由を生文言で出す
-    throw new Error(
-      "in-page実行が拒否されました（" +
-        rinkaGuards.msg(e) +
-        "）。JSON/PDFビューアのタブ、権限不足、または読込未完了が考えられます。権限が未許可なら about:addons → rinka → 「権限」で「すべてのウェブサイトのデータへのアクセス」を許可してください"
-    );
+    let tab = null;
+    try {
+      tab = await browser.tabs.get(tabId);
+    } catch {
+      // タブ自体が消えた場合はrawCauseだけを残し、scripting errorの分類を優先する
+    }
+    throw rinkaErrors.classify(e, await errorContext(tab));
   }
   const r = results && results[0] && results[0].result;
   if (!r || typeof r !== "object" || r.ok !== true) {
     throw new Error(r && typeof r.error === "string" ? r.error : "in-page実行が失敗しました（詳細なし）");
   }
   return r;
+}
+
+/** error分類に必要な最小contextだけを作る。権限確認失敗時はviewerと断定しない。 */
+async function errorContext(tab, fetchCause) {
+  const context = {
+    url: tab ? tab.url || "" : "",
+    status: tab ? tab.status || "" : "",
+    hostPermissionGranted: false,
+  };
+  try {
+    context.hostPermissionGranted = await browser.permissions.contains({ origins: ["<all_urls>"] });
+  } catch {
+    context.hostPermissionGranted = false;
+  }
+  if (fetchCause !== undefined && fetchCause !== null) context.fetchCause = fetchCause;
+  return context;
 }
 
 // ---- in-page関数（自己完結・外部スコープに触らない。executeScriptで直列化されて注入される） ----
@@ -197,6 +297,31 @@ function scrollFunc(direction, amount) {
   try {
     window.scrollBy(0, direction === "up" ? -amount : amount);
     return { ok: true, scrollY: window.scrollY };
+  } catch (e) {
+    return { ok: false, error: e && e.message ? e.message : String(e) };
+  }
+}
+
+/** C1: 任意JS・任意文字列ではなく、固定13 keyのkeydown/keyupだけをactiveElementへ合成する。
+ * KeyboardEventのisTrustedはfalse。page handlerは動いてもform送信・文字編集・browser既定動作を保証しない。
+ */
+function keyFunc(key, times) {
+  try {
+    const allowed = [
+      "Enter", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+      "Home", "End", "PageUp", "PageDown", "Backspace", "Delete",
+    ];
+    if (!allowed.includes(key)) return { ok: false, error: "page_key:固定語彙外のkeyです" };
+    if (typeof times !== "number" || !Number.isInteger(times) || times < 1 || times > 20) {
+      return { ok: false, error: "page_key:timesは1〜20の整数です" };
+    }
+    const element = document.activeElement;
+    if (!element || typeof element.dispatchEvent !== "function") return { ok: false, error: "page_key:activeElementがありません" };
+    for (let i = 0; i < times; i += 1) {
+      element.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      element.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true, cancelable: true }));
+    }
+    return { ok: true, key, times };
   } catch (e) {
     return { ok: false, error: e && e.message ? e.message : String(e) };
   }
@@ -345,25 +470,300 @@ function tablesFunc(selector, limit) {
   }
 }
 
-// localStorage読み取り（read_storage）。キー1つの値のみ（キー一覧は出さない・任意JSは実行しない）。
-// scriptingが拒否されるタブでは失敗する（fetchフォールバック不可: localStorageはfetchでは読めない。
-// 失敗はrunInPageのhonest errorで返す）。100k字スライスはread_tabと同じ安全網。
-// バイト上限（RINKA_READ_MAX_BYTES）はhost側で1点強制。
-function storageFunc(key) {
+// C3/C4: local/sessionStorageとdocument.cookieの読み取り（read_storage）。C5のIndexedDBは専用funcへ分離する。1つの値のみで、一覧・書込み・任意JSは行わない。
+// areaはbackgroundでも検査済みだが、in-pageでも固定語彙だけを受理する。戻り値のkey/areaはbackendが要求と照合する。
+// cookieはMAIN worldのdocument.cookieだけを解析する。HttpOnly・cookies API・fetch fallback・decodeは使わない。
+// 同名の重複と、指定nameに=がない要素は値を一意に確定できないためfail-closedで拒否する。
+// scriptingが拒否されるタブではhonest error。100k字スライスとhostのバイト上限を併用する。
+function storageFunc(key, area, paging) {
   var MAX_CHARS = 100000;
+  // C11: in-page関数は直列化注入なのでpageWindowへは依存せず、同じcode-point計算を内包する。
+  function windowOf(text, p) {
+    var chars = Array.from(text);
+    var total = chars.length;
+    var start = Math.min(p.offset, total);
+    var remaining = p.offset < total ? total - p.offset : 0;
+    var length = Math.min(p.limit, remaining);
+    var truncated = start + length < total;
+    return {
+      text: chars.slice(start, start + length).join(""),
+      page: { offset: p.offset, total: total, truncated: truncated, nextOffset: truncated ? start + length : null },
+    };
+  }
   try {
-    var v = window.localStorage.getItem(key);
+    var validArea = area === "local" || area === "session" || area === "cookie";
+    var validKey = typeof key === "string" && key.length > 0 && key.length <= 200;
+    if (area === "cookie") validKey = validKey && /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,200}$/.test(key);
+    if (!validKey || !validArea) {
+      return { ok: false, error: "read_storage: keyまたはareaが不正です" };
+    }
+    var v = null;
+    if (area === "cookie") {
+      var raw = document.cookie;
+      if (typeof raw !== "string") return { ok: false, error: "read_storage: document.cookieを文字列として読めません" };
+      var elements = raw.split(";");
+      var found = false;
+      for (var i = 0; i < elements.length; i += 1) {
+        var element = elements[i].replace(/^[ \t]+/, "");
+        if (element === "") continue;
+        var eq = element.indexOf("=");
+        var name = eq === -1 ? element : element.slice(0, eq);
+        if (name !== key) continue;
+        if (eq === -1) return { ok: false, error: "read_storage: 指定したcookie nameに=がない要素があり、値を確定できません" };
+        if (found) return { ok: false, error: "read_storage: 同名cookieが重複しており、値を一意に確定できません" };
+        found = true;
+        v = element.slice(eq + 1);
+      }
+    } else {
+      v = area === "session" ? window.sessionStorage.getItem(key) : window.localStorage.getItem(key);
+    }
     if (v === null) {
-      return { ok: true, value: null, exists: false, truncated: false };
+      return {
+        ok: true, key: key, area: area, value: null, exists: false, truncated: false,
+        ...(paging ? { page: { offset: paging.offset, total: 0, truncated: false, nextOffset: null } } : {}),
+      };
+    }
+    if (paging) {
+      var w = windowOf(v, paging);
+      return { ok: true, key: key, area: area, value: w.text, exists: true, truncated: w.page.truncated, page: w.page };
     }
     var truncated = v.length > MAX_CHARS;
-    return { ok: true, value: truncated ? v.slice(0, MAX_CHARS) : v, exists: true, truncated: truncated };
+    return { ok: true, key: key, area: area, value: truncated ? v.slice(0, MAX_CHARS) : v, exists: true, truncated: truncated };
   } catch (e) {
-    return { ok: false, error: "localStorage の読み取りが拒否されました（" + (e && e.message ? e.message : String(e)) + "）。タブの権限・cookie設定・コンテキストを確認してください" };
+    var target = area === "cookie" ? "cookie" : area + "Storage";
+    return { ok: false, error: "read_storage: " + target + " の読み取りが拒否されました（" + (e && e.message ? e.message : String(e)) + "）。タブの権限・cookie設定・コンテキストを確認してください" };
   }
 }
 
-// ---- cmdハンドラ（READ系10 + WRITE系10。READ系はREAD/WRITE両状態で可） ----
+// C5: IndexedDBの指定database/storeから1レコードだけを読む。version指定なしopen・readonly・直接openCursor(key)だけを使い、
+// レコード/storeの一覧・cursor継続・getAll・書込み/削除・任意JS・fetch fallbackは行わない。開いたDBは全経路でcloseする。
+async function indexedDbStorageFunc(key, database, store, paging) {
+  var MAX_CHARS = 100000;
+  var db = null;
+  var outcome = null;
+  // C11: storageFuncと同じcode-point windowを内包する（直列化注入のため外部関数へ依存しない）。
+  function windowOf(text, p) {
+    var chars = Array.from(text);
+    var total = chars.length;
+    var start = Math.min(p.offset, total);
+    var remaining = p.offset < total ? total - p.offset : 0;
+    var length = Math.min(p.limit, remaining);
+    var truncated = start + length < total;
+    return {
+      text: chars.slice(start, start + length).join(""),
+      page: { offset: p.offset, total: total, truncated: truncated, nextOffset: truncated ? start + length : null },
+    };
+  }
+  function failure(message) {
+    return { ok: false, error: "read_storage: IndexedDB " + message };
+  }
+  function success(value, exists, truncated, page) {
+    return {
+      ok: true, key: key, area: "indexeddb", database: database, store: store,
+      value: value, exists: exists, truncated: truncated,
+      ...(page === undefined ? {} : { page: page }),
+    };
+  }
+  function absentPage() {
+    return paging ? { offset: paging.offset, total: 0, truncated: false, nextOffset: null } : undefined;
+  }
+  function errorMessage(e) {
+    return e && e.message ? e.message : String(e);
+  }
+  try {
+    var validKey = typeof key === "string" && key.length > 0 && key.length <= 200;
+    var validDatabase = typeof database === "string" && database.length > 0 && database.length <= 200;
+    var validStore = typeof store === "string" && store.length > 0 && store.length <= 200;
+    if (!validKey || !validDatabase || !validStore) {
+      outcome = failure("key・database・storeは1〜200字の文字列で指定してください");
+    } else if (typeof indexedDB === "undefined" || !indexedDB || typeof indexedDB.databases !== "function") {
+      outcome = failure("databases()をこのブラウザから取得できません");
+    } else {
+      var infos = await indexedDB.databases();
+      if (!Array.isArray(infos)) {
+        outcome = failure("databases()の応答が配列ではありません");
+      } else {
+        var matches = [];
+        for (var i = 0; i < infos.length; i += 1) {
+          if (infos[i] && infos[i].name === database) matches.push(infos[i]);
+        }
+        if (matches.length === 0) {
+          outcome = success(null, false, false, absentPage());
+        } else if (matches.length !== 1) {
+          outcome = failure("database名を一意に確定できません");
+        } else {
+          db = await new Promise(function (resolve, reject) {
+            var request = null;
+            var settled = false;
+            try {
+              request = indexedDB.open(database);
+            } catch (e) {
+              reject(e);
+              return;
+            }
+            request.onupgradeneeded = function (event) {
+              if (settled) return;
+              settled = true;
+              var upgradeDb = event && event.target ? event.target.result : null;
+              if (upgradeDb) db = upgradeDb;
+              var problems = [];
+              try {
+                var tx = event && event.transaction;
+                if (tx && typeof tx.abort === "function") tx.abort();
+              } catch (abortError) {
+                problems.push("abort: " + errorMessage(abortError));
+              }
+              reject(new Error("unexpected upgrade（意図しないバージョン更新）をabortしました" + (problems.length > 0 ? "（" + problems.join(", ") + "）" : "")));
+            };
+            request.onerror = function (event) {
+              if (settled) return;
+              settled = true;
+              var cause = event && event.target && event.target.error ? event.target.error : null;
+              reject(new Error("openに失敗しました（" + errorMessage(cause) + "）"));
+            };
+            request.onsuccess = function (event) {
+              if (settled) return;
+              settled = true;
+              var opened = event && event.target ? event.target.result : null;
+              if (!opened) {
+                reject(new Error("open成功応答にDBがありません"));
+                return;
+              }
+              db = opened;
+              resolve(opened);
+            };
+          });
+          if (!db.objectStoreNames || typeof db.objectStoreNames.contains !== "function" || !db.objectStoreNames.contains(store)) {
+            outcome = failure("指定したstoreが存在しないストアです: " + store);
+          } else {
+            var found = await new Promise(function (resolve, reject) {
+              var request = null;
+              try {
+                var tx = db.transaction(store, "readonly");
+                tx.onabort = function () {
+                  reject(new Error("readonly transactionがopenCursorの応答前にabortされました"));
+                };
+                request = tx.objectStore(store).openCursor(key);
+              } catch (e) {
+                reject(e);
+                return;
+              }
+              request.onsuccess = function (event) {
+                var cursor = event && event.target ? event.target.result : null;
+                if (!cursor) {
+                  resolve({ exists: false, value: null });
+                  return;
+                }
+                resolve({ exists: true, value: cursor.value });
+              };
+              request.onerror = function (event) {
+                var cause = event && event.target && event.target.error ? event.target.error : null;
+                reject(new Error("openCursor(key)に失敗しました（" + errorMessage(cause) + "）"));
+              };
+            });
+            if (!found.exists) {
+              outcome = success(null, false, false, absentPage());
+            } else {
+              var serialized = null;
+              if (typeof found.value === "string") {
+                serialized = found.value;
+              } else {
+                serialized = JSON.stringify(found.value);
+                if (serialized === undefined) {
+                  outcome = failure("保存値がundefined等で、JSON文字列へ直列化できません");
+                }
+              }
+              if (serialized !== undefined && serialized !== null) {
+                if (paging) {
+                  var w = windowOf(serialized, paging);
+                  outcome = success(w.text, true, w.page.truncated, w.page);
+                } else {
+                  var truncated = serialized.length > MAX_CHARS;
+                  outcome = success(truncated ? serialized.slice(0, MAX_CHARS) : serialized, true, truncated);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  } catch (e) {
+    outcome = failure("読み取りが拒否されました（" + errorMessage(e) + "）。DB・store・タブの権限とコンテキストを確認してください");
+  }
+  if (db !== null) {
+    try {
+      db.close();
+    } catch (closeError) {
+      var closeMessage = "closeに失敗しました（" + errorMessage(closeError) + "）";
+      outcome = outcome && outcome.ok === false ? failure(String(outcome.error) + " / " + closeMessage) : failure(closeMessage);
+    }
+  }
+  return outcome;
+}
+
+/** C2: ページ本人のfetchだけを使う。拡張principalへのfallbackはなく、CORS/CSP/cookie規則を迂回しない。
+ * 要求・応答のoriginをin-pageでも照合し、HEADでは本文を読まない。100k字スライスはnative frameの安全網で、
+ * バイト上限はhost側が強制する。HTTPのokとin-page実行のokを混同しないよう、応答をvalueへ包む。
+ */
+async function fetchPageFunc(requestUrl, method, expectedOrigin, paging) {
+  var MAX_CHARS = 100000;
+  // C11: code-point windowを内包する（直列化注入のため外部関数へ依存しない）。
+  function windowOf(text, p) {
+    var chars = Array.from(text);
+    var total = chars.length;
+    var start = Math.min(p.offset, total);
+    var remaining = p.offset < total ? total - p.offset : 0;
+    var length = Math.min(p.limit, remaining);
+    var truncated = start + length < total;
+    return {
+      text: chars.slice(start, start + length).join(""),
+      page: { offset: p.offset, total: total, truncated: truncated, nextOffset: truncated ? start + length : null },
+    };
+  }
+  try {
+    var request = new URL(requestUrl);
+    if ((request.protocol !== "https:" && request.protocol !== "http:") || request.username !== "" || request.password !== "") {
+      return { ok: false, error: "fetch_page: userinfoを含まない絶対http(s) URLだけを受付けます" };
+    }
+    if ((method !== "GET" && method !== "HEAD") || request.origin !== location.origin || request.origin !== expectedOrigin) {
+      return { ok: false, error: "fetch_page: 要求methodまたはoriginが対象タブと一致しません" };
+    }
+    var response = await fetch(request.href, { method: method, credentials: "include", redirect: "error" });
+    var responseUrl = new URL(response.url);
+    if ((responseUrl.protocol !== "https:" && responseUrl.protocol !== "http:") || responseUrl.username !== "" || responseUrl.password !== "" || responseUrl.origin !== location.origin || responseUrl.origin !== expectedOrigin) {
+      return { ok: false, error: "fetch_page: 応答URLのoriginが対象タブと一致しません" };
+    }
+    var body = "";
+    var page;
+    if (method !== "HEAD") {
+      body = await response.text();
+      if (paging) {
+        var w = windowOf(body, paging);
+        body = w.text;
+        page = w.page;
+      } else if (body.length > MAX_CHARS) {
+        body = body.slice(0, MAX_CHARS);
+      }
+    } else if (paging) {
+      page = { offset: paging.offset, total: 0, truncated: false, nextOffset: null };
+    }
+    return {
+      ok: true,
+      value: {
+        responseUrl: response.url,
+        status: response.status,
+        ok: response.ok,
+        contentType: response.headers.get("content-type") || "",
+        body: body,
+        ...(page === undefined ? {} : { page: page }),
+      },
+    };
+  } catch (e) {
+    return { ok: false, error: "fetch_page: ページ本人のfetchが失敗しました（" + (e && e.message ? e.message : String(e)) + "）" };
+  }
+}
+
+// ---- cmdハンドラ（READ系11 + WRITE系11。READ系はREAD/WRITE両状態で可） ----
 
 async function handleReq(m) {
   const { cmd, args } = m;
@@ -375,22 +775,52 @@ async function handleReq(m) {
   }
   if (cmd === "tabs/read") {
     const tab = await browser.tabs.get(args.tabId);
+    // C11: offset/limitがあるときだけcode-point paging。旧hostのdirect callは従来の100k UTF-16 sliceのまま。
+    const paging = rinkaGuards.hasPagingArgs(args) ? rinkaGuards.requirePaging(args) : null;
     let text;
     let via;
+    let page;
+    let results = null;
+    let e = null;
     try {
-      const results = await browser.scripting.executeScript({
+      results = await browser.scripting.executeScript({
         target: { tabId: args.tabId },
-        func: () => {
+        // C11: 注入関数も自己完結させる（外部のpageWindowを参照させない）。paging未指定なら旧戻り値（文字列）。
+        func: (p) => {
           const el = document.body;
-          const text = el ? el.innerText : "";
-          return text.length > 100000 ? text.slice(0, 100000) : text;
+          const full = el ? el.innerText : "";
+          if (!p) return full.length > 100000 ? full.slice(0, 100000) : full;
+          const chars = Array.from(full);
+          const total = chars.length;
+          const start = Math.min(p.offset, total);
+          const remaining = p.offset < total ? total - p.offset : 0;
+          const length = Math.min(p.limit, remaining);
+          const truncated = start + length < total;
+          return {
+            text: chars.slice(start, start + length).join(""),
+            page: { offset: p.offset, total, truncated, nextOffset: truncated ? start + length : null },
+          };
         },
+        ...(paging === null ? {} : { args: [paging] }),
       });
-      text = results && results[0] && typeof results[0].result === "string" ? results[0].result : "";
+    } catch (err) {
+      e = err;
+    }
+    if (e === null) {
+      // 応答shapeの検査エラーはfetchフォールバックへ飲み込ませない（fail-closed）。
+      const extracted = results && results[0] ? results[0].result : undefined;
+      if (paging === null) {
+        text = typeof extracted === "string" ? extracted : "";
+      } else {
+        if (!extracted || typeof extracted !== "object" || typeof extracted.text !== "string") {
+          throw new Error("read_tab: paging応答の形が不正です");
+        }
+        text = extracted.text;
+        page = requirePageMetadata(extracted.page, paging, "read_tab");
+      }
       via = "scripting";
-    } catch (e) {
-      // 仕様会議第4回・会議決定1: scripting拒否時のみfetchフォールバック。JSON/PDFビューアのタブは
-      // 権限付与済みでもscriptingが注入できない（2026-11-29実測）。会議決定2: cookie込み・host権限内でブラウザ準拠。
+    } else {
+      // 仕様会議第4回・会議決定1: scripting拒否時のみfetchフォールバック。cookie込み・host権限内でブラウザ準拠。
       let fetched = null;
       let fetchErr = null;
       try {
@@ -405,29 +835,34 @@ async function handleReq(m) {
       }
       if (fetched !== null) {
         via = "fetch";
-        text = fetched.length > 100000 ? fetched.slice(0, 100000) : fetched;
+        if (paging === null) {
+          text = fetched.length > 100000 ? fetched.slice(0, 100000) : fetched;
+        } else {
+          const w = rinkaGuards.pageWindow(fetched, paging);
+          text = w.text;
+          page = w.page;
+        }
       } else {
-        throw new Error(
-          "本文の取得が失敗しました（scripting: " +
-            rinkaGuards.msg(e) +
-            " / fetch: " +
-            fetchErr +
-            "）。JSON/PDFビューアのタブ、権限不足、または読込未完了が考えられます。権限が未許可なら about:addons → rinka → 「権限」で「すべてのウェブサイトのデータへのアクセス」を許可してください"
-        );
+        // loading→viewer→permissionがfetch失敗より優先。それ以外だけFETCH_FAILEDにする。
+        throw rinkaErrors.classify(e, await errorContext(tab, fetchErr ?? "fetch failed"));
       }
     }
-    return { tab: rinkaGuards.tabInfo(tab), text, via };
+    return { tab: rinkaGuards.tabInfo(tab), text, via, ...(page === undefined ? {} : { page }) };
   }
   if (cmd === "tabs/capture") {
     if (typeof browser.tabs.captureTab !== "function") {
       // Firefox MV3は host権限が許可されるまで captureTab をAPIに生やさない（2026-11-22 実機で確認）
-      throw new Error(
-        "screenshotが実行できません: <all_urls> host権限が未許可です。about:addons → rinka → 「権限」で「すべてのウェブサイトのデータへのアクセス」を許可してください（1回だけ）"
-      );
+      throw rinkaErrors.makeError("HOST_PERMISSION_DENIED", "screenshot: <all_urls> host permission is not granted");
     }
     const tab = await browser.tabs.get(args.tabId);
-    const dataUrl = await browser.tabs.captureTab(args.tabId);
+    let dataUrl;
+    try {
+      dataUrl = await browser.tabs.captureTab(args.tabId);
+    } catch (e) {
+      throw rinkaErrors.classify(e, await errorContext(tab));
+    }
     const b64 = String(dataUrl).split(",")[1] ?? "";
+    if (b64 === "") throw rinkaErrors.makeError("INJECTION_FAILED", "screenshot: empty capture result");
     return { tab: rinkaGuards.tabInfo(tab), base64: b64 };
   }
   if (cmd === "history/search") {
@@ -460,11 +895,63 @@ async function handleReq(m) {
     const r = await runInPage(args.tabId, tablesFunc, [args.selector, args.limit ?? 4]);
     return { tab: rinkaGuards.tabInfo(tab), tables: r.tables };
   }
-  if (cmd === "storage/get") {
-    // READ系（v0.4.4・仕様会議第6回）。fetchフォールバックは不可（localStorageはfetchで読めない）
+  if (cmd === "page/fetch") {
+    // C2: hostも同意を強制するが、addonがin-page実行の直前にもFirefoxの最新同意を再読する。
     const tab = await browser.tabs.get(args.tabId);
-    const r = await runInPage(args.tabId, storageFunc, [args.key]);
-    return { tab: rinkaGuards.tabInfo(tab), value: r.value, exists: r.exists === true, truncated: r.truncated === true };
+    const pageArgs = rinkaGuards.requirePageFetchArgs(args, tab.url ?? "");
+    await requireDataCollection("authenticationInfo");
+    const expectedOrigin = rinkaGuards.originOf(tab.url ?? "");
+    if (expectedOrigin === null) throw new Error("fetch_page: 対象タブのoriginを確定できません");
+    // MAIN worldを明示し、拡張principalのfetchへ取り違えない。page自身のCORS/CSP/cookie規則をそのまま適用する。
+    const paging = pageArgs.paging ?? null;
+    const r = await runInPage(pageArgs.tabId, fetchPageFunc, [pageArgs.url, pageArgs.method, expectedOrigin, paging], "MAIN");
+    const value = r.value;
+    if (!value || typeof value !== "object" || rinkaGuards.originOf(value.responseUrl) !== expectedOrigin) {
+      throw new Error("fetch_page: 応答originをaddonで照合できません");
+    }
+    const page = requirePageMetadata(value.page, paging, "fetch_page");
+    return {
+      tab: rinkaGuards.tabInfo(tab),
+      url: pageArgs.url,
+      method: pageArgs.method,
+      responseUrl: value.responseUrl,
+      status: value.status,
+      ok: value.ok,
+      contentType: value.contentType,
+      body: value.body,
+      ...(page === undefined ? {} : { page }),
+    };
+  }
+  if (cmd === "storage/get") {
+    // C3/C4/C5: 引数検査→対象tab取得→選択areaの同意再読→MAIN world実行の順。同意取消しは実行前に止まる。
+    const storageArgs = requireStorageArgs(args);
+    const tab = await browser.tabs.get(storageArgs.tabId);
+    await requireStorageAreaConsent(storageArgs.area);
+    const indexed = storageArgs.area === "indexeddb";
+    const paging = storageArgs.paging ?? null;
+    const r = indexed
+      ? await runInPage(storageArgs.tabId, indexedDbStorageFunc, [storageArgs.key, storageArgs.database, storageArgs.store, paging], "MAIN")
+      : await runInPage(storageArgs.tabId, storageFunc, [storageArgs.key, storageArgs.area, paging], "MAIN");
+    const locatorMismatch = indexed
+      ? r.database !== storageArgs.database || r.store !== storageArgs.store
+      : Object.prototype.hasOwnProperty.call(r, "database") || Object.prototype.hasOwnProperty.call(r, "store");
+    if (r.key !== storageArgs.key || r.area !== storageArgs.area || locatorMismatch || typeof r.value !== "string" && r.value !== null || typeof r.exists !== "boolean" || typeof r.truncated !== "boolean") {
+      throw new Error("read_storage: in-page応答が要求と一致しません");
+    }
+    if (r.exists === false && (r.value !== null || r.truncated) || r.exists === true && typeof r.value !== "string") {
+      throw new Error("read_storage: in-page応答のexists/value/truncatedが矛盾しています");
+    }
+    const page = requirePageMetadata(r.page, paging, "read_storage");
+    return {
+      tab: rinkaGuards.tabInfo(tab),
+      key: storageArgs.key,
+      area: storageArgs.area,
+      ...(indexed ? { database: storageArgs.database, store: storageArgs.store } : {}),
+      value: r.value,
+      exists: r.exists,
+      truncated: r.truncated,
+      ...(page === undefined ? {} : { page }),
+    };
   }
   if (cmd === "tabs/wait") {
     // 条件待ち（urlContains/textContains の先着・500ms間隔でpoll）。host側で検査済みだが
@@ -496,12 +983,7 @@ async function handleReq(m) {
           });
           found = results && results[0] && results[0].result === true;
         } catch (e) {
-          // 仕様会議第4回・文言分岐修正: 権限案内の決め打ちをやめ、失敗理由を生文言で出す
-          throw new Error(
-            "textContainsの本文照合が失敗しました（" +
-              rinkaGuards.msg(e) +
-              "）。JSON/PDFビューアのタブ、権限不足、または読込未完了が考えられます。権限が未許可なら about:addons → rinka → 「権限」で「すべてのウェブサイトのデータへのアクセス」を許可してください"
-          );
+          throw rinkaErrors.classify(e, await errorContext(tab));
         }
         if (found) {
           return { tab: rinkaGuards.tabInfo(tab), matched: "text", elapsedMs: Date.now() - start };
@@ -515,9 +997,15 @@ async function handleReq(m) {
 
   if (cmd === "net/fetch") {
     // READ系（仕様会議第5回・決定3: GET/HEADのみ・決定4: 送り先originはrinka自開タブと同一origin限定）
+    // C11: paging引数はfetchへ行く前に検証する（不正値で副作用のある要求を飛ばさない）
+    const paging = rinkaGuards.hasPagingArgs(args) ? rinkaGuards.requirePaging(args) : null;
     rinkaGuards.requireHttpUrl(args.url);
     const method = args.method === "HEAD" ? "HEAD" : "GET";
     const headers = rinkaGuards.fetchHeaders(args.headers);
+    // B2: header名だけをcase-insensitiveに見て、値は検査・記録しない。通常headerは従来通り。
+    if (headers.some((h) => h.name.toLowerCase() === "authorization")) {
+      await requireDataCollection("authenticationInfo");
+    }
     const tabs = await browser.tabs.query({});
     const origins = [];
     for (const t of tabs) {
@@ -534,7 +1022,7 @@ async function handleReq(m) {
     try {
       resp = await fetch(args.url, { method, headers: headerMap, credentials: "include" });
     } catch (e) {
-      throw new Error("fetchが失敗しました（" + rinkaGuards.msg(e) + "）。ネットワーク・DNS・オフライン・対象URLの到達性を確認してください");
+      throw rinkaErrors.makeError("FETCH_FAILED", rinkaGuards.msg(e));
     }
     let body = "";
     if (method !== "HEAD") {
@@ -544,6 +1032,17 @@ async function handleReq(m) {
         body = ""; // 本文読込失敗でもstatus等は返す（本文なし）
       }
     }
+    // C11: offset/limitがあるときだけcode-point paging＋page metadata。旧hostのdirect callは従来の100k字安全網のまま。
+    if (paging !== null) {
+      const w = rinkaGuards.pageWindow(body, paging);
+      return {
+        status: resp.status,
+        ok: resp.ok,
+        contentType: resp.headers.get("content-type") ?? "",
+        body: w.text,
+        page: w.page,
+      };
+    }
     return {
       status: resp.status,
       ok: resp.ok,
@@ -552,6 +1051,23 @@ async function handleReq(m) {
       body: body.length > 100000 ? body.slice(0, 100000) : body,
     };
   }
+
+  // C10: 操作直後のtabをもう1回取得する。loadingはpending、complete＋URL変化だけをcommittedとし、
+  // same-URL completeや取得失敗を成功へ偽装しない。後取得失敗はnull＋unknownでfail-closedに返す。
+async function operationNavigation(tab, tabId) {
+  const before = rinkaGuards.tabInfo(tab);
+  let after;
+  try {
+    after = await browser.tabs.get(tabId);
+  } catch {
+    return { tab: before, tabAfter: null, navigation: "unknown" };
+  }
+  const afterInfo = rinkaGuards.tabInfo(after);
+  let navigation = "unknown";
+  if (after.status === "loading") navigation = "pending";
+  else if (after.status === "complete" && afterInfo.url !== before.url) navigation = "committed";
+  return { tab: before, tabAfter: afterInfo, navigation };
+}
 
   // ---- WRITE系（一次modeガード＋対象ガード＋固定リミッタ） ----
   if (cmd === "tabs/open") {
@@ -592,13 +1108,7 @@ async function handleReq(m) {
     rinkaGuards.requireEntryOrigin(args.tabId, tab.url, writeState());
     await browser.tabs.update(args.tabId, { url: args.url });
     if (openedTabs.has(args.tabId)) openedTabOrigins.set(args.tabId, rinkaGuards.originOf(args.url)); // v0.4.6: 自開タブの遷移先originを記録し直す
-    let tabAfter;
-    try {
-      tabAfter = rinkaGuards.tabInfo(await browser.tabs.get(args.tabId));
-    } catch {
-      tabAfter = { ...rinkaGuards.tabInfo(tab), url: args.url };
-    }
-    return { tab: rinkaGuards.tabInfo(tab), tabAfter };
+    return operationNavigation(tab, args.tabId);
   }
   if (cmd === "tabs/reload") {
     rinkaGuards.guardWrite(cmd, args, writeState());
@@ -606,7 +1116,7 @@ async function handleReq(m) {
     rinkaGuards.requireHttpTab(tab);
     rinkaGuards.requireEntryOrigin(args.tabId, tab.url, writeState());
     await browser.tabs.reload(args.tabId, { bypassCache: args.bypassCache === true });
-    return { tab: rinkaGuards.tabInfo(tab) };
+    return operationNavigation(tab, args.tabId);
   }
   if (cmd === "tabs/back" || cmd === "tabs/forward") {
     rinkaGuards.guardWrite(cmd, args, writeState());
@@ -614,7 +1124,7 @@ async function handleReq(m) {
     rinkaGuards.requireHttpTab(tab);
     rinkaGuards.requireEntryOrigin(args.tabId, tab.url, writeState());
     await runInPage(args.tabId, cmd === "tabs/back" ? () => { history.back(); return { ok: true }; } : () => { history.forward(); return { ok: true }; }, []);
-    return { tab: rinkaGuards.tabInfo(tab) };
+    return operationNavigation(tab, args.tabId);
   }
   if (cmd === "page/click") {
     rinkaGuards.guardWrite(cmd, args, writeState());
@@ -623,10 +1133,14 @@ async function handleReq(m) {
     rinkaGuards.requireEntryOrigin(args.tabId, tab.url, writeState());
     const target = typeof args.selector === "string" ? { selector: args.selector } : { x: args.x, y: args.y };
     const r = await runInPage(args.tabId, clickFunc, [target]);
-    return { tab: rinkaGuards.tabInfo(tab), element: r.element };
+    const operation = await operationNavigation(tab, args.tabId);
+    return { ...operation, element: r.element };
   }
   if (cmd === "page/fill") {
     rinkaGuards.guardWrite(cmd, args, writeState());
+    // B2: hostがselectorからpassword欄を確実に判定できないため、fill全体をopt-inにする。
+    await requireDataCollection("personallyIdentifyingInfo");
+    if (args.sudoFill === true) await requireDataCollection("authenticationInfo");
     const tab = await browser.tabs.get(args.tabId);
     rinkaGuards.requireHttpTab(tab);
     rinkaGuards.requireEntryOrigin(args.tabId, tab.url, writeState());
@@ -637,7 +1151,8 @@ async function handleReq(m) {
       args.sudoFill === true,
       sudoAllowed,
     ]);
-    return { tab: rinkaGuards.tabInfo(tab), fields: r.fields };
+    const operation = await operationNavigation(tab, args.tabId);
+    return { ...operation, fields: r.fields };
   }
   if (cmd === "page/scroll") {
     rinkaGuards.guardWrite(cmd, args, writeState());
@@ -645,7 +1160,18 @@ async function handleReq(m) {
     rinkaGuards.requireHttpTab(tab);
     rinkaGuards.requireEntryOrigin(args.tabId, tab.url, writeState());
     const r = await runInPage(args.tabId, scrollFunc, [args.direction, args.amount]);
-    return { tab: rinkaGuards.tabInfo(tab), scrollY: r.scrollY };
+    const operation = await operationNavigation(tab, args.tabId);
+    return { ...operation, scrollY: r.scrollY };
+  }
+  if (cmd === "page/key") {
+    rinkaGuards.guardWrite(cmd, args, writeState());
+    const keyArgs = rinkaGuards.requirePageKeyArgs(args);
+    const tab = await browser.tabs.get(keyArgs.tabId);
+    rinkaGuards.requireHttpTab(tab);
+    rinkaGuards.requireEntryOrigin(keyArgs.tabId, tab.url, writeState());
+    const r = await runInPage(keyArgs.tabId, keyFunc, [keyArgs.key, keyArgs.times]);
+    const operation = await operationNavigation(tab, keyArgs.tabId);
+    return { ...operation, key: r.key, times: r.times };
   }
 
   throw new Error(`未知のcmd: ${cmd}`);
@@ -717,6 +1243,7 @@ async function onPortMessage(m) {
   if (m.t === "ready") {
     live = true;
     setBadge(mode === "write" ? "write" : "read");
+    await refreshCapabilities();
     return;
   }
   if (m.t === "cfg") {
@@ -737,7 +1264,7 @@ async function onPortMessage(m) {
       const result = await handleReq(m); // 内部でもう一度mode/対象/リミッタを検査（二重だが独立に安全）
       port.postMessage({ t: "resp", id: m.id, ok: true, result });
     } catch (e) {
-      port.postMessage({ t: "resp", id: m.id, ok: false, error: rinkaGuards.msg(e) });
+      port.postMessage({ t: "resp", id: m.id, ok: false, ...rinkaErrors.serialize(e) });
     }
     // 書込みcmd毎に自動落ちタイマーをリセット（成否を問わず。呼び出しがある＝使っている）
     if (isWriteCmd) resetWriteTimer();
@@ -747,6 +1274,9 @@ async function onPortMessage(m) {
 function onDisconnect() {
   port = null;
   live = false;
+  capabilityRefreshGeneration += 1; // OFF後の遅延読込を無効化する
+  dataCollection = [];
+  storageAreas = [];
   // hostプロセスはFirefoxにkillされる。WRITE状態なら二次的な落下処理（状態のみ初期化）
   mode = "read";
   if (writeTimer !== null) {
@@ -764,6 +1294,20 @@ browser.tabs.onRemoved.addListener((tabId) => {
   openedTabs.delete(tabId); // 自開タブがユーザー側で閉じられたらorigin正本からも外す
   openedTabOrigins.delete(tabId);
 });
+
+// B2: options pageとFirefox設定の両方からの変更を、hostへ即時反映する。
+browser.runtime.onMessage.addListener((m) => {
+  if (m && typeof m === "object" && m.t === "capabilities/refresh") void refreshCapabilities();
+});
+browser.permissions.onAdded.addListener(() => { void refreshCapabilities(); });
+browser.permissions.onRemoved.addListener(() => { void refreshCapabilities(); });
+if (browser.storage && browser.storage.onChanged) {
+  browser.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName === "local" && changes && Object.values(rinkaCapabilities.STORAGE_KEYS).some((key) => changes[key])) {
+      void refreshCapabilities();
+    }
+  });
+}
 
 browser.action.onClicked.addListener(async () => {
   if (port) {
