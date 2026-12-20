@@ -67,6 +67,7 @@ const testConfig = (over: Partial<Config> = {}): Config => {
     historyMaxRows: 20,
     auditPath: "/dev/null",
     macrosPath: join(tmp, "macros.json"),
+    macroAdmin: false,
     writeTimeoutSec: 1800,
     sudoFill: false,
     sudoFillUrls: [],
@@ -351,22 +352,27 @@ const toolDeps2 = (backend: Backend, cfg: Partial<Config> = {}): ToolDeps => {
   return { config: testConfig(cfg), audit: createAudit(join(tmp, "tools-audit.jsonl"), fixedClock), backend, now: () => 0 };
 };
 
-test("tools: 23ツール定義（読み取り11＋書込み11＋マクロ1）", () => {
-  assert.equal(TOOLS.length, 23);
+test("tools: 27ツール定義（読み取り13＋書込み13＋マクロ1）", () => {
+  assert.equal(TOOLS.length, 27);
   assert.deepEqual(
     TOOLS.map((t) => t.name),
     [
       "list_tabs", "read_tab", "screenshot", "search_history", "select_options",
       "page_probe", "table_read", "wait_tab", "fetch_url", "fetch_page", "read_storage",
+      "macro_list", "macro_show",
       "open_tab", "close_tab", "activate_tab",
       "navigate_tab", "reload_tab", "go_back", "go_forward",
-      "page_click", "page_fill", "page_scroll", "page_key",
+      "page_click", "page_fill", "page_scroll", "page_key", "macro_add", "macro_delete",
       "run_macro",
     ],
   );
-  for (const t of TOOLS) assert.ok(t.description.includes("信頼できない"), `${t.name}: untrusted注記が必要`);
-  for (const t of TOOLS.slice(11)) {
-    assert.ok(t.description.includes("WRITE状態"), `${t.name}: WRITE制限の注記が必要`);
+  for (const t of TOOLS) {
+    assert.ok(t.description.includes("信頼できない"), `${t.name}: untrusted注記が必要`);
+    if (isWriteTool(t.name)) assert.ok(t.description.includes("WRITE状態"), `${t.name}: WRITE制限の注記が必要`);
+  }
+  for (const name of ["macro_list", "macro_show"]) {
+    const tool = TOOLS.find((candidate) => candidate.name === name);
+    assert.ok(tool?.description.includes("READ/WRITE両状態"), `${name}: READ分類の注記が必要`);
   }
 });
 
@@ -796,7 +802,7 @@ test("mcp: ping / tools/list", async () => {
   const l = await handleRpcMessage({ jsonrpc: "2.0", id: 3, method: "tools/list" }, mcpDeps);
   assert.ok(isRpcOk(l));
   assert.ok(l !== null);
-  assert.equal(expectArray(l.result.tools, "tools").length, 23);
+  assert.equal(expectArray(l.result.tools, "tools").length, 27);
 });
 
 test("mcp: 通知はnull（HTTP層が202）", async () => {

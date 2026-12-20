@@ -57,6 +57,7 @@ const testConfig = (): Config => ({
   historyMaxRows: 20,
   auditPath: "/dev/null",
   macrosPath: join(tmp, "macros.json"),
+  macroAdmin: false,
   writeTimeoutSec: 1800,
   sudoFill: false,
   sudoFillUrls: [],
@@ -442,3 +443,4 @@ await import("./c3-feature-tests.ts");
 await import("./c4-feature-tests.ts");
 await import("./c5-feature-tests.ts");
 await import("./c6-feature-tests.ts");
+await import("./c7-feature-tests.ts");

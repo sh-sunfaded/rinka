@@ -1,6 +1,6 @@
 # rinka（燐火）
 
-Firefox を [Vibe Work](https://vibe.mistral.ai) の Custom MCP Connector に繋ぐ橋。ツールバーアイコンで **OFF / READ / WRITE の3状態を循環切替**し、AIからブラウザへの読み取り・操作を状態で制御する。READは読み取り11工具、WRITEは書き込み11工具。書込みは即時実行・取消し不可で、放置するとREADへ自動で戻る。既存22工具を連続実行するマクロ `run_macro` もある（下記）。
+Firefox を [Vibe Work](https://vibe.mistral.ai) の Custom MCP Connector に繋ぐ橋。ツールバーアイコンで **OFF / READ / WRITE の3状態を循環切替**し、AIからブラウザへの読み取り・操作を状態で制御する。READは読み取り13工具、WRITEは書き込み13工具。書込みは即時実行・取消し不可で、放置するとREADへ自動で戻る。既存22工具を連続実行するマクロ `run_macro` と、保存 `macro` を管理する4工具もある（下記）。
 
 ## 特長
 
@@ -26,7 +26,7 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 - READ→WRITEはプロセスを増やさない状態切替。アドオンが `{t:"mode", v:"write"}` をhostへ通知し、対象ガードを初期化（WRITE突入時のアクティブタブ1枚のみ書込み可に・突入時のoriginを記録して固定）して、タイマーを開始する。WRITE→READはタイマー（`RINKA_WRITE_TIMEOUT_SECONDS`、既定1800秒・書込みcmd毎にリセット）で自動落下。
 - ページ読み取りは innerText（依存ゼロ・SPA対応）。
 
-## ツール23本（読み取り11＋書き込み11＋マクロ1）
+## ツール27本（読み取り13＋書き込み13＋マクロ1）
 
 ### 読み取り（READ/WRITE両状態で可）
 
@@ -44,6 +44,9 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 | `fetch_page` | 指定タブのページ本人のfetchで同一originのURLをGET/HEAD取得（C2。`credentials:"include"`・`redirect:"error"`固定。CORS/CSP/cookie規則を迂回せず、拡張fetchへのfallbackなし。`authenticationInfo`の同意まで既定拒否。任意header・userinfo・POSTは拒否） | 本文100k字スライス後64KB |
 | `read_storage` | 指定タブのlocalStorage/sessionStorage/document.cookie/IndexedDBから1つの値を読み取り（C3/C4/C5。`area:"local"|"session"|"cookie"|"indexeddb"`、省略時local。area別既定OFF同意。cookieはMAIN worldの`document.cookie`だけを解析し、IndexedDBはdatabase/store指定・readonly・直接`openCursor(key)`だけを使う。一覧・書込み・fetch fallback不可。値は監査に残らずtabId/key/areaとIndexedDBのdatabase/storeのみ記録） | key・database・storeは各1〜200字（cookieのkeyはASCII token）・値100k字スライス後64KB |
 
+| `macro_list` | 保存 `macro` の名前・step数・modeだけを一覧（C7。browser backendを使わない） | namesのみ・step本文なし |
+| `macro_show` | 保存 `macro` を1件表示（C7。fill値と `header` 値は常に`***`へmask。MCPに`--reveal`相当はない） | fill/header値はmask |
+
 ### 書き込み（WRITE状態のみ・即時実行）
 
 | ツール | 内容 |
@@ -59,6 +62,9 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 | `page_scroll` | 主フレームをスクロール（up/down・1〜10000px） |
 | `page_key` | 固定13語彙のkeyをactiveElementへ1〜20回合成。modifier・F5・任意JS/文字列は拒否。`isTrusted:false`で送信/編集/既定動作は保証外 |
 
+| `macro_add` | MCP clientから受けたstep定義を保存 `macro` へ追加（C7。WRITE状態＋`RINKA_MACRO_ADMIN=true`が必須。browser対象 `guard` は適用外） |
+| `macro_delete` | 保存 `macro` を1件削除（C7。WRITE状態＋`RINKA_MACRO_ADMIN=true`が必須。browser対象 `guard` は適用外） |
+
 ### マクロ（受付は両状態で可・実行はステップ毎のガードに従う）
 
 | ツール | 内容 |
@@ -73,9 +79,15 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 - **期待値（expect）**: 語彙は `urlContains` / `text`（read_tab）と `valueLengths`（page_fill）のみで、当該ステップの結果欄とだけ照合する。遷移系の応答は操作前スナップショットのため期待値評価に使わない
 - **監査**: 受付1行（名前・ステップ数・dryRunのみ）＋ステップ毎の既存監査行。実行時はレポート末尾に `list_tabs` の結果を同梱する（整合確認）
 
-#### C6 local CLI（名前付きmacroの保存）
+#### C6/C7 名前付き `macro` のlocal CLIとMCP管理
 
-`rinka-host.sh macro add NAME [JSON_FILE|-]`、`macro list`、`macro show NAME`、`macro delete NAME` を使う。保存先は `~/.config/rinka/macros.json`（`RINKA_MACROS_PATH` で絶対pathへ変更可）で、0600のローカルplaintext。名前は `^[a-z][a-z0-9_-]{0,63}$`、100件、各20 steps、全体1MBまで。fill値やtokenがstepsに入り得るため、`macro show` はfill値とheader値を既定で `***` にmaskし、原文はlocalの `--reveal` を明示した場合だけ表示する。個別削除は `macro delete NAME`、全件削除はfileの削除。symlink・0600以外の権限・破損fileはfail-closedで拒否し、lockと同directory内の原子的置き換えで同時更新を扱う。C6ではMCPのmacro管理工具と `run_macro` の名前referenceは未実装で、保存macroがVibe Workへ送信される経路はない
+`rinka-host.sh macro add NAME [JSON_FILE|-]`、`macro list`、`macro show NAME`、`macro delete NAME` と、MCPの `macro_add` / `macro_list` / `macro_show` / `macro_delete` が同じ保存先を使う。保存先は `~/.config/rinka/macros.json`（`RINKA_MACROS_PATH` で絶対pathへ変更可）で、0600のローカルplaintext。名前は `^[a-z][a-z0-9_-]{0,63}$`、100件、各1〜20 steps、全体1MBまで。symlink・0600以外の権限・破損 `file` はfail-closedで拒否し、lockと同 `directory` 内の原子的置き換えで同時更新を扱う。
+
+fill値やtokenがstepsに入り得るため、CLIの `macro show` はfill値と `header` 値を既定で `***` に `mask` し、原文はlocalの `--reveal` を明示した場合だけ表示する。MCPの `macro_show` は常に `mask` し、`reveal` 引数を拒否する。`macro_list` は名前・step数・modeだけを返す。個別削除はCLIまたはMCPのdelete、全件削除は `file` の削除。
+
+MCPの `macro_list` / `macro_show` はREAD、`macro_add` / `macro_delete` はWRITE。後者にはWRITE状態に加えて、localで明示設定する `RINKA_MACRO_ADMIN=true` が必須で、既定はfalse。browserの対象 `tab` が無いため対象・origin guardは適用外で、browser backendを呼ばない。local CLI自体が明示的なlocal操作なので、CLIへこの環境変数は要求しない。
+
+`macro_add` の定義は接続済みclientからnative hostへ渡り、local fileへ保存される。一覧と `mask` 済みの表示結果はclientへ戻る。監査には名前とstep数だけを記録し、step本文・fill/header値・browser URLを残さない。C7の保存時検査はC6と同じ `storage` の形・名前・上限で、`parseMacro` による全tool/args/labelの静的検査ではない。`run_macro` の名前referenceと保存 `macro` 実行は未実装で、C8で実装予定。
 
 ページ由来の本文・URL・タイトルは信頼できないデータ。ツールの説明に明記し、本文は `<rinka-page-content untrusted="true">` で包んで返す。本文中に包装の閉じタグと同じ文言が含まれていても包装から脱出しないようエスケープする（脱出防止）。
 
@@ -99,6 +111,8 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 READ工具 `fetch_url` にも対象ガードと同型のorigin限定がある: 送り先はrinkaが `open_tab` で開いたタブと同一originのみ。GET/HEADのみ（POST等は対象外）。ヘッダー値は監査ログに残らない
 
 C2の `fetch_page` はこれと別経路で、対象タブのページ本人（page principal、MAIN world）がfetchする。要求URLはタブと同一originの絶対http(s)に限定し、要求・応答のoriginをin-page・addon・hostの3段で照合する。`credentials: "include"` と `redirect: "error"` は固定で、任意header・credential/redirect上書き・関数・未知引数・拡張fetch fallbackはない。工具全体が `authenticationInfo` の同意対象で、hostはbackend・監査の前、addonはin-page実行の直前に拒否する。監査はtabId・要求URL・methodだけで、応答本文とcookie値を記録しない。
+
+C7の `macro_add` / `macro_delete` はlocal fileだけを変更するため、browserの対象tab・origin guardは適用外。代わりにBearer、WRITE状態、localの `RINKA_MACRO_ADMIN=true` をすべて要求する。管理工具を `run_macro` のstepから実行することも静的に拒否し、C8で保存stepを実行する場合は既存のstep毎のmode・対象・origin guardを再適用する設計を維持する。
 
 ## 既知の限界
 
@@ -162,7 +176,8 @@ Origin許可リスト（Vibe Workウェブ版対応）: http層はOriginが loca
 | `RINKA_SUDO_FILL_URLS` | 空 | sudo許可URLのカンマ区切りallowlist（`RINKA_SUDO_FILL=1` のとき空は起動拒否。境界照合） |
 | `RINKA_FILL_MAX_BYTES` | 4096 | fill値の1欄あたりバイト上限 |
 | `RINKA_MACRO_BUDGET_SECONDS` | 300 | `run_macro` の全体予算秒（1〜86400）。超過で打ち切り・部分レポート |
-| `RINKA_MACROS_PATH` | `~/.config/rinka/macros.json` | C6 名前付きmacroの保存先（絶対path・0600） |
+| `RINKA_MACROS_PATH` | `~/.config/rinka/macros.json` | C6/C7 名前付き `macro` の保存先（絶対path・0600） |
+| `RINKA_MACRO_ADMIN` | false | C7 MCP `macro_add`/`macro_delete` のlocal administration guard（strict bool。WRITE状態と併せて必須） |
 
 既存（v1）: `RINKA_TOKEN` / `RINKA_TOKEN_PATH` / `RINKA_HOST`（localhost系のみ）/ `RINKA_PORT` / `RINKA_READ_MAX_BYTES` / `RINKA_SCREENSHOT_MAX_BYTES` / `RINKA_HISTORY_MAX_ROWS` / `RINKA_AUDIT_PATH`。未知の `RINKA_*` は起動拒否。
 
@@ -227,7 +242,7 @@ Origin許可リスト（Vibe Workウェブ版対応）: http層はOriginが loca
 実環境の疎通・観察点を1コマンドで回す（要 curl + jq）:
 
 ```sh
-bash tools/field-test.sh              # initialize → 23ツール → 401 → 撮影 → 30秒放置 → 監査
+bash tools/field-test.sh              # initialize → 27ツール → 401 → 撮影 → 30秒放置 → 監査
                                        # → READ時書込み拒否 → 対話: WRITEへ → 書込み11本往復
                                        # ＋対象ガード → OFF確認
 SKIP_IDLE=1 bash tools/field-test.sh   # 30秒放置（event page観察）を飛ばす
@@ -271,7 +286,7 @@ hostとportは `RINKA_HOST` / `RINKA_PORT` に従う（既定 `127.0.0.1:8765`�
 | --- | --- | --- |
 | L1 host到達 | ローカル `http://$RINKA_HOST:$RINKA_PORT/mcp` にHTTP応答があるか | hostプロセスがいない（トグルOFF/未spawn） |
 | L2 トークン | 正トークン＋許可Originで `ping` → 200 | トークン不一致（再生成後のspawnし直し忘れ等） |
-| L3 handshake | `initialize` 応答の serverInfo ＋ `tools/list` の件数（23本） | MCP層の異常（応答があればほぼ正常） |
+| L3 handshake | `initialize` 応答の serverInfo ＋ `tools/list` の件数（27本） | MCP層の異常（応答があればほぼ正常） |
 | L4 funnel/証明書 | funnel URLへの到達 ＋ `*.ts.net` の証明書残日数（Let's Encrypt 90日・14日未満は要注意） | funnel閉鎖/証明書更新トラブル |
 | L5 Vibe Work側 | 目視チェックリスト（会話ページ再読込＋再承認・登録URL/Bearer・list_connector_tools件数・トグルOFF→ON） | server側セッション喪失（0 tools の既知事例あり） |
 
@@ -281,8 +296,8 @@ L1〜L4が緑で繋がらない場合、第一容疑は **L5（Vibe Work側の�
 
 ```sh
 node --experimental-strip-types --no-warnings test/run-tests.ts      # 既存110テスト（node:test / node:assert）
-node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別49テスト（A1・B2・C1〜C6）
-node --experimental-strip-types --no-warnings test/distribution-tests.ts  # B0/B1/B2/C4/C5/C6 privacy・Firefox 140・PNG・XPIの15テスト
+node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別55テスト（A1・B2・C1〜C7）
+node --experimental-strip-types --no-warnings test/distribution-tests.ts  # B0/B1/B2/C4/C5/C6/C7 privacy・Firefox 140・PNG・XPIの16テスト
 node --experimental-strip-types --no-warnings tools/build-icons.ts         # store用PNG生成（commitしない）
 bash tools/ts-style-check.sh                                         # 構文規約のgrep機械検査。exit 0 = 規約どおり
 ```

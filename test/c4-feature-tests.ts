@@ -37,6 +37,7 @@ const config = () => ({
   historyMaxRows: 20,
   auditPath: join(tmp, "audit.jsonl"),
   macrosPath: join(tmp, "macros.json"),
+  macroAdmin: false,
   writeTimeoutSec: 1800,
   sudoFill: false,
   sudoFillUrls: [],
@@ -269,7 +270,7 @@ test("C4 host read_storage: cookie同意をbackend・監査より先に強制し
   const allowed = await callTool("run_macro", { dryRun: false, steps }, realDeps);
   assert.equal(allowed.ok, true);
   assert.equal(realReads, 1);
-  assert.equal(TOOLS.length, 23);
+  assert.equal(TOOLS.length, 27);
 });
 
 test("C4 backend: cookieのstorage/getと応答を厳格検査し、area名を正しくerrorへ出す", async (t) => {

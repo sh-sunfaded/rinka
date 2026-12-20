@@ -37,6 +37,7 @@ const config = () => ({
   historyMaxRows: 20,
   auditPath: join(tmp, "audit.jsonl"),
   macrosPath: join(tmp, "macros.json"),
+  macroAdmin: false,
   writeTimeoutSec: 1800,
   sudoFill: false,
   sudoFillUrls: [],
@@ -413,7 +414,7 @@ test("C5 host read_storage: indexeddb同意をbackend・監査より先に強制
   const allowed = await callTool("run_macro", { dryRun: false, steps }, realDeps);
   assert.equal(allowed.ok, true);
   assert.equal(realReads, 1);
-  assert.equal(TOOLS.length, 23);
+  assert.equal(TOOLS.length, 27);
 });
 
 test("C5 backend: database/storeをstorage/getへ転送し、条件付き応答欄を厳格検査する", async (t) => {

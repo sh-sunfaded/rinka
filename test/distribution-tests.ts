@@ -1,6 +1,6 @@
 /**
  * rinka test/distribution-tests.ts: 配布・privacy文書と実装の一致検査。
- * B0: data inventory。B1: Firefox 140 consent・PNG icons。B2: options・capability強制。C6: 保存macro文書。
+ * B0: data inventory。B1: Firefox 140 consent・PNG icons。B2: options・capability強制。C6/C7: 保存macroとMCP管理文書。
  * 既存 suite とは独立に実行する。
  *
  * 実行: node --experimental-strip-types --no-warnings test/distribution-tests.ts
@@ -96,6 +96,25 @@ test("C6: 保存macroのlocal plaintext・mask・削除をJA/ENとREADMEへ明�
   requireTerms(read("README.md"), ["macro add", "macro list", "macro show", "macro delete", "--reveal", "0600"], "README.md");
   assert.ok(!read(JA).includes("現在このファイルは作らない"), "C6の保存fileを未作成と説明しない");
   assert.ok(!read(EN).includes("This file is not created currently"), "C6の保存fileを未作成と説明しない");
+});
+
+test("C7: MCP macro管理・local administration guard・mask・データの流れをJA/ENとREADMEへ明記する", () => {
+  requireTerms(read(JA), [
+    "C7", "macro_add", "macro_list", "macro_show", "macro_delete", "RINKA_MACRO_ADMIN",
+    "WRITE状態", "常に", "mask", "接続済みclientからnative hostへ", "名前reference", "未実装",
+  ], JA);
+  requireTerms(read(EN), [
+    "C7", "macro_add", "macro_list", "macro_show", "macro_delete", "RINKA_MACRO_ADMIN",
+    "WRITE state", "always", "mask", "connected client to the native host", "named reference", "not implemented",
+  ], EN);
+  requireTerms(read("README.md"), [
+    "27本", "読み取り13", "書き込み13", "macro_add", "macro_list", "macro_show", "macro_delete",
+    "RINKA_MACRO_ADMIN", "対象ガード", "適用外", "常に", "mask",
+  ], "README.md");
+  requireTerms(read("native-host/install/rinka-host.sh"), ["27本", "-ne 27"], "rinka-host.sh");
+  requireTerms(read("tools/field-test.sh"), ["tools/list(27)", "27ツール"], "field-test.sh");
+  assert.ok(!read(JA).includes("MCPのmacro管理工具と名前reference実行は未実装"), "C7管理工具を未実装のまま説明しない");
+  assert.ok(!read(EN).includes("MCP management and named execution for saved macros (C7/C8)"), "C7/C8をまとめて未実装と説明しない");
 });
 
 test("B0: storage・cookie・IndexedDB・fetch headerの境界を固定する", () => {
@@ -246,7 +265,7 @@ test("B2/C3/C4/C5: options_uiがuser gestureの同意toggleとarea別storage同�
   assert.ok(!script.includes("innerHTML"), "options.jsへinnerHTMLを使わないこと");
   const addonCapabilities = read("extension/capabilities.js");
   requireTerms(addonCapabilities, ["permissionsApi.request", "permissionsApi.remove", "permissionsApi.getAll", "readStorageAreas", "requireStorageArea", "setStorageArea"], "capabilities.js");
-  requireTerms(read("README.md"), ["fetch_page", "23本", "C2", "C3", "C4", "C5", "sessionStorage", "document.cookie", "IndexedDB"], "README.md");
+  requireTerms(read("README.md"), ["fetch_page", "27本", "C2", "C3", "C4", "C5", "sessionStorage", "document.cookie", "IndexedDB"], "README.md");
   requireTerms(read("extension/options.html"), ["fetch_page", "同一origin"], "options.html");
   requireTerms(addonCapabilities, ["fetch_page"], "capabilities.js");
   requireTerms(read("native-host/src/capabilities.ts"), ["fetch_page", "localStorage", "sessionStorage", "document.cookie", "IndexedDB"], "native-host/src/capabilities.ts");

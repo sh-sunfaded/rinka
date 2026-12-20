@@ -37,6 +37,7 @@ const config = () => ({
   historyMaxRows: 20,
   auditPath: join(tmp, "audit.jsonl"),
   macrosPath: join(tmp, "macros.json"),
+  macroAdmin: false,
   writeTimeoutSec: 1800,
   sudoFill: false,
   sudoFillUrls: [],
@@ -252,7 +253,7 @@ test("C3 host read_storage: area既定・独立同意・厳格な引数・既存
     { call: "read_storage", tab: "t1", args: { key: "token", area: "session" } },
   ] }, deps(dryBackend, "dry"));
   assert.equal(dry.dryRun, true, "macro dryRun needs no storage consent");
-  assert.equal(TOOLS.length, 23);
+  assert.equal(TOOLS.length, 27);
 });
 
 test("C3 backend: storage/getのareaとtabId/key/value/exists/truncatedを厳格検査する", async () => {

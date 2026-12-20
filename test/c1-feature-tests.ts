@@ -37,6 +37,7 @@ const config = () => ({
   historyMaxRows: 20,
   auditPath: join(tmp, "audit.jsonl"),
   macrosPath: join(tmp, "macros.json"),
+  macroAdmin: false,
   writeTimeoutSec: 1800,
   sudoFill: false,
   sudoFillUrls: [],

@@ -13,7 +13,7 @@
 #   RINKA_FT_UNLOADED_TAB_ID / RINKA_FT_JSON_TAB_ID / RINKA_FT_PDF_TAB_ID /
 #   RINKA_FT_PERMISSION_TAB_ID  A1構造化errorの観察対象tabId（未指定なら手動観察案内だけを出す）
 #
-# 見る点: initialize / tools/list(23) / list_tabs / 401 / screenshot（活性・非活性・サイズ）/
+# 見る点: initialize / tools/list(27) / list_tabs / 401 / screenshot（活性・非活性・サイズ）/
 #         read_tab wrapper / search_history / event page持続 / READ時書込み拒否 /
 #         v3マクロ（READ静的検査dryRun・READ読み取り実行・READ書込みstep停止・WRITE open→close往復・監査受付1行）/
 #         WRITE書込み往復（open→click→back→forward→navigate→reload→scroll→key→fill→close）/
@@ -81,7 +81,7 @@ NAME="$(j "$R" -r '.result.serverInfo.name // empty')"
 R="$(req '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')"
 _JQX_FALLBACK=0
 N="$(j "$R" '.result.tools | length')"
-[[ "$N" == "23" ]] && ok "tools/list: 23ツール（読み取り11＋書込み11＋マクロ1）" || { fail "tools/listが23ツールでない($N)"; head_ "$R"; }
+[[ "$N" == "27" ]] && ok "tools/list: 27ツール（読み取り13＋書込み13＋マクロ1）" || { fail "tools/listが27ツールでない($N)"; head_ "$R"; }
 
 # ---- 3. list_tabs（活性と非活性のIDを採る） ----
 R="$(req '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_tabs","arguments":{}}}')"

@@ -13,6 +13,7 @@
  * - v3 マクロ: RINKA_MACRO_BUDGET_SECONDS（run_macro全体の予算・既定300。
  *   ステップ毎の15秒打ち切りと合わせ、アドオンのWRITE自動落下とは別系統のhost側上限）。
  * - C6 保存macro: RINKA_MACROS_PATH（絶対path・既定 ~/.config/rinka/macros.json。実fileは0600を強制）。
+ * - C7 MCP macro管理: RINKA_MACRO_ADMIN（local administration guard・既定false。add/deleteへWRITE状態と併せて必須）。
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -26,8 +27,10 @@ export type Config = {
   screenshotMaxBytes: number;
   historyMaxRows: number;
   auditPath: string;
-  /** C6 名前付きmacroのlocal plaintext保存先。既定 ~/.config/rinka/macros.json。 */
+  /** C6/C7 名前付きmacroのlocal plaintext保存先。既定 ~/.config/rinka/macros.json。 */
   macrosPath: string;
+  /** C7 macro_add/macro_deleteのlocal administration guard。既定falseでfail-closed。 */
+  macroAdmin: boolean;
   /** WRITE自動落ちまでの秒（家規: 書き忘れ対策。既定30分）。host→addon へ {t:"cfg"} で渡す。 */
   writeTimeoutSec: number;
   /** password欄へのfillが許可されているか（sudo権限。既定false）。 */
@@ -50,6 +53,7 @@ const KNOWN_VARS: ReadonlySet<string> = new Set([
   "RINKA_HISTORY_MAX_ROWS",
   "RINKA_AUDIT_PATH",
   "RINKA_MACROS_PATH",
+  "RINKA_MACRO_ADMIN",
   "RINKA_WRITE_TIMEOUT_SECONDS",
   "RINKA_SUDO_FILL",
   "RINKA_SUDO_FILL_URLS",
@@ -134,7 +138,7 @@ const parseHttpUrl = (raw: string): URL | null => {
 export const validateEnvironment = (env: Record<string, string | undefined>, homeDir: string): Config => {
   for (const key of Object.keys(env)) {
     if (key.startsWith("RINKA_") && !KNOWN_VARS.has(key)) {
-      throw new Error(`rinka: 未知の環境変数です: ${key}（既知は $(RINKA_TOKEN, RINKA_TOKEN_PATH, RINKA_HOST, RINKA_PORT, RINKA_READ_MAX_BYTES, RINKA_SCREENSHOT_MAX_BYTES, RINKA_HISTORY_MAX_ROWS, RINKA_AUDIT_PATH, RINKA_MACROS_PATH, RINKA_WRITE_TIMEOUT_SECONDS, RINKA_SUDO_FILL, RINKA_SUDO_FILL_URLS, RINKA_FILL_MAX_BYTES, RINKA_MACRO_BUDGET_SECONDS)）`);
+      throw new Error(`rinka: 未知の環境変数です: ${key}（既知は $(RINKA_TOKEN, RINKA_TOKEN_PATH, RINKA_HOST, RINKA_PORT, RINKA_READ_MAX_BYTES, RINKA_SCREENSHOT_MAX_BYTES, RINKA_HISTORY_MAX_ROWS, RINKA_AUDIT_PATH, RINKA_MACROS_PATH, RINKA_MACRO_ADMIN, RINKA_WRITE_TIMEOUT_SECONDS, RINKA_SUDO_FILL, RINKA_SUDO_FILL_URLS, RINKA_FILL_MAX_BYTES, RINKA_MACRO_BUDGET_SECONDS)）`);
     }
   }
 
@@ -164,6 +168,7 @@ export const validateEnvironment = (env: Record<string, string | undefined>, hom
   if (!isAbsolute(macrosPath)) {
     throw new Error(`rinka: RINKA_MACROS_PATH は絶対pathで指定してください（実測: ${macrosPath}）`);
   }
+  const macroAdmin = boolStrict("RINKA_MACRO_ADMIN", env.RINKA_MACRO_ADMIN);
 
   const writeTimeoutSec = intRange("RINKA_WRITE_TIMEOUT_SECONDS", env.RINKA_WRITE_TIMEOUT_SECONDS, 1800, 1, 86400);
   const sudoFill = boolStrict("RINKA_SUDO_FILL", env.RINKA_SUDO_FILL);
@@ -177,5 +182,5 @@ export const validateEnvironment = (env: Record<string, string | undefined>, hom
 
   const token = loadToken(env, homeDir);
 
-  return { host, port, token, readMaxBytes, screenshotMaxBytes, historyMaxRows, auditPath, macrosPath, writeTimeoutSec, sudoFill, sudoFillUrls, fillMaxBytes, macroBudgetSec };
+  return { host, port, token, readMaxBytes, screenshotMaxBytes, historyMaxRows, auditPath, macrosPath, macroAdmin, writeTimeoutSec, sudoFill, sudoFillUrls, fillMaxBytes, macroBudgetSec };
 };

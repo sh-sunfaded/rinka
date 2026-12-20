@@ -38,6 +38,7 @@ const config = () => ({
   historyMaxRows: 20,
   auditPath: join(tmp, "audit.jsonl"),
   macrosPath: join(tmp, "macros.json"),
+  macroAdmin: false,
   writeTimeoutSec: 1800,
   sudoFill: false,
   sudoFillUrls: [],
@@ -264,9 +265,9 @@ test("C2 background: 固定page fetch・HEAD非読取・response origin・同意
   assert.ok(env.worlds.length > 0 && env.worlds.every((world) => world === "MAIN"), "fetch_page must execute in the page MAIN world");
 });
 
-test("C2 macro: dryRunは同意不要・実stepは同意必須で、工具数は23本", async () => {
-  assert.equal(TOOLS.length, 23);
-  assert.equal(TOOLS.filter((tool) => isWriteTool(tool.name)).length, 11);
+test("C2 macro: dryRunは同意不要・実stepは同意必須で、工具数は27本", async () => {
+  assert.equal(TOOLS.length, 27);
+  assert.equal(TOOLS.filter((tool) => isWriteTool(tool.name)).length, 13);
   const backend = createAddonBackend(() => { throw new Error("unexpected native request"); });
   backend.onMessage({ t: "mode", v: "write" });
   let seen = 0;
