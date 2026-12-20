@@ -205,59 +205,46 @@ Origin許可リスト（Vibe Workウェブ版対応）: http層はOriginが loca
 
 ## セットアップ（Linux・NixOSを想定）
 
-前提: Node 22（`--experimental-strip-types` のため）。依存パッケージなし（node 標準ライブラリのみ）。
+前提: Node 22（`--experimental-strip-types`）。依存パッケージなし。
 
-1. **トークン生成**
-   ```sh
-   ./native-host/install/rinka-host.sh token
-   # ~/.config/rinka/token（0600）に32字トークン
-   ```
+### A2: Generic Linux installer
 
-2. **Native Messagingマニフェストを登録**
-   ```sh
-   bash tools/install-host.sh
-   # ~/.mozilla/native-messaging-hosts/rinka.json を生成:
-   #   "path" = rinka-host.sh の絶対パス（手書き置換を廃止）
-   #   "allowed_extensions" = manifest.json の browser_specific_settings.gecko.id から自動採取
-   # 既存の rinka.json は rinka.json.bak に退避。トークンが無ければ生成まで行う
-   ```
+```sh
+bash tools/install-host.sh           # install / 冪等な再install
 
-3. **拡張を読み込む**: `about:debugging` → 「このFirefox」 → 「一時的な拡張機能を読み込む」 → `extension/` を選択。
+bash tools/install-host.sh --check   # 配置・manifest・tokenを検査
 
-4. **host権限を1回だけ許可する**: Firefox MV3は `host_permissions` を optional 扱いにするため、未許可の間は本文読み取り・screenshot・書込みin-page操作が拒否される。`about:addons` → rinka → 「権限」で「すべてのウェブサイトのデータへのアクセス」を有効化する。
+bash tools/install-host.sh --uninstall
+```
 
-5. **READする**: ツールバーのrinkaアイコンをクリック。バッジ `ON`（琥珀）。もう1回クリックで `W`（赤）＝WRITE。`page_fill`・`Authorization`・`fetch_page`はOptions pageで使う時だけoptional同意をONにする（既定OFF）。
+- install先: `~/.local/lib/rinka/<version>/native-host/`
+- stable command: `~/.local/bin/rinka-host`
+- Native Messaging manifest: `~/.mozilla/native-messaging-hosts/rinka.json`
+- token: `~/.config/rinka/token`（0600。無ければ生成）
 
-6. **Vibe Workに登録**: Custom MCP Connector のURLに `http://127.0.0.1:8765/mcp`、ヘッダー `Authorization: Bearer <トークン>`。リモート（Vibe Workウェブ版）から繋ぐ場合は `tailscale funnel --bg 8765` でhttps化したURL `https://<tailnet>.ts.net/mcp` を使い、用が済んだら Funnel を閉じる（露出は使用時のみ）。
-繋がらない時は `rinka-host.sh check` で原因を1コマンドで断定できる（下記「接続が切れた時の点検」）。
+manifestの `path` はstable command、`allowed_extensions` はextension manifestのIDから生成する。既存manifestは`rinka.json.bak`へ1世代退避し、同じ内容の再installではbackupを上書きしない。sudoとTailscale設定の変更はしない。`--uninstall`はhostだけを外し、token・macro・audit・backupを保持する。
 
-## 日常運用（署名済みxpi＋sudoなし）
+`RINKA_LAUNCHER=/absolute/path bash tools/install-host.sh` で、Nix wrapper等へstable commandの向き先を上書きできる。override先は `token` とhost起動に対応し、`--check` / `--uninstall` はinstallerが処理する。
 
-上のセットアップの `about:debugging` 一時読み込みは検証用（Firefoxを再起動するたびに読み込み直す必要がある）。日常で使うには、次の3点を1回だけ済ませる。以後はFirefox再起動後も含めて、操作はツールバーアイコンのトグルだけになる。
+**repo直実行**の `./native-host/install/rinka-host.sh` と、**install済み**の `~/.local/bin/rinka-host` は分けて使う。manifestは後者を指し、launcherはsymlinkを解決してinstall済みtreeのsrcを読む。repoをPATHから外してもinstalled commandは動く。
 
-1. **署名付きxpiを恒久installする**（Release版Firefoxは署名が必須）
-   ```sh
-   node --experimental-strip-types --no-warnings tools/build-xpi.ts
-   # dist/rinka-<version>.xpiを生成（PNGもSVGから自動生成・commitしない）
-   # STORED・DOS日付固定で決定的。2回buildの同一SHAをテストが検証
-   ```
-   生成したxpiを AMO の Developer Hub（addons.mozilla.org/developers）で「Submit a New Add-on」から自己配布（unlisted）として提出し、返ってくるMozilla署名済みxpiをダウンロードする。web-extは使わない（依存ゼロを維持）。署名済みxpiはFirefoxへドラッグ＆ドロップ（または about:addons の歯車から「ファイルからアドオンをインストール」）で恒久installし、about:addons → rinka → 「権限」で「すべてのウェブサイトのデータへのアクセス」を許可する（恒久install直後の1回だけ）。
+### FirefoxとVibe Work
 
-   Firefox 140の申告: required=`browsingActivity`・`websiteContent`・`websiteActivity`、optional=`personallyIdentifyingInfo`・`authenticationInfo`。B2でoptional機能は既定OFF、Optionsのuser gesture同意とhost/addonの二重強制が有効。Funnelやproxyではページデータが自機から外部へ送信される。詳細は[JA](docs/PRIVACY.ja.md) / [EN](docs/PRIVACY.en.md)とOptions pageを参照。
+1. `about:debugging` → 「このFirefox」→「一時的な拡張機能を読み込む」で `extension/` を選ぶ。
+2. `about:addons` → rinka →「権限」で「すべてのウェブサイトのデータへのアクセス」を1回許可する。
+3. ツールバーアイコンでREAD（`ON`）/WRITE（`W`）を切り替える。`page_fill`・`Authorization`・`fetch_page` はOptions pageで個別にONにする（既定OFF）。
+4. Custom MCP Connectorには `http://127.0.0.1:8765/mcp` と `Authorization: Bearer <トークン>` を登録する。remoteではFunnelの `https://<tailnet>.ts.net/mcp` を使い、用が済んだら閉じる。繋がらない時は `rinka-host.sh check` を使う。
 
-2. **rinka.jsonを登録し直す**（拡張IDを `rinka@example.invalid` からGUIDへ変更したため、旧rinka.jsonのままではFirefoxが接続を弾く）
-   ```sh
-   bash tools/install-host.sh
-   ```
+### 日常運用（署名済みxpi）
 
-3. **Funnelをsudoなしで開閉できるようにする**（Vibe Workウェブ版からリモートで繋ぐ場合のみ）
-   ```sh
-   sudo tailscale set --operator=$USER
-   tailscale funnel --bg 8765  # --bg必須: 無いとターミナルを閉じた時点で設定が消える
-   tailscale funnel status     # 8765が載っていれば恒久（機器再起動後も自動再開）
-   tailscale funnel 8765 off   # 用が済んだら閉じる（露出は使用時のみ）
-   ```
-   operatorはServe/Funnelのポート転送をroot以外のユーザーに開放する公式の仕組み（tailscale docs: `tailscale set --operator=<user>`）。--bg は設定をtailscaledに持たせる指定で、付けないとそのターミナルのforegroundセッションとして動き、ターミナルを閉じるとFunnel設定ごと消える。rinka本体はOFFトグルでプロセスごと消えるため、Funnelの開けっ放し可否は運用で選ぶ。
+```sh
+node --experimental-strip-types --no-warnings tools/build-xpi.ts
+bash tools/install-host.sh
+```
+
+XPIはAMO Developer Hubでunlisted申請し、Mozilla署名済みXPIをFirefoxへ恒久installする。web-extは使わない。Firefox 140の申告はrequired=`browsingActivity`・`websiteContent`・`websiteActivity`、optional=`personallyIdentifyingInfo`・`authenticationInfo`。B2のOptions同意とhost/addonの二重強制が有効で、Funnelやproxyではページデータが自機から外部へ送信される。詳細は[JA](docs/PRIVACY.ja.md) / [EN](docs/PRIVACY.en.md)を参照。
+
+remote運用だけ `sudo tailscale set --operator=$USER` を1回行い、`tailscale funnel --bg 8765` で開く。rinkaのinstaller自身はsudoもTailscale設定も変更しない。
 
 ## 動作確認（field-test.sh）
 
@@ -318,9 +305,15 @@ L1〜L4が緑で繋がらない場合、第一容疑は **L5（Vibe Work側の�
 
 ```sh
 node --experimental-strip-types --no-warnings test/run-tests.ts      # 既存110テスト（node:test / node:assert）
+
 node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別85テスト（A1・B2・C1〜C11）
-node --experimental-strip-types --no-warnings test/distribution-tests.ts  # B0/B1/B2/C4/C5/C6/C7/C8/C9/C10/C11 privacy・Firefox 140・PNG・XPIの20テスト
+
+node --experimental-strip-types --no-warnings test/distribution-tests.ts  # A2/B0/B1/B2/C4〜C11のprivacy・installer・PNG・XPIの21テスト
+
+bash tools/test-installer.sh                                         # A2のtemporary HOME往復（実HOMEを使わない）
+
 node --experimental-strip-types --no-warnings tools/build-icons.ts         # store用PNG生成（commitしない）
+
 bash tools/ts-style-check.sh                                         # 構文規約のgrep機械検査。exit 0 = 規約どおり
 ```
 

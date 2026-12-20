@@ -1,6 +1,6 @@
 /**
  * rinka test/distribution-tests.ts: 配布・privacy文書と実装の一致検査。
- * B0: data inventory。B1: Firefox 140 consent・PNG icons。B2: options・capability強制。C6/C7/C8/C9: 保存macroとMCP管理・名前実行・応答上限文書。
+ * A2: Generic Linux installer。B0: data inventory。B1: Firefox 140 consent・PNG icons。B2: options・capability強制。C6/C7/C8/C9: 保存macroとMCP管理・名前実行・応答上限文書。
  * 既存 suite とは独立に実行する。
  *
  * 実行: node --experimental-strip-types --no-warnings test/distribution-tests.ts
@@ -8,6 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -170,7 +171,7 @@ test("C11: Unicode code-point paging・byte defense・監査とMCP envelopeの�
   ], EN);
   requireTerms(read("README.md"), [
     "C11", "RINKA_SLICE_CHARS", "100000", "1000000", "offset", "limit",
-    "Unicode", "truncated", "nextOffset", "RINKA_READ_MAX_BYTES", "副作用", "85テスト", "20テスト",
+    "Unicode", "truncated", "nextOffset", "RINKA_READ_MAX_BYTES", "副作用", "85テスト", "21テスト",
   ], "README.md");
   assert.ok(!read(JA).includes("`offset`と`limit`は未実装"), "C11を未実装のまま説明しない");
   assert.ok(!read(EN).includes("`offset` and `limit` are not implemented"), "C11を未実装のまま説明しない");
@@ -459,7 +460,7 @@ test("C10: select集約・操作後navigation・fail-closedなexpectをJA/ENとR
   ], EN);
   requireTerms(read("README.md"), [
     "C10", "selectedValues", "selectedTexts", "optionCount", "selectionTruncated",
-    "tabAfter", "navigation", "pending", "committed", "unknown", "wait_tab", "85テスト", "20テスト",
+    "tabAfter", "navigation", "pending", "committed", "unknown", "wait_tab", "85テスト", "21テスト",
   ], "README.md");
   requireTerms(read("test/c10-feature-tests.ts"), [
     "C10", "selectedValues", "selectedTexts", "selectionTruncated", "pending", "committed", "unknown",
@@ -468,4 +469,22 @@ test("C10: select集約・操作後navigation・fail-closedなexpectをJA/ENとR
   assert.equal(createHash("sha256").update(manifest).digest("hex"), "d43c744e5f1a2de753cc82c3c6a45a29122e1df439bab0d1d4d4679260f1fc37", "C10 must not add a manifest permission");
   const forbidden = "実" + "機";
   assert.ok(!read("test/c10-feature-tests.ts").includes(forbidden), "C10 test uses Firefox観察 or 実ブラウザ terminology");
+});
+
+test("A2: Generic Linux installerの往復・PATH独立・RINKA_LAUNCHERと文書を固定する", () => {
+  const result = spawnSync("bash", [join(ROOT, "tools/test-installer.sh")], {
+    encoding: "utf8",
+    timeout: 120000,
+  });
+  assert.equal(result.status, 0, `A2 installer testが失敗しました: ${String(result.error ?? "")}\n${result.stdout}\n${result.stderr}`);
+  requireTerms(result.stdout, ["OK: A2 installer"], "tools/test-installer.sh");
+  requireTerms(read("tools/install-host.sh"), [
+    "RINKA_LAUNCHER", "--check", "--uninstall", ".local/lib/rinka", ".local/bin/rinka-host",
+    ".mozilla/native-messaging-hosts", "0600",
+  ], "tools/install-host.sh");
+  requireTerms(read("README.md"), [
+    "A2", "~/.local/lib/rinka/", "~/.local/bin/rinka-host",
+    "~/.mozilla/native-messaging-hosts/rinka.json", "RINKA_LAUNCHER", "--check", "--uninstall",
+    "0600", "sudo", "repo直実行", "install済み", "tools/test-installer.sh", "21テスト",
+  ], "README.md");
 });

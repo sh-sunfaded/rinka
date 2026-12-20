@@ -22,7 +22,25 @@
 
 set -euo pipefail
 
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# stable commandからのsymlinkを解決し、install済みtreeのsrcを見つける（A2）。
+SOURCE="${BASH_SOURCE[0]}"
+SYMLINK_DEPTH=0
+while [[ -L "$SOURCE" ]]; do
+  SYMLINK_DEPTH=$((SYMLINK_DEPTH + 1))
+  if (( SYMLINK_DEPTH > 40 )); then
+    echo "rinka: symlinkの解決が40回を超えました: ${BASH_SOURCE[0]}" >&2
+    exit 1
+  fi
+  SOURCE_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+  LINK_TARGET="$(readlink "$SOURCE")"
+  if [[ "$LINK_TARGET" == /* ]]; then
+    SOURCE="$LINK_TARGET"
+  else
+    SOURCE="$SOURCE_DIR/$LINK_TARGET"
+  fi
+done
+HERE="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+unset SOURCE SOURCE_DIR LINK_TARGET SYMLINK_DEPTH
 export RINKA_TOKEN_PATH="${RINKA_TOKEN_PATH:-$HOME/.config/rinka/token}"
 
 if [[ "${1:-}" == "token" ]]; then
