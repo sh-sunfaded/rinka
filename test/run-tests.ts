@@ -1536,15 +1536,17 @@ test("ext: open_tab直後about:blankレース対策（v0.4.6・openedTabOrigins�
   assert.ok(bg.includes("openedTabOrigins.set(args.tabId, rinkaGuards.originOf(args.url))"), "tabs/navigateで自開タブのoriginを記録し直す");
 });
 
-test("host: rinka-host.sh diagnose 5層復旧診断（v0.4.6）", () => {
+test("host: rinka-host.sh diagnose 5層復旧診断（A4・汎用HTTPSとTailscale分離）", () => {
   const sh = readFileSync(join(ROOT, "native-host", "install", "rinka-host.sh"), "utf8");
   assert.ok(sh.includes('"${1:-}" == "diagnose"'), "diagnoseサブコマンドがある");
-  const layers = ["L1 host到達", "L2 トークン", "L3 handshake", "L3 tools/list", "L4 funnel", "L5 Vibe Work側登録"];
+  const layers = ["L1 host到達", "L2 トークン", "L3 handshake", "L3 tools/list", "L4 上流経路", "L4 Tailscale", "L5 Vibe Work側登録"];
   for (const layer of layers) {
     assert.ok(sh.includes(layer), layer + " の層がある");
   }
+  assert.ok(sh.includes('"${1:-}" == "--tailscale"'), "Tailscale固有検査の明示フラグがある");
   assert.ok(sh.includes("tools/list"), "tools/listでツールカタログ件数を数える");
   assert.ok(sh.includes("enddate"), "ts.net証明書の残日数チェックがある");
+  assert.ok(!sh.includes("host/funnel落ち"), "Funnel限定の接続断文言を残さない");
 });
 
 // ============ 12. fillFunc（background.jsのin-page入力関数・contenteditable対応 v0.4.7） ============

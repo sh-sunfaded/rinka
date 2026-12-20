@@ -17,7 +17,8 @@
  *     2026-11-29 Intigriti実インシデントを受けた対策。extension/background.js の probeFunc）
  *   - open_tab 直後の fetch_url レース修正: tabs/open時のURL originを openedTabOrigins に記録し、
  *     遷移コミット前（about:blank）のタブはそこからoriginを取る（fail-closed維持）
- *   - rinka-host.sh に diagnose サブコマンド追加（5層復旧診断: 到達/トークン/handshake/funnel+Vibe側）
+ *   - rinka-host.sh に diagnose サブコマンド追加（5層復旧診断: 到達/トークン/handshake/上流経路+Vibe側）
+ * A4: check/diagnose を汎用HTTPS対応へ分離。diagnose --tailscale だけがFunnel statusとts.net証明書を検査し、応答本文とBearerは表示しない。
  * v0.4.5（仕様会議第7回）:
  *   - page_probe に checked 欄を追加（input[type=checkbox/radio]のみ真偽値・他はnull。
  *     src欄と同型の固定欄拡張で新能力ではない。ラジオ/チェック欄の選択状態の機械検収用）。

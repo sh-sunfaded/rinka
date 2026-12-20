@@ -1,6 +1,6 @@
 /**
  * rinka test/distribution-tests.ts: 配布・privacy文書と実装の一致検査。
- * A2: Generic Linux installer。B0: data inventory。B1: Firefox 140 consent・PNG icons。B2: options・capability強制。C6/C7/C8/C9: 保存macroとMCP管理・名前実行・応答上限文書。
+ * A2: Generic Linux installer。A3: Nix package。A4: 汎用HTTPS診断。B0: data inventory。B1: Firefox 140 consent・PNG icons。B2: options・capability強制。C6/C7/C8/C9: 保存macroとMCP管理・名前実行・応答上限文書。
  * 既存 suite とは独立に実行する。
  *
  * 実行: node --experimental-strip-types --no-warnings test/distribution-tests.ts
@@ -17,6 +17,7 @@ import { crc32, inflateSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { buildExtensionXpi, readCentralDirectory } from "../tools/build-xpi.ts";
 import { createNativeReader } from "../native-host/src/native.ts";
+import "./a4-diagnostics-tests.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -172,7 +173,7 @@ test("C11: Unicode code-point paging・byte defense・監査とMCP envelopeの�
   ], EN);
   requireTerms(read("README.md"), [
     "C11", "RINKA_SLICE_CHARS", "100000", "1000000", "offset", "limit",
-    "Unicode", "truncated", "nextOffset", "RINKA_READ_MAX_BYTES", "副作用", "85テスト", "25テスト",
+    "Unicode", "truncated", "nextOffset", "RINKA_READ_MAX_BYTES", "副作用", "85テスト", "31テスト",
   ], "README.md");
   assert.ok(!read(JA).includes("`offset`と`limit`は未実装"), "C11を未実装のまま説明しない");
   assert.ok(!read(EN).includes("`offset` and `limit` are not implemented"), "C11を未実装のまま説明しない");
@@ -461,7 +462,7 @@ test("C10: select集約・操作後navigation・fail-closedなexpectをJA/ENとR
   ], EN);
   requireTerms(read("README.md"), [
     "C10", "selectedValues", "selectedTexts", "optionCount", "selectionTruncated",
-    "tabAfter", "navigation", "pending", "committed", "unknown", "wait_tab", "85テスト", "25テスト",
+    "tabAfter", "navigation", "pending", "committed", "unknown", "wait_tab", "85テスト", "31テスト",
   ], "README.md");
   requireTerms(read("test/c10-feature-tests.ts"), [
     "C10", "selectedValues", "selectedTexts", "selectionTruncated", "pending", "committed", "unknown",
@@ -486,7 +487,7 @@ test("A2: Generic Linux installerの往復・PATH独立・RINKA_LAUNCHERと文�
   requireTerms(read("README.md"), [
     "A2", "~/.local/lib/rinka/", "~/.local/bin/rinka-host",
     "~/.mozilla/native-messaging-hosts/rinka.json", "RINKA_LAUNCHER", "--check", "--uninstall",
-    "0600", "sudo", "repo直実行", "install済み", "tools/test-installer.sh", "25テスト",
+    "0600", "sudo", "repo直実行", "install済み", "tools/test-installer.sh", "31テスト",
   ], "README.md");
 });
 
@@ -544,7 +545,7 @@ test("A3: flakeとlockが入力・package出力・devShellを固定する", () =
   }
   requireTerms(read("README.md"), [
     "A3", "nix build .#rinka", "nix develop", "RINKA_NODE",
-    "result/lib/mozilla/native-messaging-hosts/rinka.json", "RINKA_NIX_BUILD=1", "25テスト",
+    "result/lib/mozilla/native-messaging-hosts/rinka.json", "RINKA_NIX_BUILD=1", "31テスト",
   ], "README.md");
 });
 

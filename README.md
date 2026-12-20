@@ -273,45 +273,33 @@ SKIP_IDLE=1 bash tools/field-test.sh   # 30秒放置（event page観察）を飛
 - **WRITE自動落ちの確認にはFirefoxを起動し直す必要がある**（プロセスspawn時にenvが読まれるため）。`RINKA_WRITE_TIMEOUT_SECONDS=20` で起動し直すか、launcher（rinka-host.sh）側でexportしてOFF→ONトグルをやり直し、WRITEのまま20秒以上放置する。書込みがWRITE案内文言で弾かれ、直後のREADは成功すれば、READへ落下したことの確認になる
 - page_fillの検査先（httpbin.org）が不調の場合は `[info]` に格下げされる（fill機能の成否とは独立）
 
-## 接続が切れた時の点検（rinka-host.sh check）
+## 接続が切れた時の点検（A4: 汎用HTTPS診断）
 
-Vibe Workから繋がらなくなった時、原因を端末上で1コマンドで断定する（要 curl）:
+書式は `check [URL]` と `diagnose [URL]`。URLを省略すると `http://$RINKA_HOST:$RINKA_PORT/mcp`（既定 `127.0.0.1:8765`）を点検する（要 curl）:
 
 ```sh
-./native-host/install/rinka-host.sh check                                # 既定 http://127.0.0.1:8765/mcp を点検
-./native-host/install/rinka-host.sh check https://<tailnet>.ts.net/mcp   # funnel経由を点検
+./native-host/install/rinka-host.sh check
+./native-host/install/rinka-host.sh check https://proxy.example/mcp
+./native-host/install/rinka-host.sh diagnose
+./native-host/install/rinka-host.sh diagnose https://proxy.example/mcp
+./native-host/install/rinka-host.sh diagnose --tailscale https://<tailnet>.ts.net/mcp
 ```
 
-正トークン＋許可Origin（`https://chat.mistral.ai`）で `ping` を撃ち、応答コードで原因が分かる:
+`check` は正トークン＋許可Origin（`https://chat.mistral.ai`）で `ping` を送り、応答を分類する:
 
 | 応答 | 断定 |
 | --- | --- |
-| `200` / `202` | host・トークン・Originは通っている → **Vibe Work側の登録**（URL・Bearer）を見直す |
-| `401` | **トークン不一致**（token再生成後にhostをspawnし直していない等） |
-| `403` | **Origin/funnel経路**（funnel URLの誤り・リスナーが現行hostでない疑い） |
-| `404` | URLが `POST /mcp` に届いていない（URL末尾を確認） |
-| 接続不能 | **host/funnel落ち**（トグルOFF・funnel閉鎖） |
+| `200` / `202` | host・トークン・Originは通っている → Vibe Work側の登録を見直す |
+| `401` | トークン不一致（再生成後はhostのspawnし直しも必要） |
+| `403` | Origin/上流経路（許可Origin・proxy URL・リスナーを確認） |
+| `404` | URLが `POST /mcp` に届いていない |
+| 接続不能 | **host/上流経路落ち**（トグルOFF・hostまたは上流経路の停止） |
 
-hostとportは `RINKA_HOST` / `RINKA_PORT` に従う（既定 `127.0.0.1:8765`）。トークンは env `RINKA_TOKEN` > `RINKA_TOKEN_PATH` のファイルの順で読む（文言に表示しない）。
+`diagnose` はL1 local host到達、L2 トークン、L3 `initialize`＋`tools/list`（27本）、L4 指定URLの汎用上流経路、L5 Vibe Work側登録の順に調べる。URL省略時はL4をSKIPし、Tailscale commandを呼ばない。L1〜L4が緑なら第一容疑はL5（登録・セッション）になる。
 
-### 5層復旧診断（v0.4.6: `rinka-host.sh diagnose`）
+Tailscale Funnelは正式推奨経路のままだが、固有検査は分離した。`diagnose --tailscale` を明示した時だけ `tailscale funnel status` と `*.ts.net` 証明書の残日数を検査する。汎用 `diagnose [URL]` は `ts.net` でもこれらを呼ばない。
 
-「接続はあるのにツールが0件」のような複合障害は `check` だけでは層が分からない（2026-12-10の実害）。`diagnose` は上の層から順に潰して、最初にFAILした層で止まる:
-
-```sh
-./native-host/install/rinka-host.sh diagnose                              # L1〜L3＋L5チェックリスト（ローカルのみ）
-./native-host/install/rinka-host.sh diagnose https://<tailnet>.ts.net/mcp # ＋L4 funnel到達・ts.net証明書の残日数
-```
-
-| 層 | 確認内容 | FAIL時の意味 |
-| --- | --- | --- |
-| L1 host到達 | ローカル `http://$RINKA_HOST:$RINKA_PORT/mcp` にHTTP応答があるか | hostプロセスがいない（トグルOFF/未spawn） |
-| L2 トークン | 正トークン＋許可Originで `ping` → 200 | トークン不一致（再生成後のspawnし直し忘れ等） |
-| L3 handshake | `initialize` 応答の serverInfo ＋ `tools/list` の件数（27本） | MCP層の異常（応答があればほぼ正常） |
-| L4 funnel/証明書 | funnel URLへの到達 ＋ `*.ts.net` の証明書残日数（Let's Encrypt 90日・14日未満は要注意） | funnel閉鎖/証明書更新トラブル |
-| L5 Vibe Work側 | 目視チェックリスト（会話ページ再読込＋再承認・登録URL/Bearer・list_connector_tools件数・トグルOFF→ON） | server側セッション喪失（0 tools の既知事例あり） |
-
-L1〜L4が緑で繋がらない場合、第一容疑は **L5（Vibe Work側の登録・セッション）** になる。
+診断URLはlocal HTTPか遠隔HTTPSだけを受け付け、userinfo・query・fragment・空白・制御文字を拒否する。userの `.curlrc` を読まず、redirectも追わない。上流の応答本文とBearer値は表示しない。トークンは env `RINKA_TOKEN` > `RINKA_TOKEN_PATH` のファイルの順で読む。
 
 ## 開発
 
@@ -320,7 +308,7 @@ node --experimental-strip-types --no-warnings test/run-tests.ts      # 既存110
 
 node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別85テスト（A1・B2・C1〜C11）
 
-node --experimental-strip-types --no-warnings test/distribution-tests.ts  # A2/A3/B0/B1/B2/C4〜C11のprivacy・installer・Nix・PNG・XPIの25テスト
+node --experimental-strip-types --no-warnings test/distribution-tests.ts  # A2/A3/A4/B0/B1/B2/C4〜C11のprivacy・installer・Nix・診断・PNG・XPIの31テスト
 
 bash tools/test-installer.sh                                         # A2のtemporary HOME往復（実HOMEを使わない）
 
