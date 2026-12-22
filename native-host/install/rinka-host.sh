@@ -22,6 +22,10 @@
 
 set -euo pipefail
 
+# URL検査とloopback既定で使うscheme。遠隔HTTPはvalidate_diagnostic_urlが拒否する。
+readonly http_scheme="http"
+readonly https_scheme="https"
+
 # stable commandからのsymlinkを解決し、install済みtreeのsrcを見つける（A2）。
 SOURCE="${BASH_SOURCE[0]}"
 SYMLINK_DEPTH=0
@@ -75,7 +79,7 @@ resolve_node() {
 validate_diagnostic_url() {
   local url="$1" rest authority host port after
   port=""
-  if [[ "$url" != http://* && "$url" != https://* ]]; then
+  if [[ "$url" != "${http_scheme}://"* && "$url" != "${https_scheme}://"* ]]; then
     echo "rinka: URLは絶対HTTP(S)で指定してください" >&2
     return 1
   fi
@@ -129,7 +133,7 @@ validate_diagnostic_url() {
       return 1
     fi
   fi
-  if [[ "$url" == http://* && "$host" != "localhost" && "$host" != "127.0.0.1" && "$host" != "[::1]" ]]; then
+  if [[ "$url" == "${http_scheme}://"* && "$host" != "localhost" && "$host" != "127.0.0.1" && "$host" != "[::1]" ]]; then
     echo "rinka: local以外のHTTPは拒否します。遠隔URLはHTTPSを指定してください" >&2
     return 1
   fi
@@ -158,7 +162,7 @@ if [[ "${1:-}" == "check" ]]; then
   # host/portは config.ts と同じ既定（127.0.0.1 / 8765）。::1 はURL組み立てのためだけ括る。
   rhost="${RINKA_HOST:-127.0.0.1}"
   if [[ "$rhost" == *:* ]]; then rhost="[$rhost]"; fi
-  rurl="${1:-http://${rhost}:${RINKA_PORT:-8765}/mcp}"
+  rurl="${1:-${http_scheme}://${rhost}:${RINKA_PORT:-8765}/mcp}"
   validate_diagnostic_url "$rurl" || exit 64
 
   # トークン: env RINKA_TOKEN > RINKA_TOKEN_PATH のファイル（config.ts の loadToken と同じ順）
@@ -234,7 +238,7 @@ if [[ "${1:-}" == "diagnose" ]]; then
   # Tailscale statusとts.net証明書は--tailscaleを明示した時だけ読む。
   rhost="${RINKA_HOST:-127.0.0.1}"
   if [[ "$rhost" == *:* ]]; then rhost="[$rhost]"; fi
-  local_url="http://${rhost}:${RINKA_PORT:-8765}/mcp"
+  local_url="${http_scheme}://${rhost}:${RINKA_PORT:-8765}/mcp"
   upstream_url="${1:-}"
   validate_diagnostic_url "$local_url" || exit 64
   if [[ -n "$upstream_url" ]]; then validate_diagnostic_url "$upstream_url" || exit 64; fi

@@ -10,7 +10,7 @@
 import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { crc32, deflateSync } from "node:zlib";
+import { encodePng, parseAttributes } from "./build-helpers.ts";
 
 const WIDTH = 1280;
 const HEIGHT = 800;
@@ -87,14 +87,9 @@ const GLYPHS: Record<string, readonly number[]> = {
   "%": [0x11, 0x01, 0x02, 0x04, 0x08, 0x10, 0x11],
 };
 
-const attributes = (source: string): Attributes => {
-  const out: Attributes = {};
-  for (const match of source.matchAll(/([a-zA-Z][\w-]*)="([^"]*)"/g)) {
-    if (Object.prototype.hasOwnProperty.call(out, match[1])) throw new Error(`rinka screenshots: duplicate attribute ${match[1]}`);
-    out[match[1]] = match[2];
-  }
-  return out;
-};
+const attributes = (source: string): Attributes =>
+  parseAttributes(source, true, "rinka screenshots");
+
 
 const assertAttributes = (attrs: Attributes, allowed: readonly string[], tag: string): void => {
   for (const name of Object.keys(attrs)) {
@@ -105,7 +100,7 @@ const assertAttributes = (attrs: Attributes, allowed: readonly string[], tag: st
 const numberAttr = (attrs: Attributes, name: string, fallback = 0): number => {
   const raw = attrs[name];
   if (raw === undefined) return fallback;
-  if (!/^-?(?:\d+\.?\d*|\.\d+)$/.test(raw)) throw new Error(`rinka screenshots: invalid ${name}`);
+  if (!/^-?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw)) throw new Error(`rinka screenshots: invalid ${name}`);
   const value = Number(raw);
   if (!Number.isFinite(value)) throw new Error(`rinka screenshots: invalid ${name}`);
   return value;
@@ -127,8 +122,17 @@ const parseSvg = (svg: string): Shape[] => {
   if (svg.includes("<!--") || svg.includes("<?") || svg.includes("<!")) {
     throw new Error("rinka screenshots: declarations and comments are refused");
   }
-  for (const match of svg.matchAll(/<\s*\/?\s*([a-zA-Z][\w-]*)\b[^>]*>/g)) {
-    const tag = match[1].toLowerCase();
+  for (const match of svg.matchAll(/<[^>]*>/g)) {
+    const token = match[0];
+    let cursor = 1;
+    while (/\s/.test(token[cursor] ?? "")) cursor += 1;
+    if (token[cursor] === "/") cursor += 1;
+    while (/\s/.test(token[cursor] ?? "")) cursor += 1;
+    const nameStart = cursor;
+    if (!/[a-zA-Z]/.test(token[cursor] ?? "")) continue;
+    cursor += 1;
+    while (/[a-zA-Z0-9_-]/.test(token[cursor] ?? "")) cursor += 1;
+    const tag = token.slice(nameStart, cursor).toLowerCase();
     if (!["svg", "rect", "text"].includes(tag)) throw new Error(`rinka screenshots: unsupported tag ${tag}`);
   }
   const svgTag = /<svg\b([^>]*)>/.exec(svg);
@@ -204,44 +208,13 @@ const drawText = (pixels: Buffer, shape: TextShape): void => {
   }
 };
 
-const pngChunk = (name: string, data: Buffer): Buffer => {
-  const type = Buffer.from(name, "ascii");
-  const out = Buffer.alloc(12 + data.length);
-  out.writeUInt32BE(data.length, 0);
-  type.copy(out, 4);
-  data.copy(out, 8);
-  out.writeUInt32BE(crc32(Buffer.concat([type, data])) >>> 0, 8 + data.length);
-  return out;
-};
-
-const encodePng = (pixels: Buffer): Buffer => {
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(WIDTH, 0);
-  ihdr.writeUInt32BE(HEIGHT, 4);
-  ihdr[8] = 8;
-  ihdr[9] = 6;
-  const stride = WIDTH * 4;
-  const raw = Buffer.alloc(HEIGHT * (stride + 1));
-  for (let y = 0; y < HEIGHT; y++) {
-    const row = y * (stride + 1);
-    raw[row] = 0;
-    pixels.copy(raw, row + 1, y * stride, (y + 1) * stride);
-  }
-  return Buffer.concat([
-    Buffer.from("89504e470d0a1a0a", "hex"),
-    pngChunk("IHDR", ihdr),
-    pngChunk("IDAT", deflateSync(raw, { level: 9 })),
-    pngChunk("IEND", Buffer.alloc(0)),
-  ]);
-};
-
 export const renderScreenshot = (svg: string): Buffer => {
   const pixels = Buffer.alloc(WIDTH * HEIGHT * 4);
   for (const shape of parseSvg(svg)) {
     if (shape.kind === "rect") fillRect(pixels, shape.x, shape.y, shape.width, shape.height, shape.color);
     else drawText(pixels, shape);
   }
-  return encodePng(pixels);
+  return encodePng(pixels, WIDTH, HEIGHT);
 };
 
 const isWithin = (parent: string, child: string): boolean => {

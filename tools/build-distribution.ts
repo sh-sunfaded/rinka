@@ -16,6 +16,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -128,6 +129,36 @@ const readVersion = (rootDir: string): string => {
     throw new Error("rinka: manifest.version is not a safe single path component");
   }
   return version;
+};
+
+const canonicalExistingDirectory = (path: string, label: string): string => {
+  const resolved = resolve(path);
+  const canonical = realpathSync(resolved);
+  if (canonical !== resolved) {
+    throw new Error(`rinka: ${label} must not contain a symlink ancestor`);
+  }
+  const stat = lstatSync(canonical);
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new Error(`rinka: ${label} must be a real directory, not a symlink`);
+  }
+  return canonical;
+};
+
+const canonicalOutputDirectory = (path: string): string => {
+  const resolved = resolve(path);
+  const missing: string[] = [];
+  let ancestor = resolved;
+  while (true) {
+    const stat = lstatSync(ancestor, { throwIfNoEntry: false });
+    if (stat !== undefined) {
+      const canonical = canonicalExistingDirectory(ancestor, "output directory ancestor");
+      return join(canonical, ...missing);
+    }
+    const parent = dirname(ancestor);
+    if (parent === ancestor) throw new Error("rinka: output directory has no existing ancestor");
+    missing.unshift(basename(ancestor));
+    ancestor = parent;
+  }
 };
 
 const validateOutputDirectory = (rootDir: string, outDir: string): void => {
@@ -265,8 +296,8 @@ const validateOutputFiles = (outDir: string, artifacts: readonly DistributionArt
 };
 
 export const buildDistribution = (rootDirectory: string, outputDirectory: string): DistributionResult => {
-  const rootDir = resolve(rootDirectory);
-  const outDir = resolve(outputDirectory);
+  const rootDir = canonicalExistingDirectory(rootDirectory, "source root");
+  const outDir = canonicalOutputDirectory(outputDirectory);
   validateOutputDirectory(rootDir, outDir);
   const signatureStat = lstatSync(join(outDir, "SHA256SUMS.minisig"), { throwIfNoEntry: false });
   if (signatureStat !== undefined) {

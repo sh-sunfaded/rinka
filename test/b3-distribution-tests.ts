@@ -4,6 +4,8 @@
  */
 
 import { test } from "node:test";
+import { compareText } from "./helpers/common.ts";
+import { createDocReader, requireTerms } from "./helpers/docs.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
@@ -22,22 +24,12 @@ import { crc32, inflateSync } from "node:zlib";
 import { readCentralDirectory } from "../tools/build-xpi.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const read = createDocReader(ROOT);
 const JA_LISTING = "store/listing.ja.md";
 const EN_LISTING = "store/listing.en.md";
 const REVIEWER = "store/REVIEWER_NOTES.md";
 const MIGRATION_JA = "docs/MIGRATION-0.4-to-0.5.ja.md";
 const MIGRATION_EN = "docs/MIGRATION-0.4-to-0.5.en.md";
-
-const read = (path: string): string => {
-  const absolute = join(ROOT, path);
-  return existsSync(absolute) ? readFileSync(absolute, "utf8") : "";
-};
-
-const requireTerms = (text: string, terms: readonly string[], what: string): void => {
-  for (const term of terms) {
-    assert.ok(text.includes(term), `${what}に「${term}」の説明がありません`);
-  }
-};
 
 const section = (text: string, name: string): string => {
   const heading = `### ${name}\n`;
@@ -205,7 +197,7 @@ test("B3: 1280x800 screenshotは `reviewable` な `SVG` `source` だけで、生
   assert.ok(existsSync(directory), "store/screenshotsがありません");
   const expected = ["01-modes.svg", "02-architecture.svg", "03-diagnostics.svg"];
   const entries = readdirSync(directory, { withFileTypes: true });
-  assert.deepEqual(entries.filter((entry) => entry.isFile()).map((entry) => entry.name).sort(), expected);
+  assert.deepEqual(entries.filter((entry) => entry.isFile()).map((entry) => entry.name).sort(compareText), expected);
   for (const name of expected) {
     const svg = read(`store/screenshots/${name}`);
     requireTerms(svg, [
@@ -235,8 +227,8 @@ test("B3: screenshot generatorが3枚のPNGを決定論的に生成する", asyn
   const expected = ["01-modes.png", "02-architecture.png", "03-diagnostics.png"];
   assert.deepEqual(namesA, expected);
   assert.deepEqual(namesB, expected);
-  assert.deepEqual(readdirSync(outA).sort(), expected);
-  assert.deepEqual(readdirSync(outB).sort(), expected);
+  assert.deepEqual(readdirSync(outA).sort(compareText), expected);
+  assert.deepEqual(readdirSync(outB).sort(compareText), expected);
   for (const name of expected) {
     const a = readFileSync(join(outA, name));
     const b = readFileSync(join(outB, name));
@@ -286,7 +278,7 @@ test("B3: source package・README・test runnerがB3資産と生成物除外を�
   requireTerms(read("test/distribution-tests.ts"), ["./b3-distribution-tests.ts"], "test/distribution-tests.ts");
   requireTerms(read("README.md"), [
     JA_LISTING, EN_LISTING, REVIEWER, "store/SUPPORT.md", "store/SCREENSHOTS.md",
-    MIGRATION_JA, MIGRATION_EN, "tools/build-screenshots.ts", "48テスト", "配布48",
+    MIGRATION_JA, MIGRATION_EN, "tools/build-screenshots.ts", "50テスト", "配布50",
   ], "README.md");
   assert.equal(createHash("sha256").update(read("extension/manifest.json")).digest("hex"), "6043b58824fa424a9434be4a9a7a5238fc8d564ae2d121acd7203dac0e04aff8", "A6のmanifestを固定すること");
 });

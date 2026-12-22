@@ -6,59 +6,20 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runInNewContext } from "node:vm";
 
 import { createAddonBackend } from "../native-host/src/backend.ts";
-import { createAudit } from "../native-host/src/audit.ts";
 import { callTool, TOOLS } from "../native-host/src/tools.ts";
-import { isRecord } from "../native-host/src/types.ts";
+import { api, record, testDepsForHome } from "./helpers/common.ts";
+import { evaluateExtensionFile, evaluateTestSource, loadExtensionGlobal } from "./helpers/vm-loader.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(join(tmpdir(), "rinka-c1-test-"));
 const tab = { tabId: 7, url: "https://example.invalid/", title: "例", active: true };
 
-const record = (value: unknown): Record<string, unknown> => {
-  if (!isRecord(value)) throw new Error("test internal: record expected");
-  return value;
-};
+const deps = testDepsForHome(tmp, "2026-12-19T00:00:00.000Z");
 
-const api = (value: unknown, name: string): ((...args: unknown[]) => unknown) => {
-  const fn = record(value)[name];
-  if (typeof fn !== "function") throw new Error(`test internal: ${name} is not a function`);
-  return fn;
-};
-
-const config = () => ({
-  host: "127.0.0.1",
-  port: 0,
-  token: "x".repeat(40),
-  readMaxBytes: 65536,
-  screenshotMaxBytes: 4194304,
-  historyMaxRows: 20,
-  auditPath: join(tmp, "audit.jsonl"),
-  macrosPath: join(tmp, "macros.json"),
-  macroAdmin: false,
-  writeTimeoutSec: 1800,
-  sudoFill: false,
-  sudoFillUrls: [],
-  fillMaxBytes: 4096,
-  macroBudgetSec: 300,
-  sliceChars: 100000,
-  macroMaxResponseBytes: null,
-});
-
-const deps = (backend: ReturnType<typeof createAddonBackend>, name: string) => ({
-  config: config(),
-  audit: createAudit(join(tmp, `${name}.jsonl`), () => "2026-12-19T00:00:00.000Z"),
-  backend,
-  now: () => 0,
-});
-
-const loadGuards = (): Record<string, unknown> => {
-  const source = readFileSync(join(ROOT, "extension", "guards.js"), "utf8");
-  const value: unknown = new Function(`${source}\nreturn globalThis.rinkaGuards;`)();
-  return record(value);
-};
+const loadGuards = (): Record<string, unknown> =>
+  record(loadExtensionGlobal(ROOT, "guards.js", "rinkaGuards"));
 
 const loadBackground = () => {
   const events: Record<string, unknown>[] = [];
@@ -119,9 +80,9 @@ const loadBackground = () => {
     },
   };
   for (const name of ["guards.js", "errors.js", "capabilities.js", "background.js"]) {
-    runInNewContext(readFileSync(join(ROOT, "extension", name), "utf8"), context);
+    evaluateExtensionFile(ROOT, name, context);
   }
-  runInNewContext('openedTabs.add(7); selfTabs.add(7); mode = "write"; entryActiveTabId = 7; entryActiveTabOrigin = "https://example.invalid";', context);
+  evaluateTestSource('openedTabs.add(7); selfTabs.add(7); mode = "write"; entryActiveTabId = 7; entryActiveTabOrigin = "https://example.invalid";', context);
   return { context, events, calls };
 };
 
@@ -227,10 +188,10 @@ test("C1 background: activeElementへkeydown/keyupを合成し、READ・対象�
   }
   await assert.rejects(Promise.resolve(handle({ cmd: "page/key", args: { tabId: 7, key: "F5" } })));
   assert.equal(env.calls.script, 1);
-  runInNewContext('mode = "read";', env.context);
+  evaluateTestSource('mode = "read";', env.context);
   await assert.rejects(Promise.resolve(handle(request)), /WRITE状態/);
   assert.equal(env.calls.script, 1);
-  runInNewContext('mode = "write"; entryActiveTabOrigin = "https://other.invalid";', env.context);
+  evaluateTestSource('mode = "write"; entryActiveTabOrigin = "https://other.invalid";', env.context);
   await assert.rejects(Promise.resolve(handle(request)), /別のサイト/);
   assert.equal(env.calls.script, 1);
 });

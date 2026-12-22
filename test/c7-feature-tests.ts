@@ -1,6 +1,7 @@
 /** C7 named macro: MCP management tools, local administration guard, masking and audit boundaries. */
 
 import { test } from "node:test";
+import { fixedBash, fixedTestEnvironment } from "./helpers/common.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
@@ -77,9 +78,9 @@ const rpcCall = async (deps: ToolDeps, id: number, name: string, args: Record<st
 };
 
 const runCli = (home: string, args: string[], input?: string) => {
-  const env = { ...process.env, HOME: home };
-  delete env.RINKA_MACROS_PATH;
-  return spawnSync("bash", [SCRIPT, "macro", ...args], { env, input, encoding: "utf8" });
+  return spawnSync(fixedBash(), [SCRIPT, "macro", ...args], {
+    env: fixedTestEnvironment(home), input, encoding: "utf8",
+  });
 };
 
 test("C7 registry: 27 toolsのREAD/WRITE分類と、管理4工具をrun_macro stepから除外する", async () => {

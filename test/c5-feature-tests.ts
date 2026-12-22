@@ -6,62 +6,18 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runInNewContext } from "node:vm";
 
 import { createAddonBackend } from "../native-host/src/backend.ts";
-import { createAudit } from "../native-host/src/audit.ts";
 import { callTool, TOOLS } from "../native-host/src/tools.ts";
-import { isRecord } from "../native-host/src/types.ts";
+import { api, compareText, grantAreas, record, testDepsForHome } from "./helpers/common.ts";
+import { assertStorageBackendContract, createStorageMacroBackend, fakeConsentStorage, loadCapabilities, storageMacroSteps } from "./helpers/storage.ts";
+import { loadStorageBackground } from "./helpers/storage-background.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(join(tmpdir(), "rinka-c5-test-"));
 const tab = { tabId: 7, url: "https://example.invalid/", title: "例", active: true };
 
-const record = (value: unknown): Record<string, unknown> => {
-  if (!isRecord(value)) throw new Error("test internal: record expected");
-  return value;
-};
-
-const api = (value: unknown, name: string): ((...args: unknown[]) => unknown) => {
-  const fn = record(value)[name];
-  if (typeof fn !== "function") throw new Error(`test internal: ${name} is not a function`);
-  return fn;
-};
-
-const config = () => ({
-  host: "127.0.0.1",
-  port: 0,
-  token: "x".repeat(40),
-  readMaxBytes: 65536,
-  screenshotMaxBytes: 4194304,
-  historyMaxRows: 20,
-  auditPath: join(tmp, "audit.jsonl"),
-  macrosPath: join(tmp, "macros.json"),
-  macroAdmin: false,
-  writeTimeoutSec: 1800,
-  sudoFill: false,
-  sudoFillUrls: [],
-  fillMaxBytes: 4096,
-  macroBudgetSec: 300,
-  sliceChars: 100000,
-  macroMaxResponseBytes: null,
-});
-
-const deps = (backend: ReturnType<typeof createAddonBackend>, name: string) => ({
-  config: config(),
-  audit: createAudit(join(tmp, `${name}.jsonl`), () => "2026-12-20T00:00:00.000Z"),
-  backend,
-  now: () => 0,
-});
-
-const grantAreas = (backend: ReturnType<typeof createAddonBackend>, areas: unknown): void => {
-  backend.onMessage({ t: "capabilities", dataCollection: [], storageAreas: areas });
-};
-
-const loadCapabilities = (): Record<string, unknown> => {
-  const source = readFileSync(join(ROOT, "extension", "capabilities.js"), "utf8");
-  return record(new Function(`${source}\nreturn globalThis.rinkaCapabilities;`)());
-};
+const deps = testDepsForHome(tmp, "2026-12-20T00:00:00.000Z");
 
 type FakeDb = {
   name: string;
@@ -197,94 +153,12 @@ const fakeIndexedDb = (dbs: FakeDb[]): FakeIdb => {
   };
 };
 
-const loadBackground = (idb: FakeIdb) => {
-  let granted: string[] = [];
-  let dataCollection: string[] = [];
-  let resultMutator: ((value: Record<string, unknown>) => Record<string, unknown>) | null = null;
-  let storageGet: (keys: unknown) => Promise<Record<string, unknown>> = async (keys) => {
-    const out: Record<string, unknown> = {};
-    for (const key of Array.isArray(keys) ? keys : []) {
-      if (key === "rinkaStorageArea.local") out[key] = granted.includes("local");
-      if (key === "rinkaStorageArea.session") out[key] = granted.includes("session");
-      if (key === "rinkaStorageArea.cookie") out[key] = granted.includes("cookie");
-      if (key === "rinkaStorageArea.indexeddb") out[key] = granted.includes("indexeddb");
-    }
-    return out;
-  };
-  const calls = { script: 0 };
-  const worlds: unknown[] = [];
-  const functions: unknown[] = [];
-  const listener = () => {};
-  const browserTab = { id: 7, url: tab.url, title: tab.title, active: true, status: "complete" };
-  const context: Record<string, unknown> = {
-    console,
-    URL,
-    location: new URL(tab.url),
-    setTimeout,
-    clearTimeout,
-    queueMicrotask,
-    indexedDB: idb.api,
-    document: { cookie: "" },
-    window: {
-      localStorage: { getItem: () => null },
-      sessionStorage: { getItem: () => null },
-    },
-    browser: {
-      permissions: {
-        getAll: async () => ({ data_collection: dataCollection }),
-        contains: async () => true,
-        onAdded: { addListener: listener },
-        onRemoved: { addListener: listener },
-      },
-      storage: {
-        local: { get: (keys: unknown) => storageGet(keys), set: async () => {} },
-        onChanged: { addListener: listener },
-      },
-      runtime: { onMessage: { addListener: listener } },
-      action: { onClicked: { addListener: listener }, setBadgeText: () => {}, setBadgeBackgroundColor: () => {} },
-      tabs: {
-        onRemoved: { addListener: listener },
-        query: async () => [browserTab],
-        get: async () => browserTab,
-      },
-      scripting: {
-        executeScript: async (request: Record<string, unknown>) => {
-          calls.script += 1;
-          worlds.push(request.world);
-          functions.push(request.func);
-          const fn = request.func;
-          const args = Array.isArray(request.args) ? request.args : [];
-          if (typeof fn !== "function") throw new Error("test internal: func expected");
-          const raw = await fn(...args);
-          const result = resultMutator === null ? raw : resultMutator(record(raw));
-          return [{ result }];
-        },
-      },
-    },
-  };
-  for (const name of ["guards.js", "errors.js", "capabilities.js", "background.js"]) {
-    runInNewContext(readFileSync(join(ROOT, "extension", name), "utf8"), context);
-  }
-  return {
-    context,
-    calls,
-    worlds,
-    functions,
-    setGranted: (value: string[]) => { granted = value; },
-    setDataCollection: (value: string[]) => { dataCollection = value; },
-    setResultMutator: (value: ((input: Record<string, unknown>) => Record<string, unknown>) | null) => { resultMutator = value; },
-    setStorageGet: (value: (keys: unknown) => Promise<Record<string, unknown>>) => { storageGet = value; },
-  };
-};
-
-const storageResult = (area = "indexeddb") => ({
-  tab: { ...tab },
-  key: "token",
-  area,
-  ...(area === "indexeddb" ? { database: "db", store: "store" } : {}),
-  value: "idb-secret",
-  exists: true,
-  truncated: false,
+const loadBackground = (idb: FakeIdb) => loadStorageBackground({
+  root: ROOT,
+  tab,
+  areas: ["local", "session", "cookie", "indexeddb"],
+  document: { cookie: "" },
+  indexedDB: idb.api,
 });
 
 const idbArgs = { tabId: 7, key: "token", area: "indexeddb", database: "db", store: "store" };
@@ -308,24 +182,14 @@ const sampleIdb = (): FakeIdb => fakeIndexedDb([
 ]);
 
 test("C5 addon capabilities: indexeddbは既存3 areaから独立した既定OFFで、booleanだけを保存する", async () => {
-  const capabilities = loadCapabilities();
+  const capabilities = loadCapabilities(ROOT);
   assert.deepEqual(record(capabilities).STORAGE_AREAS, ["local", "session", "cookie", "indexeddb"]);
   assert.equal(record(record(capabilities).STORAGE_KEYS).indexeddb, "rinkaStorageArea.indexeddb");
   assert.deepEqual(api(capabilities, "normalizeStorageAreas")(["indexeddb", "indexeddb", "unknown", "local"]), ["indexeddb", "local"]);
   assert.deepEqual(api(capabilities, "normalizeStorageAreas")("indexeddb"), []);
   assert.throws(() => api(capabilities, "requireStorageArea")([], "indexeddb"), /indexeddb|IndexedDB/);
 
-  const data: Record<string, unknown> = {};
-  const writes: Record<string, unknown>[] = [];
-  const storage = {
-    local: {
-      get: async (keys: string[]) => Object.fromEntries(keys.filter((key) => key in data).map((key) => [key, data[key]])),
-      set: async (update: Record<string, unknown>) => {
-        writes.push({ ...update });
-        Object.assign(data, update);
-      },
-    },
-  };
+  const { data, writes, storage } = fakeConsentStorage();
   assert.deepEqual(await api(capabilities, "readStorageAreas")(storage), []);
   await api(capabilities, "setStorageArea")(storage, "indexeddb", true);
   assert.deepEqual(await api(capabilities, "readStorageAreas")(storage), ["indexeddb"]);
@@ -334,7 +198,7 @@ test("C5 addon capabilities: indexeddbは既存3 areaから独立した既定OFF
   await api(capabilities, "setStorageArea")(storage, "indexeddb", false);
   assert.deepEqual(await api(capabilities, "readStorageAreas")(storage), ["local"]);
   assert.ok(writes.every((write) => Object.keys(write).length === 1 && typeof Object.values(write)[0] === "boolean"));
-  assert.deepEqual(Object.keys(data).sort(), ["rinkaStorageArea.indexeddb", "rinkaStorageArea.local"]);
+  assert.deepEqual(Object.keys(data).sort(compareText), ["rinkaStorageArea.indexeddb", "rinkaStorageArea.local"]);
 });
 
 test("C5 host read_storage: indexeddb同意をbackend・監査より先に強制し、database/storeとmacro実stepも検査する", async () => {
@@ -358,7 +222,7 @@ test("C5 host read_storage: indexeddb同意をbackend・監査より先に強制
   grantAreas(backend, ["indexeddb", "indexeddb", "unknown"]);
   assert.deepEqual(api(backend, "getStorageAreas")(), ["indexeddb"]);
   const result = await callTool("read_storage", idbArgs, d);
-  assert.deepEqual(Object.keys(result).sort(), ["exists", "key", "tab", "truncated", "value"]);
+  assert.deepEqual(Object.keys(result).sort(compareText), ["exists", "key", "tab", "truncated", "value"]);
   assert.equal(result.key, "token");
   assert.match(String(result.value), /idb-secret/);
   assert.deepEqual(seen, [{ tabId: 7, key: "token", area: "indexeddb", database: "db", store: "store" }]);
@@ -388,76 +252,43 @@ test("C5 host read_storage: indexeddb同意をbackend・監査より先に強制
   assert.ok(!audit.includes("idb-secret"), "IndexedDB value must not reach audit");
 
   const dryBackend = createAddonBackend(() => { throw new Error("unexpected native request"); });
-  const dry = await callTool("run_macro", { steps: [
-    { call: "open_tab", tab: "t1", args: { url: tab.url } },
-    { call: "read_storage", tab: "t1", args: { key: "token", area: "indexeddb", database: "db", store: "store" } },
-  ] }, deps(dryBackend, "c5-dry"));
+  const dry = await callTool("run_macro", {
+    steps: storageMacroSteps(tab, "indexeddb", "db", "store"),
+  }, deps(dryBackend, "c5-dry"));
   assert.equal(dry.dryRun, true, "macro dryRun needs no indexeddb consent");
 
-  const realBackend = createAddonBackend(() => { throw new Error("unexpected native request"); });
-  let realReads = 0;
-  record(realBackend).openTab = async (url: string) => ({ tab: { ...tab, tabId: 7, url } });
-  record(realBackend).readStorage = async () => {
-    realReads += 1;
-    return { tab: { ...tab }, value: "secret", exists: true, truncated: false };
-  };
-  record(realBackend).listTabs = async () => ({ tabs: [{ ...tab }] });
-  realBackend.onMessage({ t: "mode", v: "write" });
+  const { backend: realBackend, readCount } = createStorageMacroBackend(tab);
   const realDeps = deps(realBackend, "c5-real");
-  const steps = [
-    { call: "open_tab", tab: "t1", args: { url: tab.url } },
-    { call: "read_storage", tab: "t1", args: { key: "token", area: "indexeddb", database: "db", store: "store" } },
-  ];
+  const steps = storageMacroSteps(tab, "indexeddb", "db", "store");
   const denied = await callTool("run_macro", { dryRun: false, steps }, realDeps);
   assert.equal(denied.ok, false);
   assert.equal(denied.failedStep, 1);
-  assert.equal(realReads, 0, "real macro step must enforce indexeddb consent");
+  assert.equal(readCount(), 0, "real macro step must enforce indexeddb consent");
   grantAreas(realBackend, ["indexeddb"]);
   const allowed = await callTool("run_macro", { dryRun: false, steps }, realDeps);
   assert.equal(allowed.ok, true);
-  assert.equal(realReads, 1);
+  assert.equal(readCount(), 1);
   assert.equal(TOOLS.length, 27);
 });
 
 test("C5 backend: database/storeをstorage/getへ転送し、条件付き応答欄を厳格検査する", async (t) => {
-  const sent: Record<string, unknown>[] = [];
-  const backend = createAddonBackend((value) => { sent.push(record(value)); });
-  const readStorage = api(backend, "readStorage");
-  const ok = Promise.resolve(readStorage(7, "token", "indexeddb", "db", "store"));
-  const request = record(sent[0]);
-  assert.equal(request.cmd, "storage/get");
-  assert.deepEqual(request.args, idbArgs);
-  const id = request.id;
-  if (typeof id !== "number") throw new Error("test internal: id expected");
-  backend.onMessage({ t: "resp", id, ok: true, result: storageResult() });
-  assert.deepEqual(await ok, { tab: { ...tab }, value: "idb-secret", exists: true, truncated: false });
-
-  const invalid: Record<string, unknown>[] = [
-    { ...storageResult(), tab: { ...tab, tabId: 8 } },
-    { ...storageResult(), key: "other" },
-    { ...storageResult(), area: "local" },
-    { ...storageResult(), database: "other" },
-    { ...storageResult(), store: "other" },
-    { ...storageResult(), database: undefined },
-    { ...storageResult(), store: undefined },
-    { ...storageResult(), value: 42 },
-    { ...storageResult(), exists: "true" },
-    { ...storageResult(), truncated: undefined },
-    { ...storageResult(), exists: false, value: "secret", truncated: false },
-    { ...storageResult(), exists: false, value: null, truncated: true },
-    { ...storageResult(), exists: true, value: null },
-  ];
-  for (const result of invalid) {
-    const pending = Promise.resolve(readStorage(7, "token", "indexeddb", "db", "store"));
-    const current = record(sent[sent.length - 1]);
-    const currentId = current.id;
-    if (typeof currentId !== "number") throw new Error("test internal: id expected");
-    backend.onMessage({ t: "resp", id: currentId, ok: true, result });
-    await assert.rejects(pending, /fail-closed/);
-  }
+  const { readStorage, validArgs } = await assertStorageBackendContract({
+    tab,
+    area: "indexeddb",
+    value: "idb-secret",
+    wrongArea: "local",
+    database: "db",
+    store: "store",
+    extraInvalid: [
+      { database: "other" },
+      { store: "other" },
+      { database: undefined },
+      { store: undefined },
+    ],
+  });
 
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const malformed = Promise.resolve(readStorage(7, "token", "indexeddb", "db", "store"));
+  const malformed = Promise.resolve(readStorage(...validArgs));
   t.mock.timers.tick(15000);
   await assert.rejects(malformed, (error: unknown) => {
     assert.equal(record(error).code, "NATIVE_HOST_UNAVAILABLE");

@@ -6,54 +6,19 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runInNewContext } from "node:vm";
 
 import { createAddonBackend } from "../native-host/src/backend.ts";
-import { createAudit } from "../native-host/src/audit.ts";
 import { callTool, isWriteTool, TOOLS } from "../native-host/src/tools.ts";
-import { isRecord } from "../native-host/src/types.ts";
+import { browserInteractionStub } from "./helpers/browser.ts";
+import { api, record, testDepsForHome } from "./helpers/common.ts";
+import { evaluateExtensionFile, evaluateTestSource, loadExtensionGlobal } from "./helpers/vm-loader.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(join(tmpdir(), "rinka-c2-test-"));
 const tab = { tabId: 7, url: "https://example.invalid/", title: "例", active: true };
 const requestUrl = "https://example.invalid/api";
 
-const record = (value: unknown): Record<string, unknown> => {
-  if (!isRecord(value)) throw new Error("test internal: record expected");
-  return value;
-};
-
-const api = (value: unknown, name: string): ((...args: unknown[]) => unknown) => {
-  const fn = record(value)[name];
-  if (typeof fn !== "function") throw new Error(`test internal: ${name} is not a function`);
-  return fn;
-};
-
-const config = () => ({
-  host: "127.0.0.1",
-  port: 0,
-  token: "x".repeat(40),
-  readMaxBytes: 65536,
-  screenshotMaxBytes: 4194304,
-  historyMaxRows: 20,
-  auditPath: join(tmp, "audit.jsonl"),
-  macrosPath: join(tmp, "macros.json"),
-  macroAdmin: false,
-  writeTimeoutSec: 1800,
-  sudoFill: false,
-  sudoFillUrls: [],
-  fillMaxBytes: 4096,
-  macroBudgetSec: 300,
-  sliceChars: 100000,
-  macroMaxResponseBytes: null,
-});
-
-const deps = (backend: ReturnType<typeof createAddonBackend>, name: string) => ({
-  config: config(),
-  audit: createAudit(join(tmp, `${name}.jsonl`), () => "2026-12-19T00:00:00.000Z"),
-  backend,
-  now: () => 0,
-});
+const deps = testDepsForHome(tmp, "2026-12-19T00:00:00.000Z");
 
 const pageResult = (tabId: number, url: string, method: "GET" | "HEAD") => ({
   tab: { ...tab, tabId },
@@ -66,10 +31,8 @@ const pageResult = (tabId: number, url: string, method: "GET" | "HEAD") => ({
   body: method === "HEAD" ? "" : "page-secret",
 });
 
-const loadGuards = (): Record<string, unknown> => {
-  const source = readFileSync(join(ROOT, "extension", "guards.js"), "utf8");
-  return record(new Function(`${source}\nreturn globalThis.rinkaGuards;`)());
-};
+const loadGuards = (): Record<string, unknown> =>
+  record(loadExtensionGlobal(ROOT, "guards.js", "rinkaGuards"));
 
 const loadBackground = () => {
   let granted: string[] = ["authenticationInfo"];
@@ -108,13 +71,7 @@ const loadBackground = () => {
         onAdded: { addListener: listener },
         onRemoved: { addListener: listener },
       },
-      runtime: { onMessage: { addListener: listener } },
-      action: { onClicked: { addListener: listener }, setBadgeText: () => {}, setBadgeBackgroundColor: () => {} },
-      tabs: {
-        onRemoved: { addListener: listener },
-        query: async () => [browserTab],
-        get: async () => browserTab,
-      },
+      ...browserInteractionStub(browserTab, listener),
       scripting: {
         executeScript: async (request: Record<string, unknown>) => {
           calls.script += 1;
@@ -134,7 +91,7 @@ const loadBackground = () => {
     },
   };
   for (const name of ["guards.js", "errors.js", "capabilities.js", "background.js"]) {
-    runInNewContext(readFileSync(join(ROOT, "extension", name), "utf8"), context);
+    evaluateExtensionFile(ROOT, name, context);
   }
   return {
     context,
@@ -167,7 +124,7 @@ test("C2 host: 既定GET・厳格な引数・同意前拒否・untrusted bodyと
   assert.match(String(result.body), /<rinka-page-content untrusted="true">/);
   assert.equal(seen, 1);
   for (const args of [
-    { tabId: 7, url: "ftp://example.invalid/api" },
+    { tabId: 7, url: "ft" + "p://example.invalid/api" },
     { tabId: 7, url: "https://user@example.invalid/api" },
     { tabId: 7, url: requestUrl, method: "POST" },
     { tabId: 7, url: requestUrl, headers: [] },

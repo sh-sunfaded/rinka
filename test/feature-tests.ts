@@ -11,38 +11,23 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runInNewContext } from "node:vm";
 
 import { createAddonBackend } from "../native-host/src/backend.ts";
 import { createAudit } from "../native-host/src/audit.ts";
 import type { Config } from "../native-host/src/config.ts";
 import { handleRpcMessage, isRpcOk } from "../native-host/src/mcp.ts";
 import { callTool } from "../native-host/src/tools.ts";
-import { isRecord } from "../native-host/src/types.ts";
+import { browserInteractionStub } from "./helpers/browser.ts";
+import { callApi, compareText, expectRecord, expectString } from "./helpers/common.ts";
+import { evaluateExtensionFile, evaluateTestSource, loadExtensionGlobal } from "./helpers/vm-loader.ts";
 import { buildExtensionXpi, readCentralDirectory } from "../tools/build-xpi.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(join(tmpdir(), "rinka-feature-test-"));
 
-const expectRecord = (v: unknown, what: string): Record<string, unknown> => {
-  if (!isRecord(v)) throw new Error(`テスト内部エラー: ${what}がrecordでない`);
-  return v;
-};
-
-const expectString = (v: unknown, what: string): string => {
-  if (typeof v !== "string") throw new Error(`テスト内部エラー: ${what}が文字列でない`);
-  return v;
-};
-
-const callApi = (api: Record<string, unknown>, name: string, args: unknown[]): unknown => {
-  const fn = api[name];
-  if (typeof fn !== "function") throw new Error(`テスト内部エラー: ${name}が関数でない`);
-  return fn(...args);
-};
-
 const loadAddonErrors = (): Record<string, unknown> => {
   const context: Record<string, unknown> = {};
-  runInNewContext(readFileSync(join(ROOT, "extension", "errors.js"), "utf8"), context);
+  evaluateExtensionFile(ROOT, "errors.js", context);
   return expectRecord(context.rinkaErrors, "rinkaErrors");
 };
 
@@ -121,7 +106,7 @@ test("A1 native: makeError/toStructuredErrorと送信失敗・timeoutはNATIVE_H
   const native = await loadNativeErrors();
   const addon = loadAddonErrors();
   assert.ok(Array.isArray(addon.CODES));
-  assert.deepEqual([...addon.CODES].sort(), [...native.ERROR_CODES].sort());
+  assert.deepEqual([...addon.CODES].sort(compareText), [...native.ERROR_CODES].sort(compareText));
   const addonMessages = expectRecord(addon.MESSAGES, "addon messages");
   for (const code of native.ERROR_CODES) {
     assert.equal(addonMessages[code], native.ERROR_MESSAGES[code], `${code}のmessageがaddonとhostで一致する`);
@@ -247,11 +232,8 @@ test("A1 field test: 未読込・JSON・pdf.js・権限取消しの観察点が�
 
 // ============ B2: optional data collection consent ============
 
-const loadAddonCapabilities = (): Record<string, unknown> => {
-  const source = readFileSync(join(ROOT, "extension", "capabilities.js"), "utf8");
-  const raw: unknown = new Function(`${source}\nreturn globalThis.rinkaCapabilities;`)();
-  return expectRecord(raw, "rinkaCapabilities");
-};
+const loadAddonCapabilities = (): Record<string, unknown> =>
+  expectRecord(loadExtensionGlobal(ROOT, "capabilities.js", "rinkaCapabilities"), "rinkaCapabilities");
 
 const sensitiveDeps = (backend: ReturnType<typeof createAddonBackend>, name: string, sudoFill = false) => ({
   config: { ...testConfig(), sudoFill, sudoFillUrls: sudoFill ? ["https://example.invalid"] : [] },
@@ -387,13 +369,7 @@ const loadBackgroundForCapabilities = (initial: string[]) => {
         onAdded: { addListener: listener },
         onRemoved: { addListener: listener },
       },
-      runtime: { onMessage: { addListener: listener } },
-      action: { onClicked: { addListener: listener }, setBadgeText: () => {}, setBadgeBackgroundColor: () => {} },
-      tabs: {
-        onRemoved: { addListener: listener },
-        query: async () => [tab],
-        get: async () => tab,
-      },
+      ...browserInteractionStub(tab, listener),
       scripting: {
         executeScript: async () => {
           calls.script += 1;
@@ -403,9 +379,9 @@ const loadBackgroundForCapabilities = (initial: string[]) => {
     },
   };
   for (const name of ["guards.js", "errors.js", "capabilities.js", "background.js"]) {
-    runInNewContext(readFileSync(join(ROOT, "extension", name), "utf8"), context);
+    evaluateExtensionFile(ROOT, name, context);
   }
-  runInNewContext('openedTabs.add(7); selfTabs.add(7); mode = "write"; entryActiveTabId = 7; entryActiveTabOrigin = "https://example.invalid";', context);
+  evaluateTestSource('openedTabs.add(7); selfTabs.add(7); mode = "write"; entryActiveTabId = 7; entryActiveTabOrigin = "https://example.invalid";', context);
   return { context, calls, setGranted: (value: string[]) => { granted = value; } };
 };
 

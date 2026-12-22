@@ -9,12 +9,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, inflateSync } from "node:zlib";
 import { createHash } from "node:crypto";
+import { findExecutable, fixedBash, fixedTestEnvironment, safeTestPath } from "./helpers/common.ts";
 import { buildExtensionXpi, readCentralDirectory } from "../tools/build-xpi.ts";
 import { createNativeReader } from "../native-host/src/native.ts";
 import "./a4-diagnostics-tests.ts";
@@ -477,9 +478,9 @@ test("C10: select集約・操作後navigation・fail-closedなexpectをJA/ENとR
 });
 
 test("A2: Generic Linux installerの往復・PATH独立・RINKA_LAUNCHERと文書を固定する", () => {
-  const result = spawnSync("bash", [join(ROOT, "tools/test-installer.sh")], {
-    encoding: "utf8",
-    timeout: 120000,
+  const home = mkdtempSync(join(tmpdir(), "rinka-a2-test-home-"));
+  const result = spawnSync(fixedBash(), [join(ROOT, "tools/test-installer.sh")], {
+    env: fixedTestEnvironment(home), encoding: "utf8", timeout: 120000,
   });
   assert.equal(result.status, 0, `A2 installer testが失敗しました: ${String(result.error ?? "")}\n${result.stdout}\n${result.stderr}`);
   requireTerms(result.stdout, ["OK: A2 installer"], "tools/test-installer.sh");
@@ -494,22 +495,12 @@ test("A2: Generic Linux installerの往復・PATH独立・RINKA_LAUNCHERと文�
   ], "README.md");
 });
 
-const findExecutable = (name: string): string => {
-  for (const directory of (process.env.PATH ?? "").split(delimiter)) {
-    const candidate = join(directory, name);
-    if (!existsSync(candidate)) continue;
-    const stat = statSync(candidate);
-    if (stat.isFile() && (stat.mode & 0o111) !== 0) return candidate;
-  }
-  throw new Error(`testに必要なcommandが見つかりません: ${name}`);
-};
-
 const pathWithOnly = (names: readonly string[]): string => {
   const directory = mkdtempSync(join(tmpdir(), "rinka-a3-path-"));
   for (const name of names) {
     symlinkSync(findExecutable(name), join(directory, name));
   }
-  return directory;
+  return safeTestPath(directory);
 };
 
 const launcherPath = join(ROOT, "native-host/install/rinka-host.sh");
@@ -574,7 +565,7 @@ test("A3: RINKA_NODEは絶対pathを優先し、PATHのnode無しと不正値を
   assert.equal(preferred.status, 0, `RINKA_NODEがPATHのnodeより優先されない: ${preferred.stdout}\n${preferred.stderr}`);
   assert.equal(preferred.stdout.trim(), "[]");
 
-  const realPath = dirname(process.execPath) + delimiter + cleanPath;
+  const realPath = safeTestPath(dirname(process.execPath)) + delimiter + cleanPath;
   const relative = run(realPath, "node");
   assert.notEqual(relative.status, 0, "相対pathのRINKA_NODEを拒否していません");
   requireTerms(relative.stderr, ["RINKA_NODE", "絶対path"], "相対pathのerror");
