@@ -215,6 +215,11 @@ test("B3: 1280x800 screenshotは `reviewable` な `SVG` `source` だけで、生
 
 test("B3: screenshot generatorが3枚のPNGを決定論的に生成する", async () => {
   const generator = await import("../tools/build-screenshots.ts");
+  const generatorSource = read("tools/build-screenshots.ts");
+  assert.ok(!generatorSource.includes("/<[^>]*>/g"), "SVG token走査に超線形正規表現を残さない");
+  const legacyTestSource = read("test/run-tests.ts");
+  assert.ok(!legacyTestSource.includes("/^\\s*test\\(/gm"), "テスト数集計に超線形正規表現を残さない");
+  assert.ok(!legacyTestSource.includes("/(\\d+)テスト/"), "README数値抽出に超線形正規表現を残さない");
   assert.throws(() => generator.buildScreenshotFiles(ROOT, ROOT), /outside the source tree/);
   assert.throws(
     () => generator.buildScreenshotFiles(ROOT, join(ROOT, "store", "screenshots", "other")),
@@ -278,7 +283,7 @@ test("B3: source package・README・test runnerがB3資産と生成物除外を�
   requireTerms(read("test/distribution-tests.ts"), ["./b3-distribution-tests.ts"], "test/distribution-tests.ts");
   requireTerms(read("README.md"), [
     JA_LISTING, EN_LISTING, REVIEWER, "store/SUPPORT.md", "store/SCREENSHOTS.md",
-    MIGRATION_JA, MIGRATION_EN, "tools/build-screenshots.ts", "50テスト", "配布50",
+    MIGRATION_JA, MIGRATION_EN, "tools/build-screenshots.ts", "52テスト", "配布52",
   ], "README.md");
   assert.equal(createHash("sha256").update(read("extension/manifest.json")).digest("hex"), "6043b58824fa424a9434be4a9a7a5238fc8d564ae2d121acd7203dac0e04aff8", "A6のmanifestを固定すること");
 });

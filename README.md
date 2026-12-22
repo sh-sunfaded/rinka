@@ -329,9 +329,9 @@ node --experimental-strip-types --no-warnings test/run-tests.ts      # 既存110
 
 node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別85テスト（A1・B2・C1〜C11）
 
-node --experimental-strip-types --no-warnings test/distribution-tests.ts  # A4まで31テスト＋A5/B3/A6の9/7/3テスト＝50テスト (実Nix buildはopt-inで1件skip)
+node --experimental-strip-types --no-warnings test/distribution-tests.ts  # A4まで31テスト＋A5/B3/A6の11/7/3テスト＝52テスト (実Nix buildはopt-inで1件skip)
 
-bash tools/test.sh                                                   # 既存110＋機能85＋配布50を一括実行し、styleも検査
+bash tools/test.sh                                                   # 既存110＋機能85＋配布52を一括実行し、styleも検査
 
 bash tools/test-installer.sh                                         # A2のtemporary HOME往復（実HOMEを使わない）
 

@@ -580,7 +580,7 @@ test("tools: fetch_url — 既定GET・HEAD指定・method誤りは拒否", asyn
   await callTool("fetch_url", { url: "https://example.invalid/api", method: "HEAD" }, deps);
   assert.ok(backend.seen.includes("fetch:HEAD:https://example.invalid/api:0"), "HEADを渡す");
   await assert.rejects(callTool("fetch_url", { url: "https://example.invalid/api", method: "POST" }, deps), /GET" または "HEAD/, "POSTは拒否");
-  await assert.rejects(callTool("fetch_url", { url: "ftp://example.invalid/" }, deps), /で始めてください/, "http/httpsのみ");
+  await assert.rejects(callTool("fetch_url", { url: "ftp://example.invalid/" }, deps), /で始めてください/, "http/httpsのみ"); // NOSONAR(S5332): intentional negative test for a rejected clear-text protocol.
 });
 
 test("tools: fetch_url — headers検査（件数・字種・重複・value長さ）", async () => {
@@ -893,7 +893,7 @@ test("http: Mistral系Origin（Vibe Work のConnectダイアログ）は通す /
   assert.equal((await fetch(base, { method: "POST", headers: { ...H, Origin: "https://vibe.mistral.ai" }, body: PING })).status, 200);
   // 偽装兄弟: サブドメイン・http・port付き・パス綴りは全て403
   assert.equal((await fetch(base, { method: "POST", headers: { ...H, Origin: "https://chat.mistral.ai.evil.example" }, body: PING })).status, 403);
-  assert.equal((await fetch(base, { method: "POST", headers: { ...H, Origin: "http://chat.mistral.ai" }, body: PING })).status, 403);
+  assert.equal((await fetch(base, { method: "POST", headers: { ...H, Origin: "http://chat.mistral.ai" }, body: PING })).status, 403); // NOSONAR(S5332): intentional negative test; the request stays on the loopback mock.
   assert.equal((await fetch(base, { method: "POST", headers: { ...H, Origin: "https://chat.mistral.ai:8443" }, body: PING })).status, 403);
   assert.equal((await fetch(base, { method: "POST", headers: { ...H, Origin: "https://evil.example/chat.mistral.ai" }, body: PING })).status, 403);
 });
@@ -1300,11 +1300,23 @@ test("docs: manifest・flake.nix・SERVER_INFOのバージョンは一致する"
 
 test("docs: READMEのテスト数表記は本ファイルのtest件数と一致する", () => {
   const src = readFileSync(join(ROOT, "test", "run-tests.ts"), "utf8");
-  const count = (src.match(/^\s*test\(/gm) ?? []).length;
+  const count = src.split("\n").filter((line) => line.trimStart().startsWith("test(")).length;
   const readme = readFileSync(join(ROOT, "README.md"), "utf8");
-  const readmeMatch = readme.match(/(\d+)テスト/);
-  const stated = readmeMatch === null ? "" : readmeMatch[1];
+  let stated = "";
+  let searchFrom = 0;
+  while (stated === "") {
+    const markerAt = readme.indexOf("テスト", searchFrom);
+    if (markerAt < 0) break;
+    let numberStart = markerAt;
+    while (numberStart > 0 && readme[numberStart - 1] >= "0" && readme[numberStart - 1] <= "9") {
+      numberStart -= 1;
+    }
+    if (numberStart < markerAt) stated = readme.slice(numberStart, markerAt);
+    searchFrom = markerAt + 1;
+  }
   assert.equal(stated, String(count), "READMEの「Nテスト」表記がずれたら更新する");
+  const loader = readFileSync(join(ROOT, "test", "helpers", "vm-loader.ts"), "utf8");
+  assert.ok(!loader.includes("new Function"), "テストloaderにFunction constructorを残さない");
 });
 
 // ============ 11. guards.js（拡張側ガードの純関数・Node側テスト基盤・仕様会議第3回 P2/P3/会議決定2） ============
@@ -1778,4 +1790,7 @@ test("ext: background.js/tools.tsのcontenteditable対応の静的検査（v0.4.
   assert.ok(bg.includes("fill: 対象は input/textarea/select/contenteditable のみです"), "拒否文言はcontenteditable込み");
   const toolsSrc = readFileSync(join(ROOT, "native-host", "src", "tools.ts"), "utf8");
   assert.ok(toolsSrc.includes("contenteditable"), "page_fill説明にcontenteditableの明記");
+  const fixture = readFileSync(join(ROOT, "test", "fixtures", "contenteditable.html"), "utf8");
+  assert.ok(fixture.includes('<label for="text-input">'), "inputへlabelを関連付ける");
+  assert.ok(fixture.includes('<label for="sel">'), "selectへlabelを関連付ける");
 });

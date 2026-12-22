@@ -162,7 +162,7 @@ if [[ "${1:-}" == "check" ]]; then
   # host/portは config.ts と同じ既定（127.0.0.1 / 8765）。::1 はURL組み立てのためだけ括る。
   rhost="${RINKA_HOST:-127.0.0.1}"
   if [[ "$rhost" == *:* ]]; then rhost="[$rhost]"; fi
-  rurl="${1:-${http_scheme}://${rhost}:${RINKA_PORT:-8765}/mcp}"
+  rurl="${1:-${http_scheme}://${rhost}:${RINKA_PORT:-8765}/mcp}" # NOSONAR (shell:S5332): HTTP is accepted only for loopback; validate_diagnostic_url rejects every other HTTP host.
   validate_diagnostic_url "$rurl" || exit 64
 
   # トークン: env RINKA_TOKEN > RINKA_TOKEN_PATH のファイル（config.ts の loadToken と同じ順）
@@ -238,7 +238,7 @@ if [[ "${1:-}" == "diagnose" ]]; then
   # Tailscale statusとts.net証明書は--tailscaleを明示した時だけ読む。
   rhost="${RINKA_HOST:-127.0.0.1}"
   if [[ "$rhost" == *:* ]]; then rhost="[$rhost]"; fi
-  local_url="${http_scheme}://${rhost}:${RINKA_PORT:-8765}/mcp"
+  local_url="${http_scheme}://${rhost}:${RINKA_PORT:-8765}/mcp" # NOSONAR (shell:S5332): loopback-only HTTP; validate_diagnostic_url rejects every non-loopback HTTP host.
   upstream_url="${1:-}"
   validate_diagnostic_url "$local_url" || exit 64
   if [[ -n "$upstream_url" ]]; then validate_diagnostic_url "$upstream_url" || exit 64; fi
