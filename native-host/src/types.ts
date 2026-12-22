@@ -1,5 +1,5 @@
 /**
- * rinka native-host/src/types.ts — 型の中心。構文規約: const アロー関数と type 中心
+ * rinka native-host/src/types.ts : 型の中心。構文規約: const アロー関数と type 中心
  * （function宣言・interface不使用・as断言不使用・any禁止・Date.now禁止・空catch禁止）。
  *
  * Backend = 「Firefoxから情報を引けるもの」の抽象。v1ではAddonBackend（Native Messaging経由）のみ。

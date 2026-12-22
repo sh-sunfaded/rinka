@@ -1,5 +1,5 @@
 /**
- * rinka native-host/src/config.ts — 環境変数とトークンの規律（家規1・2の入口）。
+ * rinka native-host/src/config.ts : 環境変数とトークンの規律（家規1・2の入口）。
  *
  * - RINKA_* は既知varだけを許可。未知のRINKA_*があれば起動拒否（typo・乗取り防止）。
  * - RINKA_HOST は localhost 系のみ（0.0.0.0 等は拒否。家規1：露出は使用時のみかつ自機のみ）。

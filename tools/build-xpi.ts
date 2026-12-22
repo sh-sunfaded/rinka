@@ -242,6 +242,7 @@ export const buildExtensionXpi = (rootDir: string, outDir: string): string => {
     { name: "options.js", data: readFileSync(join(extDir, "options.js")) },
     { name: "guards.js", data: readFileSync(join(extDir, "guards.js")) },
     { name: "errors.js", data: readFileSync(join(extDir, "errors.js")) },
+    { name: "page-functions.js", data: readFileSync(join(extDir, "page-functions.js")) },
     { name: "background.js", data: readFileSync(join(extDir, "background.js")) },
     { name: "icons/icon.svg", data: iconSvg },
     ...[16, 32, 48, 64, 96, 128].map((size): XpiEntry => ({

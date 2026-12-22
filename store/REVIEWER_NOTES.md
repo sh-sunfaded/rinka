@@ -40,7 +40,7 @@ The manifest does not request the `cookies` permission. HttpOnly cookies are not
 
 ## Fixed injected functions and no arbitrary execution
 
-The named fixed functions are `clickFunc`, `fillFunc`, `scrollFunc`, `keyFunc`, `selectsFunc`, `probeFunc`, `tablesFunc`, `storageFunc`, `indexedDbStorageFunc`, and `fetchPageFunc`. Rinka also uses fixed inline functions for page reading, wait polling, and history back/forward navigation. Screenshot capture uses the WebExtension tab-capture API rather than an injected general-purpose function.
+The named fixed functions live in `extension/page-functions.js`, which the manifest loads before `extension/background.js`. They are `clickFunc`, `fillFunc`, `scrollFunc`, `keyFunc`, `selectsFunc`, `probeFunc`, `tablesFunc`, `storageFunc`, `indexedDbStorageFunc`, and `fetchPageFunc`. Rinka also uses fixed inline functions for page reading, wait polling, and history back/forward navigation. Screenshot capture uses the WebExtension tab-capture API rather than an injected general-purpose function.
 
 There is no arbitrary function execution from MCP arguments and no `page_evaluate` tool. Macro calls are limited to the existing tool vocabulary and pass through static validation plus the same per-step mode, target, origin, capability, and audit checks. `fetch_page` is same-origin GET/HEAD only and preserves page CORS, CSP, cookie, and redirect rules.
 

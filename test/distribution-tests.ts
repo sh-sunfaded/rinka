@@ -22,6 +22,7 @@ import "./a4-diagnostics-tests.ts";
 import "./a5-distribution-tests.ts";
 import "./b3-distribution-tests.ts";
 import "./a6-distribution-tests.ts";
+import "./release-gate-tests.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -411,15 +412,15 @@ test("B1/B2: XPIへoptions・capabilitiesとmanifest PNGを含め、2回buildが
   const names = readCentralDirectory(xpiA).map((record) => record.name);
   assert.deepEqual(names, [
     "manifest.json", "options.html", "options.css", "capabilities.js", "options.js",
-    "guards.js", "errors.js", "background.js", "icons/icon.svg",
+    "guards.js", "errors.js", "page-functions.js", "background.js", "icons/icon.svg",
     ...PNG_SIZES.map((size) => `icons/icon-${size}.png`),
   ]);
 });
 
 test("C4: cookieはdocument.cookieだけで、C3のmanifestとFirefox観察手順を固定する", () => {
   const manifest = read("extension/manifest.json");
-  assert.equal(createHash("sha256").update(manifest).digest("hex"), "6043b58824fa424a9434be4a9a7a5238fc8d564ae2d121acd7203dac0e04aff8", "C4 manifest permissions remain fixed at A6");
-  const background = read("extension/background.js");
+  assert.equal(createHash("sha256").update(manifest).digest("hex"), "22559faeb19a5524758aeed73f73dc57f4a26ffdcebd31ca7a901643e7281271", "C4 manifest permissions remain fixed at A6");
+  const background = read("extension/background.js") + "\n" + read("extension/page-functions.js");
   requireTerms(background, ["document.cookie", "storageFunc", "cookie"], "background.js");
   assert.ok(!background.includes("browser.cookies") && !background.includes("cookies.getAll") && !background.includes("cookies.get("), "cookies APIを使わないこと");
   const field = read("tools/field-test-c4.sh");
@@ -436,8 +437,8 @@ test("C4: cookieはdocument.cookieだけで、C3のmanifestとFirefox観察手�
 
 test("C5: IndexedDBは独立同意・直接openCursorだけで、C4のmanifestとresponse shapeを固定する", () => {
   const manifest = read("extension/manifest.json");
-  assert.equal(createHash("sha256").update(manifest).digest("hex"), "6043b58824fa424a9434be4a9a7a5238fc8d564ae2d121acd7203dac0e04aff8", "C5 manifest permissions remain fixed at A6");
-  const background = read("extension/background.js");
+  assert.equal(createHash("sha256").update(manifest).digest("hex"), "22559faeb19a5524758aeed73f73dc57f4a26ffdcebd31ca7a901643e7281271", "C5 manifest permissions remain fixed at A6");
+  const background = read("extension/background.js") + "\n" + read("extension/page-functions.js");
   requireTerms(background, ["indexedDbStorageFunc", "indexedDB.databases()", "openCursor", "indexeddb"], "background.js");
   assert.ok(!background.includes("browser.cookies") && !background.includes("cookies.getAll") && !background.includes("cookies.get("), "cookies APIを使わないこと");
   const field = read("tools/field-test-c5.sh");
@@ -472,7 +473,7 @@ test("C10: select集約・操作後navigation・fail-closedなexpectをJA/ENとR
     "C10", "selectedValues", "selectedTexts", "selectionTruncated", "pending", "committed", "unknown",
   ], "test/c10-feature-tests.ts");
   const manifest = read("extension/manifest.json");
-  assert.equal(createHash("sha256").update(manifest).digest("hex"), "6043b58824fa424a9434be4a9a7a5238fc8d564ae2d121acd7203dac0e04aff8", "C10 must not add a manifest permission");
+  assert.equal(createHash("sha256").update(manifest).digest("hex"), "22559faeb19a5524758aeed73f73dc57f4a26ffdcebd31ca7a901643e7281271", "C10 must not add a manifest permission");
   const forbidden = "実" + "機";
   assert.ok(!read("test/c10-feature-tests.ts").includes(forbidden), "C10 test uses Firefox観察 or 実ブラウザ terminology");
 });

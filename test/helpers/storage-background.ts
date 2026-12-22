@@ -92,7 +92,7 @@ export const loadStorageBackground = (options: StorageBackgroundOptions) => {
       },
     },
   };
-  for (const name of ["guards.js", "errors.js", "capabilities.js", "background.js"]) {
+  for (const name of ["guards.js", "errors.js", "capabilities.js", "page-functions.js", "background.js"]) {
     evaluateExtensionFile(options.root, name, context);
   }
   return {

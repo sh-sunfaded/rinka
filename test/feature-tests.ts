@@ -213,11 +213,11 @@ test("A1 background: runInPage/read/capture/wait/fetchとresp送信がclassifier
 test("A1/B2 distribution: manifestとXPIにshared capabilitiesを正しいscript順で含める", () => {
   const manifest = expectRecord(JSON.parse(readFileSync(join(ROOT, "extension", "manifest.json"), "utf8")), "manifest");
   const background = expectRecord(manifest.background, "background");
-  assert.deepEqual(background.scripts, ["guards.js", "errors.js", "capabilities.js", "background.js"]);
+  assert.deepEqual(background.scripts, ["guards.js", "errors.js", "capabilities.js", "page-functions.js", "background.js"]);
   const out = buildExtensionXpi(ROOT, join(tmp, "xpi"));
   assert.deepEqual(readCentralDirectory(readFileSync(out)).map((r) => r.name), [
     "manifest.json", "options.html", "options.css", "capabilities.js", "options.js",
-    "guards.js", "errors.js", "background.js", "icons/icon.svg",
+    "guards.js", "errors.js", "page-functions.js", "background.js", "icons/icon.svg",
     "icons/icon-16.png", "icons/icon-32.png", "icons/icon-48.png",
     "icons/icon-64.png", "icons/icon-96.png", "icons/icon-128.png",
   ]);
@@ -378,7 +378,7 @@ const loadBackgroundForCapabilities = (initial: string[]) => {
       },
     },
   };
-  for (const name of ["guards.js", "errors.js", "capabilities.js", "background.js"]) {
+  for (const name of ["guards.js", "errors.js", "capabilities.js", "page-functions.js", "background.js"]) {
     evaluateExtensionFile(ROOT, name, context);
   }
   evaluateTestSource('openedTabs.add(7); selfTabs.add(7); mode = "write"; entryActiveTabId = 7; entryActiveTabOrigin = "https://example.invalid";', context);

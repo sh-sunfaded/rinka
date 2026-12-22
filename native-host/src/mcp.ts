@@ -1,5 +1,5 @@
 /**
- * rinka native-host/src/mcp.ts — MCP (Streamable HTTP) の JSON-RPC 面。
+ * rinka native-host/src/mcp.ts : MCP (Streamable HTTP) の JSON-RPC 面。
  * HTTP の素 (http.ts) と分離。ここは純粋に「1メッセージ → 1応答オブジェクト or null」。
  *
  * - initialize / ping / tools/list / tools/call

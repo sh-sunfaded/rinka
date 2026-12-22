@@ -415,7 +415,7 @@ test("A5: reviewable source・test runner・手動Minisign gateを文書とarchi
     "SHA256SUMS",
     "SHA256SUMS.minisig",
     "Minisign",
-    "52テスト",
+    "55テスト",
     "鍵生成",
   ], "README.md");
 });
