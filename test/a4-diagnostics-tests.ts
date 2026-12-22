@@ -7,26 +7,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { findExecutable, fixedBash, safeTestPath } from "./helpers/common.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const LAUNCHER = join(ROOT, "native-host/install/rinka-host.sh");
 const SECRET = "a4-mock-bearer-secret-0123456789abcdef";
 
-const findExecutable = (name: string): string => {
-  for (const directory of (process.env.PATH ?? "").split(delimiter)) {
-    const candidate = join(directory, name);
-    if (!existsSync(candidate)) continue;
-    const stat = statSync(candidate);
-    if (stat.isFile() && (stat.mode & 0o111) !== 0) return candidate;
-  }
-  throw new Error(`test command not found: ${name}`);
-};
-
-const BASH = findExecutable("bash");
+const BASH = fixedBash();
 const REAL_CURL = findExecutable("curl");
 
 const cleanPath = (): string => {
@@ -38,9 +29,8 @@ const cleanPath = (): string => {
 };
 
 const environment = (path: string, port: number) => ({
-  ...process.env,
   HOME: mkdtempSync(join(tmpdir(), "rinka-a4-home-")),
-  PATH: path,
+  PATH: safeTestPath(path),
   RINKA_HOST: "127.0.0.1",
   RINKA_PORT: String(port),
   RINKA_TOKEN: SECRET,
@@ -48,7 +38,7 @@ const environment = (path: string, port: number) => ({
 });
 
 type RunResult = { status: number | null; output: string };
-const run = (args: readonly string[], env: typeof process.env, timeout = 15000): Promise<RunResult> =>
+const run = (args: readonly string[], env: Record<string, string>, timeout = 15000): Promise<RunResult> =>
   new Promise((resolve, reject) => {
     const child = spawn(BASH, [LAUNCHER, ...args], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
     let output = "";

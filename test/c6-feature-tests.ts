@@ -1,6 +1,7 @@
 /** C6 named macro: local plaintext storage, CLI, mask, limits and fail-closed file handling. */
 
 import { test } from "node:test";
+import { compareText, fixedBash, fixedTestEnvironment } from "./helpers/common.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -40,9 +41,9 @@ const writeStore = (path: string, store: unknown): void => {
 };
 
 const runCli = (home: string, args: string[], input?: string) => {
-  const env = { ...process.env, HOME: home };
-  delete env.RINKA_MACROS_PATH;
-  return spawnSync("bash", [SCRIPT, "macro", ...args], { env, input, encoding: "utf8" });
+  return spawnSync(fixedBash(), [SCRIPT, "macro", ...args], {
+    env: fixedTestEnvironment(home), input, encoding: "utf8",
+  });
 };
 
 test("C6 module: CRUD、0600、名前規則、重複と不存在をfail-closedで扱う", async () => {
@@ -165,7 +166,7 @@ test("C6 module: 同時addはlockと原子的置き換えでlost updateと一時
   await Promise.all(Array.from({ length: 16 }, (_, i) => m.addMacro(path, `m${i}`, simpleSteps())));
   const listed = await m.listMacros(path);
   assert.equal(listed.length, 16);
-  assert.deepEqual(listed.map((item) => item.name).sort(), Array.from({ length: 16 }, (_, i) => `m${i}`).sort());
+  assert.deepEqual(listed.map((item) => item.name).sort(compareText), Array.from({ length: 16 }, (_, i) => `m${i}`).sort(compareText));
   const same = await Promise.allSettled([m.addMacro(path, "same", simpleSteps()), m.addMacro(path, "same", simpleSteps())]);
   assert.equal(same.filter((item) => item.status === "fulfilled").length, 1);
   assert.equal(same.filter((item) => item.status === "rejected").length, 1);

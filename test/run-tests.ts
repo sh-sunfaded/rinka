@@ -28,6 +28,7 @@ import { buildXpi, buildExtensionXpi, readCentralDirectory, verifyStored } from 
 import { isRecord } from "../native-host/src/types.ts";
 import type { Backend, BackendMode, FillField, HttpHeader, PageKey } from "../native-host/src/types.ts";
 import type { ToolDeps } from "../native-host/src/tools.ts";
+import { loadExtensionGlobal, loadHostFunction } from "./helpers/vm-loader.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(join(tmpdir(), "rinka-test-"));
@@ -1312,7 +1313,7 @@ const guardsSrc = readFileSync(join(ROOT, "extension", "guards.js"), "utf8");
 
 /** guards.js（classic script）をNodeで読み込んでrinkaGuards表を返す。純関数のみなので外部依存なし。 */
 const loadGuards = (): Record<string, unknown> => {
-  const raw: unknown = new Function(`${guardsSrc}\nreturn globalThis.rinkaGuards;`)();
+  const raw = loadExtensionGlobal(ROOT, "guards.js", "rinkaGuards");
   if (!isRecord(raw)) throw fail("rinkaGuards");
   return raw;
 };
@@ -1555,7 +1556,7 @@ test("host: rinka-host.sh diagnose 5層復旧診断（A4・汎用HTTPSとTailsca
  * background.js から fillFunc 宣言だけを切り出してNode上に載せる。
  * fillFunc は executeScript の直列化でin-pageに渡る自己完結関数なので、外部の補助関数に依存してはならない
  * （この切り出しに成功すること自体が自己完結性の機械検査になる）。
- * 依存（document/Event/InputEvent）は new Function の引数で偽物を束ねて注入する。
+ * 依存（document/Event/InputEvent）は共通loaderの引数で偽物を束ねて注入する。
  */
 const loadFillFunc = (
   doc: unknown,
@@ -1565,7 +1566,7 @@ const loadFillFunc = (
   const bg = readFileSync(join(ROOT, "extension", "background.js"), "utf8");
   const m = bg.match(/\nfunction fillFunc\(fields, sudoFill, sudoAllowed\) \{[\s\S]*?\n\}\n/);
   if (m === null) throw fail("fillFunc宣言（自己完結での切り出し）");
-  const loaded: unknown = new Function("document", "Event", "InputEvent", `${m[0]}\nreturn fillFunc;`)(doc, eventCtor, inputEventCtor);
+  const loaded = loadHostFunction(m[0], "fillFunc", { document: doc, Event: eventCtor, InputEvent: inputEventCtor });
   const fn = expectFn(loaded, "fillFunc");
   return (fields: unknown, sudoFill: unknown, sudoAllowed: unknown): Record<string, unknown> =>
     expectRecord(fn(fields, sudoFill, sudoAllowed), "fillFunc結果");

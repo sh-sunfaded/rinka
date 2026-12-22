@@ -6,54 +6,17 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runInNewContext } from "node:vm";
 
 import { createAddonBackend } from "../native-host/src/backend.ts";
 import type { AddonBackend } from "../native-host/src/backend.ts";
-import { createAudit } from "../native-host/src/audit.ts";
-import type { Config } from "../native-host/src/config.ts";
 import { callTool } from "../native-host/src/tools.ts";
-import type { ToolDeps } from "../native-host/src/tools.ts";
 import { isRecord } from "../native-host/src/types.ts";
 import type { SelectInfo, TabInfo } from "../native-host/src/types.ts";
+import { callApi, expectArray, expectRecord, parseOutgoingRequest, testConfig, testDeps } from "./helpers/common.ts";
+import { evaluateExtensionFile, evaluateTestSource } from "./helpers/vm-loader.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const tempDir = (name: string): string => mkdtempSync(join(tmpdir(), `rinka-c10-${name}-`));
-
-const expectRecord = (value: unknown, what: string): Record<string, unknown> => {
-  if (!isRecord(value)) throw new Error(`テスト内部エラー: ${what}がrecordでない`);
-  return value;
-};
-
-const expectArray = (value: unknown, what: string): unknown[] => {
-  if (!Array.isArray(value)) throw new Error(`テスト内部エラー: ${what}が配列でない`);
-  return value;
-};
-
-const callApi = (api: Record<string, unknown>, name: string, args: unknown[]): unknown => {
-  const fn = api[name];
-  if (typeof fn !== "function") throw new Error(`テスト内部エラー: ${name}が関数でない`);
-  return fn(...args);
-};
-
-const testConfig = (home: string): Config => ({
-  host: "127.0.0.1",
-  port: 0,
-  token: "x".repeat(40),
-  readMaxBytes: 65536,
-  screenshotMaxBytes: 4194304,
-  historyMaxRows: 20,
-  auditPath: join(home, "audit.jsonl"),
-  macrosPath: join(home, "macros.json"),
-  macroAdmin: false,
-  writeTimeoutSec: 1800,
-  sudoFill: false,
-  sudoFillUrls: [],
-  fillMaxBytes: 4096,
-  macroBudgetSec: 300,
-  sliceChars: 100000,
-  macroMaxResponseBytes: null,
-});
 
 type HarnessState = {
   navigation: string;
@@ -90,12 +53,8 @@ const createHarness = (home: string) => {
   let backend: AddonBackend | null = null;
   backend = createAddonBackend((outgoing) => {
     requests.push(outgoing);
-    const id = outgoing.id;
-    const cmd = outgoing.cmd;
-    const args = isRecord(outgoing.args) ? outgoing.args : {};
-    if (typeof id !== "number" || typeof cmd !== "string" || backend === null) {
-      throw new Error("C10 test backend: invalid outgoing request");
-    }
+    const { id, cmd, args } = parseOutgoingRequest(outgoing, "C10 test backend");
+    if (backend === null) throw new Error("C10 test backend: invalid outgoing request");
     const tabId = typeof args.tabId === "number" ? args.tabId : 99;
     const tab: TabInfo = { tabId, url: "https://example.invalid/", title: "C10", active: true };
     let result: Record<string, unknown>;
@@ -142,12 +101,7 @@ const createHarness = (home: string) => {
     storageAreas: ["local", "session", "cookie", "indexeddb"],
   });
   const auditPath = join(home, "audit.jsonl");
-  const deps: ToolDeps = {
-    config: testConfig(home),
-    audit: createAudit(auditPath, () => "2026-12-20T00:00:00.000Z"),
-    backend,
-    now: () => 0,
-  };
+  const deps = testDeps(backend, testConfig(home), auditPath, "2026-12-20T00:00:00.000Z");
   return { backend, deps, state, requests, auditPath };
 };
 
@@ -361,9 +315,9 @@ const loadBackground = (afterStatus: string, afterUrl: string, failAfter: boolea
     },
   };
   for (const name of ["guards.js", "errors.js", "capabilities.js", "background.js"]) {
-    runInNewContext(readFileSync(join(ROOT, "extension", name), "utf8"), context);
+    evaluateExtensionFile(ROOT, name, context);
   }
-  runInNewContext(`
+  evaluateTestSource(`
     runInPage = async (tabId, func, args) => {
       if (func === clickFunc) return { element: "a#top" };
       if (func === fillFunc) return { fields: args[0].map((field) => ({ selector: field.selector, valueLength: field.value.length })) };

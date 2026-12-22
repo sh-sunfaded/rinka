@@ -10,7 +10,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { crc32, deflateSync } from "node:zlib";
+import { encodePng, parseAttributes } from "./build-helpers.ts";
 
 const SAMPLE_SCALE = 4;
 const CURVE_STEPS = 24;
@@ -54,13 +54,9 @@ const colorAttr = (attrs: Record<string, string>): Rgb => {
   };
 };
 
-const attributes = (source: string): Record<string, string> => {
-  const out: Record<string, string> = {};
-  for (const match of source.matchAll(/([a-zA-Z][\w-]*)="([^"]*)"/g)) {
-    out[match[1]] = match[2];
-  }
-  return out;
-};
+const attributes = (source: string): Record<string, string> =>
+  parseAttributes(source, false, "rinka icons");
+
 
 const bounds = (polygons: Point[][]): { minX: number; minY: number; maxX: number; maxY: number } => {
   const points = polygons.flat();
@@ -287,41 +283,10 @@ const rasterize = (svg: string, size: number): Buffer => {
   return pixels;
 };
 
-const pngChunk = (name: string, data: Buffer): Buffer => {
-  const type = Buffer.from(name, "ascii");
-  const out = Buffer.alloc(12 + data.length);
-  out.writeUInt32BE(data.length, 0);
-  type.copy(out, 4);
-  data.copy(out, 8);
-  out.writeUInt32BE(crc32(Buffer.concat([type, data])) >>> 0, 8 + data.length);
-  return out;
-};
-
-const encodePng = (pixels: Buffer, size: number): Buffer => {
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(size, 0);
-  ihdr.writeUInt32BE(size, 4);
-  ihdr[8] = 8;
-  ihdr[9] = 6;
-  const stride = size * 4;
-  const raw = Buffer.alloc(size * (stride + 1));
-  for (let y = 0; y < size; y++) {
-    const row = y * (stride + 1);
-    raw[row] = 0;
-    pixels.copy(raw, row + 1, y * stride, (y + 1) * stride);
-  }
-  return Buffer.concat([
-    Buffer.from("89504e470d0a1a0a", "hex"),
-    pngChunk("IHDR", ihdr),
-    pngChunk("IDAT", deflateSync(raw, { level: 9 })),
-    pngChunk("IEND", Buffer.alloc(0)),
-  ]);
-};
-
 /** icon.svg を指定サイズの RGBA PNG へ変換する。時刻・乱数・外部工具を使わない。 */
 export const renderIcon = (svg: string, size: number): Buffer => {
   if (!Number.isInteger(size) || size <= 0 || size > 1024) throw new Error("rinka icons: sizeは1〜1024の整数であること");
-  return encodePng(rasterize(svg, size), size);
+  return encodePng(rasterize(svg, size), size, size);
 };
 
 export const buildIconFiles = (rootDir: string): string[] => {

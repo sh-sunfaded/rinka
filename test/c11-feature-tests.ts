@@ -6,56 +6,20 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runInNewContext } from "node:vm";
 
 import { createAddonBackend } from "../native-host/src/backend.ts";
 import type { AddonBackend } from "../native-host/src/backend.ts";
-import { createAudit } from "../native-host/src/audit.ts";
 import { validateEnvironment } from "../native-host/src/config.ts";
 import type { Config } from "../native-host/src/config.ts";
 import { callTool, TOOLS, validateToolArgs } from "../native-host/src/tools.ts";
-import type { ToolDeps } from "../native-host/src/tools.ts";
 import { isRecord } from "../native-host/src/types.ts";
 import type { PageRequest, TabInfo } from "../native-host/src/types.ts";
+import { callApi, compareText, expectRecord, expectString, parseOutgoingRequest, plain, testConfig, testDeps } from "./helpers/common.ts";
+import { loadStorageBackground } from "./helpers/storage-background.ts";
+import { evaluateTestSource } from "./helpers/vm-loader.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const tempDir = (name: string): string => mkdtempSync(join(tmpdir(), `rinka-c11-${name}-`));
-
-const expectRecord = (value: unknown, what: string): Record<string, unknown> => {
-  if (!isRecord(value)) throw new Error(`テスト内部エラー: ${what}がrecordでない`);
-  return value;
-};
-
-const expectString = (value: unknown, what: string): string => {
-  if (typeof value !== "string") throw new Error(`テスト内部エラー: ${what}が文字列でない`);
-  return value;
-};
-
-const callApi = (api: Record<string, unknown>, name: string, args: unknown[]): unknown => {
-  const fn = api[name];
-  if (typeof fn !== "function") throw new Error(`テスト内部エラー: ${name}が関数でない`);
-  return fn(...args);
-};
-
-const testConfig = (home: string, overrides: Partial<Config> = {}): Config => ({
-  host: "127.0.0.1",
-  port: 0,
-  token: "x".repeat(40),
-  readMaxBytes: 10 * 1024 * 1024,
-  screenshotMaxBytes: 4194304,
-  historyMaxRows: 20,
-  auditPath: join(home, "audit.jsonl"),
-  macrosPath: join(home, "macros.json"),
-  macroAdmin: false,
-  writeTimeoutSec: 1800,
-  sudoFill: false,
-  sudoFillUrls: [],
-  fillMaxBytes: 4096,
-  macroBudgetSec: 300,
-  sliceChars: 100000,
-  macroMaxResponseBytes: null,
-  ...overrides,
-});
 
 const unwrap = (value: unknown): string => {
   const text = expectString(value, "wrapped content");
@@ -66,9 +30,6 @@ const unwrap = (value: unknown): string => {
 };
 
 const auditText = (path: string): string => existsSync(path) ? readFileSync(path, "utf8") : "";
-
-/** runInNewContext内のオブジェクトは別realmのprototypeを持つため、deepStrictEqualの前にJSONでhost realmへ正規化する。 */
-const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 
 type HarnessOptions = {
   text?: string;
@@ -83,12 +44,8 @@ const createHarness = (home: string, options: HarnessOptions = {}) => {
   let backend: AddonBackend | null = null;
   backend = createAddonBackend((outgoing) => {
     requests.push(outgoing);
-    const id = outgoing.id;
-    const cmd = outgoing.cmd;
-    const args = isRecord(outgoing.args) ? outgoing.args : {};
-    if (typeof id !== "number" || typeof cmd !== "string" || backend === null) {
-      throw new Error("C11 test backend: invalid outgoing request");
-    }
+    const { id, cmd, args } = parseOutgoingRequest(outgoing, "C11 test backend");
+    if (backend === null) throw new Error("C11 test backend: invalid outgoing request");
     const tabId = typeof args.tabId === "number" ? args.tabId : 99;
     const tab: TabInfo = { tabId, url: "https://example.invalid/", title: "C11", active: true };
     let result: Record<string, unknown>;
@@ -134,82 +91,39 @@ const createHarness = (home: string, options: HarnessOptions = {}) => {
     storageAreas: ["local", "session", "cookie", "indexeddb"],
   });
   const auditPath = join(home, "audit.jsonl");
-  const deps: ToolDeps = {
-    config: testConfig(home, options.config),
-    audit: createAudit(auditPath, () => "2026-12-20T00:00:00.000Z"),
+  const deps = testDeps(
     backend,
-    now: () => 0,
-  };
+    testConfig(home, { readMaxBytes: 10 * 1024 * 1024, ...options.config }),
+    auditPath,
+    "2026-12-20T00:00:00.000Z",
+  );
   return { backend, deps, requests, auditPath };
 };
 
 const loadBackground = (text: string) => {
-  const listener = () => {};
-  const browserTab = { id: 7, url: "https://example.invalid/", title: "C11", active: true, status: "complete" };
   const fetchCalls: Record<string, unknown>[] = [];
-  const context: Record<string, unknown> = {
-    console,
-    URL,
-    location: new URL(browserTab.url),
-    setTimeout,
-    clearTimeout,
-    setImmediate,
+  const harness = loadStorageBackground({
+    root: ROOT,
+    tab: { tabId: 7, url: "https://example.invalid/", title: "C11", active: true },
+    areas: ["local", "session", "cookie", "indexeddb"],
+    storageValue: text,
     document: { body: { innerText: text }, cookie: "" },
-    window: {
-      localStorage: { getItem: () => text },
-      sessionStorage: { getItem: () => text },
-    },
-    fetch: async (url: string, options: Record<string, unknown>) => {
-      fetchCalls.push({ url, options });
-      return {
-        url,
-        status: 200,
-        ok: true,
-        headers: { get: () => "text/plain" },
-        text: async () => text,
-      };
-    },
-    browser: {
-      permissions: {
-        getAll: async () => ({ data_collection: ["authenticationInfo", "personallyIdentifyingInfo"] }),
-        contains: async () => true,
-        onAdded: { addListener: listener },
-        onRemoved: { addListener: listener },
-      },
-      storage: {
-        local: {
-          get: async (keys: unknown) => {
-            const out: Record<string, unknown> = {};
-            for (const key of Array.isArray(keys) ? keys : []) {
-              if (typeof key === "string" && key.startsWith("rinkaStorageArea.")) out[key] = true;
-            }
-            return out;
-          },
-          set: async () => {},
-        },
-        onChanged: { addListener: listener },
-      },
-      runtime: { onMessage: { addListener: listener } },
-      action: { onClicked: { addListener: listener }, setBadgeText: () => {}, setBadgeBackgroundColor: () => {} },
-      tabs: {
-        onRemoved: { addListener: listener },
-        query: async () => [browserTab],
-        get: async () => browserTab,
-      },
-      scripting: {
-        executeScript: async (request: Record<string, unknown>) => {
-          const fn = request.func;
-          const args = Array.isArray(request.args) ? request.args : [];
-          if (typeof fn !== "function") throw new Error("test internal: func expected");
-          return [{ result: await fn(...args) }];
-        },
-      },
-    },
+  });
+  const { context } = harness;
+  harness.setGranted(["local", "session", "cookie", "indexeddb"]);
+  harness.setDataCollection(["authenticationInfo", "personallyIdentifyingInfo"]);
+  context.setImmediate = setImmediate;
+  context.fetch = async (url: string, options: Record<string, unknown>) => {
+    fetchCalls.push({ url, options });
+    return {
+      url,
+      status: 200,
+      ok: true,
+      headers: { get: () => "text/plain" },
+      text: async () => text,
+    };
   };
-  for (const name of ["guards.js", "errors.js", "capabilities.js", "background.js"]) {
-    runInNewContext(readFileSync(join(ROOT, "extension", name), "utf8"), context);
-  }
-  runInNewContext("openedTabs.add(7); openedTabOrigins.set(7, \"https://example.invalid\");", context);
+  evaluateTestSource("openedTabs.add(7); openedTabOrigins.set(7, \"https://example.invalid\");", context);
   return { context, fetchCalls };
 };
 
@@ -312,7 +226,7 @@ test("C11 four tools: offset/limitをbackendへ転送し、本文と監査境界
     assert.equal(args.limit, 2);
   }
   const ordinary = await callTool("read_storage", { tabId: 7, key: "token", area: "local" }, deps);
-  assert.deepEqual(Object.keys(ordinary).sort(), ["exists", "key", "tab", "truncated", "value"]);
+  assert.deepEqual(Object.keys(ordinary).sort(compareText), ["exists", "key", "tab", "truncated", "value"]);
   assert.equal(ordinary.truncated, false);
   const audit = auditText(auditPath);
   assert.ok(!audit.includes("A😀B😀C") && !audit.includes("😀B"));

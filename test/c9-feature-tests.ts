@@ -2,116 +2,32 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { createAddonBackend } from "../native-host/src/backend.ts";
-import type { AddonBackend } from "../native-host/src/backend.ts";
-import { createAudit } from "../native-host/src/audit.ts";
-import type { Config } from "../native-host/src/config.ts";
 import { validateEnvironment } from "../native-host/src/config.ts";
 import { addMacro } from "../native-host/src/macros.ts";
 import { callTool, TOOLS } from "../native-host/src/tools.ts";
-import type { ToolDeps } from "../native-host/src/tools.ts";
-import { isRecord } from "../native-host/src/types.ts";
+import { expectArray, expectRecord } from "./helpers/common.ts";
+import { auditText, createMacroHarness, requestCommands } from "./helpers/macro.ts";
 
 const MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 const tempDir = (name: string): string => mkdtempSync(join(tmpdir(), `rinka-c9-${name}-`));
-const pathFor = (home: string): string => join(home, ".config", "rinka", "macros.json");
 const bytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), "utf8");
-
-const expectRecord = (value: unknown, what: string): Record<string, unknown> => {
-  if (!isRecord(value)) throw new Error(`テスト内部エラー: ${what}がrecordでない`);
-  return value;
-};
-
-const expectArray = (value: unknown, what: string): unknown[] => {
-  if (!Array.isArray(value)) throw new Error(`テスト内部エラー: ${what}が配列でない`);
-  return value;
-};
-
-const testConfig = (path: string, auditPath: string, macroMaxResponseBytes: number | null = null): Config => ({
-  host: "127.0.0.1",
-  port: 0,
-  token: "x".repeat(40),
-  readMaxBytes: 65536,
-  screenshotMaxBytes: 4194304,
-  historyMaxRows: 20,
-  auditPath,
-  macrosPath: path,
-  macroAdmin: false,
-  writeTimeoutSec: 1800,
-  sudoFill: false,
-  sudoFillUrls: [],
-  fillMaxBytes: 4096,
-  macroBudgetSec: 300,
-  sliceChars: 100000,
-  macroMaxResponseBytes,
-});
 
 const createHarness = (
   home: string,
   mode: "read" | "write",
   macroMaxResponseBytes: number | null = null,
   nowValues: number[] = [0],
-) => {
-  const path = pathFor(home);
-  const auditPath = join(home, "audit.jsonl");
-  const requests: Record<string, unknown>[] = [];
-  let backend: AddonBackend | null = null;
-  backend = createAddonBackend((outgoing) => {
-    requests.push(outgoing);
-    const id = outgoing.id;
-    const cmd = outgoing.cmd;
-    const args = isRecord(outgoing.args) ? outgoing.args : {};
-    if (typeof id !== "number" || typeof cmd !== "string" || backend === null) {
-      throw new Error("C9 test backend: invalid outgoing request");
-    }
-    const tab = { tabId: 99, url: "https://example.invalid/", title: "界".repeat(200), active: true };
-    let result: Record<string, unknown>;
-    if (cmd === "tabs/list") {
-      result = { tabs: [tab] };
-    } else if (cmd === "tabs/open") {
-      result = { tab: { ...tab, url: typeof args.url === "string" ? args.url : tab.url } };
-    } else if (cmd === "tabs/read") {
-      result = { tab, text: "界".repeat(120) };
-    } else if (cmd === "page/fill") {
-      const fields = Array.isArray(args.fields) ? args.fields : [];
-      result = {
-        tab,
-        tabAfter: tab,
-        navigation: "unknown",
-        fields: fields.map((field) => {
-          if (!isRecord(field) || typeof field.selector !== "string" || typeof field.value !== "string") {
-            throw new Error("C9 test backend: invalid fill field");
-          }
-          return { selector: field.selector, valueLength: field.value.length };
-        }),
-      };
-    } else if (cmd === "tabs/close") {
-      result = { tab };
-    } else {
-      throw new Error(`C9 test backend: unexpected cmd ${cmd}`);
-    }
-    backend.onMessage({ t: "resp", id, ok: true, result });
-  });
-  if (backend === null) throw new Error("C9 test backend: initialization failed");
-  backend.onMessage({ t: "mode", v: mode });
-  backend.onMessage({
-    t: "capabilities",
-    dataCollection: ["personallyIdentifyingInfo", "authenticationInfo"],
-    storageAreas: ["local", "session", "cookie", "indexeddb"],
-  });
-  let nowIndex = 0;
-  const deps: ToolDeps = {
-    config: testConfig(path, auditPath, macroMaxResponseBytes),
-    audit: createAudit(auditPath, () => "2026-12-20T00:00:00.000Z"),
-    backend,
-    now: () => nowValues[Math.min(nowIndex++, nowValues.length - 1)],
-  };
-  return { deps, path, auditPath, requests };
-};
+) => createMacroHarness(home, {
+  label: "C9",
+  title: "界".repeat(200),
+  mode,
+  macroMaxResponseBytes,
+  nowValues,
+});
 
 const drySteps = () => Array.from({ length: 20 }, () => ({ call: "list_tabs", args: {} }));
 
@@ -121,9 +37,6 @@ const executableSteps = () => [
   { call: "page_fill", tab: "t1", args: { fields: [{ selector: "#q", value: "c9-raw-fill-secret" }] } },
   { call: "close_tab", tab: "t1", args: {} },
 ];
-
-const auditText = (path: string): string => existsSync(path) ? readFileSync(path, "utf8") : "";
-const requestCommands = (requests: Record<string, unknown>[]): unknown[] => requests.map((request) => request.cmd);
 
 const assertTruncated = (value: unknown, cap: number): Record<string, unknown> => {
   const result = expectRecord(value, "truncated run_macro result");

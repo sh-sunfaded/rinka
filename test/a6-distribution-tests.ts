@@ -5,23 +5,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { TOOLS, isWriteTool } from "../native-host/src/tools.ts";
+import { createDocReader, requireTerms } from "./helpers/docs.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-
-const read = (path: string): string => {
-  const absolute = join(ROOT, path);
-  return existsSync(absolute) ? readFileSync(absolute, "utf8") : "";
-};
-
-const requireTerms = (text: string, terms: readonly string[], what: string): void => {
-  for (const term of terms) {
-    assert.ok(text.includes(term), `${what}に「${term}」の説明がありません`);
-  }
-};
+const read = createDocReader(ROOT);
 
 test("A6: manifest・flake・MCP SERVER_INFOの版が0.5.0で一致する", () => {
   const manifest = JSON.parse(read("extension/manifest.json"));
@@ -45,7 +35,7 @@ test("A6: 27 toolsの内訳とREADMEの支持環境・migration・既知の限�
 
 test("A6: READMEと配布文書が0.5.0 candidateと未実施のrelease gateを区別する", () => {
   const readme = read("README.md");
-  requireTerms(readme, ["0.5.0", "48テスト", "配布48", "署名済み", "AMO"], "README.md");
+  requireTerms(readme, ["0.5.0", "50テスト", "配布50", "署名済み", "AMO"], "README.md");
   assert.ok(!readme.includes("A6未実施"), "READMEに古いA6未実施の状態を残さない");
   const migrationJa = read("docs/MIGRATION-0.4-to-0.5.ja.md");
   const migrationEn = read("docs/MIGRATION-0.4-to-0.5.en.md");

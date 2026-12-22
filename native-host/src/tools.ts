@@ -90,6 +90,9 @@ const MACRO_WRITE_NOTE =
   UNTRUSTED_NOTE;
 const MACRO_ADMIN_GUIDE =
   "macro_add/macro_deleteにはWRITE状態に加えてlocal administration guardが必要です。localでRINKA_MACRO_ADMIN=1を設定してhostを起動し直してください";
+const tabIdProperty = () => ({ type: "integer", description: "list_tabs で得た tabId" });
+const tabSelectorRequired = () => ["tabId", "selector"];
+
 const PAGE_INPUT_PROPERTIES = {
   offset: { type: "integer", minimum: 0, description: "読み始め位置（Unicode code point・0以上）" },
   limit: { type: "integer", minimum: 1, description: "1 pageの最大code point数（既定RINKA_SLICE_CHARS・それ以下）" },
@@ -112,7 +115,7 @@ export const TOOLS: ToolDef[] = [
       PAGE_NOTE + UNTRUSTED_NOTE,
     inputSchema: {
       type: "object",
-      properties: { ...PAGE_INPUT_PROPERTIES, tabId: { type: "integer", description: "list_tabs で得た tabId" } },
+      properties: { ...PAGE_INPUT_PROPERTIES, tabId: tabIdProperty() },
       required: ["tabId"],
     },
   },
@@ -121,7 +124,7 @@ export const TOOLS: ToolDef[] = [
     description: "指定タブのPNGスクリーンショットをbase64で返します。" + UNTRUSTED_NOTE,
     inputSchema: {
       type: "object",
-      properties: { tabId: { type: "integer", description: "list_tabs で得た tabId" } },
+      properties: { tabId: tabIdProperty() },
       required: ["tabId"],
     },
   },
@@ -143,10 +146,10 @@ export const TOOLS: ToolDef[] = [
     inputSchema: {
       type: "object",
       properties: {
-        tabId: { type: "integer", description: "list_tabs で得た tabId" },
+        tabId: tabIdProperty(),
         selector: { type: "string", description: "CSSセレクタ（1〜500字。select要素を含む範囲に一致させてください）" },
       },
-      required: ["tabId", "selector"],
+      required: tabSelectorRequired(),
     },
   },
   {
@@ -155,11 +158,11 @@ export const TOOLS: ToolDef[] = [
     inputSchema: {
       type: "object",
       properties: {
-        tabId: { type: "integer", description: "list_tabs で得た tabId" },
+        tabId: tabIdProperty(),
         selector: { type: "string", description: "CSSセレクタ（1〜500字）" },
         limit: { type: "integer", description: "列挙上限（既定20・1〜50。total欄に上限前の一致数が出ます）" },
       },
-      required: ["tabId", "selector"],
+      required: tabSelectorRequired(),
     },
   },
   {
@@ -168,11 +171,11 @@ export const TOOLS: ToolDef[] = [
     inputSchema: {
       type: "object",
       properties: {
-        tabId: { type: "integer", description: "list_tabs で得た tabId" },
+        tabId: tabIdProperty(),
         selector: { type: "string", description: "CSSセレクタ（1〜500字。「table」で全表）" },
         limit: { type: "integer", description: "列挙する表の上限（既定4・1〜8）" },
       },
-      required: ["tabId", "selector"],
+      required: tabSelectorRequired(),
     },
   },
   {
@@ -181,7 +184,7 @@ export const TOOLS: ToolDef[] = [
     inputSchema: {
       type: "object",
       properties: {
-        tabId: { type: "integer", description: "list_tabs で得た tabId" },
+        tabId: tabIdProperty(),
         urlContains: { type: "string", description: "URLに含まれるべき文言（1〜2000字）" },
         textContains: { type: "string", description: "本文に含まれるべき文言（1〜2000字）" },
         timeoutSec: { type: "integer", description: "待ち上限秒（既定5・1〜10）" },
@@ -235,7 +238,7 @@ export const TOOLS: ToolDef[] = [
       type: "object",
       properties: {
         ...PAGE_INPUT_PROPERTIES,
-        tabId: { type: "integer", description: "list_tabs で得た tabId" },
+        tabId: tabIdProperty(),
         url: { type: "string", description: "対象タブと同一originの絶対http(s) URL（2048字上限・userinfo不可）" },
         method: { type: "string", enum: ["GET", "HEAD"], description: "HTTPメソッド（既定GET）" },
       },
@@ -253,7 +256,7 @@ export const TOOLS: ToolDef[] = [
       type: "object",
       properties: {
         ...PAGE_INPUT_PROPERTIES,
-        tabId: { type: "integer", description: "list_tabs で得た tabId" },
+        tabId: tabIdProperty(),
         key: { type: "string", description: "読み取るキー名（1〜200字。cookieはASCII token）" },
         area: { type: "string", enum: ["local", "session", "cookie", "indexeddb"], description: "読み取りarea（既定local）" },
         database: { type: "string", description: "indexeddb専用。database名（1〜200字・必須）" },
@@ -303,7 +306,7 @@ export const TOOLS: ToolDef[] = [
     description: "指定タブを閉じます。WRITE区間でrinkaが開いたタブか、WRITE開始時にアクティブだったタブのみ閉じられます。" + WRITE_NOTE,
     inputSchema: {
       type: "object",
-      properties: { tabId: { type: "integer", description: "list_tabs で得た tabId" } },
+      properties: { tabId: tabIdProperty() },
       required: ["tabId"],
     },
   },
@@ -312,7 +315,7 @@ export const TOOLS: ToolDef[] = [
     description: "指定タブを前面に出します（全タブ可。書込み対象集合は広がりません）。" + WRITE_NOTE,
     inputSchema: {
       type: "object",
-      properties: { tabId: { type: "integer", description: "list_tabs で得た tabId" } },
+      properties: { tabId: tabIdProperty() },
       required: ["tabId"],
     },
   },
@@ -324,7 +327,7 @@ export const TOOLS: ToolDef[] = [
     inputSchema: {
       type: "object",
       properties: {
-        tabId: { type: "integer", description: "list_tabs で得た tabId" },
+        tabId: tabIdProperty(),
         url: { type: "string", description: "遷移先URL（http:// または https://）" },
       },
       required: ["tabId", "url"],
@@ -336,7 +339,7 @@ export const TOOLS: ToolDef[] = [
     inputSchema: {
       type: "object",
       properties: {
-        tabId: { type: "integer", description: "list_tabs で得た tabId" },
+        tabId: tabIdProperty(),
         bypassCache: { type: "boolean", description: "キャッシュを無視するか（既定false）" },
       },
       required: ["tabId"],
@@ -347,7 +350,7 @@ export const TOOLS: ToolDef[] = [
     description: "指定タブの履歴を1つ戻ります。戻り先は事前検証できません。" + OPERATION_WRITE_NOTE,
     inputSchema: {
       type: "object",
-      properties: { tabId: { type: "integer", description: "list_tabs で得た tabId" } },
+      properties: { tabId: tabIdProperty() },
       required: ["tabId"],
     },
   },
@@ -356,7 +359,7 @@ export const TOOLS: ToolDef[] = [
     description: "指定タブの履歴を1つ進みます。進み先は事前検証できません。" + OPERATION_WRITE_NOTE,
     inputSchema: {
       type: "object",
-      properties: { tabId: { type: "integer", description: "list_tabs で得た tabId" } },
+      properties: { tabId: tabIdProperty() },
       required: ["tabId"],
     },
   },
@@ -371,7 +374,7 @@ export const TOOLS: ToolDef[] = [
     inputSchema: {
       type: "object",
       properties: {
-        tabId: { type: "integer", description: "list_tabs で得た tabId" },
+        tabId: tabIdProperty(),
         selector: { type: "string", description: "CSSセレクタ（x/yと排他）" },
         x: { type: "integer", description: "ビューポートX座標(px)（selectorと排他）" },
         y: { type: "integer", description: "ビューポートY座標(px)（selectorと排他）" },
@@ -389,7 +392,7 @@ export const TOOLS: ToolDef[] = [
     inputSchema: {
       type: "object",
       properties: {
-        tabId: { type: "integer", description: "list_tabs で得た tabId" },
+        tabId: tabIdProperty(),
         fields: {
           type: "array",
           description: "入力欄の配列（1〜20件）",
@@ -412,7 +415,7 @@ export const TOOLS: ToolDef[] = [
     inputSchema: {
       type: "object",
       properties: {
-        tabId: { type: "integer", description: "list_tabs で得た tabId" },
+        tabId: tabIdProperty(),
         direction: { type: "string", enum: ["up", "down"], description: "スクロール方向" },
         amount: { type: "integer", description: "スクロール量px（既定600・上限10000）" },
       },
@@ -429,7 +432,7 @@ export const TOOLS: ToolDef[] = [
     inputSchema: {
       type: "object",
       properties: {
-        tabId: { type: "integer", description: "list_tabs で得た tabId" },
+        tabId: tabIdProperty(),
         key: { type: "string", enum: [...PAGE_KEYS], description: "合成する固定語彙のkey" },
         times: { type: "integer", minimum: 1, maximum: 20, description: "keydown/keyupの回数（既定1）" },
       },

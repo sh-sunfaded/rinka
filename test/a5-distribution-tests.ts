@@ -4,6 +4,7 @@
  */
 
 import { test } from "node:test";
+import { compareText } from "./helpers/common.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -18,7 +19,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { buildXpi, readCentralDirectory } from "../tools/build-xpi.ts";
@@ -28,7 +29,7 @@ const VERSION = JSON.parse(readFileSync(join(ROOT, "extension", "manifest.json")
 const XPI_NAME = `rinka-${VERSION}.xpi`;
 const NATIVE_NAME = `rinka-native-${VERSION}.tar.gz`;
 const SOURCE_NAME = `rinka-${VERSION}-source.zip`;
-const OUTPUT_NAMES = [NATIVE_NAME, SOURCE_NAME, XPI_NAME, "SHA256SUMS"].sort();
+const OUTPUT_NAMES = [NATIVE_NAME, SOURCE_NAME, XPI_NAME, "SHA256SUMS"].sort(compareText);
 
 const loadBuilder = () => import("../tools/build-distribution.ts");
 
@@ -83,13 +84,18 @@ type TarEntry = {
   data: Buffer;
 };
 
+const beforeNul = (text: string): string => {
+  const end = text.indexOf("\0");
+  return end < 0 ? text : text.slice(0, end);
+};
+
 const octal = (header: Buffer, start: number, length: number): number => {
-  const text = header.subarray(start, start + length).toString("ascii").replace(/\0.*$/s, "").trim();
+  const text = beforeNul(header.subarray(start, start + length).toString("ascii")).trim();
   return text === "" ? 0 : Number.parseInt(text, 8);
 };
 
 const field = (header: Buffer, start: number, length: number): string =>
-  header.subarray(start, start + length).toString("utf8").replace(/\0.*$/s, "");
+  beforeNul(header.subarray(start, start + length).toString("utf8"));
 
 const parseTarGz = (path: string): TarEntry[] => {
   const tar = gunzipSync(readFileSync(path));
@@ -143,13 +149,13 @@ test("A5: 二度buildがbyte一致し、SHA256SUMSが3成果物だけを覆う",
   const resultB = builder.buildDistribution(ROOT, outB);
   assert.equal(resultA.version, VERSION);
   assert.equal(resultB.version, VERSION);
-  assert.deepEqual(readdirSync(outA).sort(), OUTPUT_NAMES);
-  assert.deepEqual(readdirSync(outB).sort(), OUTPUT_NAMES);
+  assert.deepEqual(readdirSync(outA).sort(compareText), OUTPUT_NAMES);
+  assert.deepEqual(readdirSync(outB).sort(compareText), OUTPUT_NAMES);
   for (const name of OUTPUT_NAMES) {
     assert.ok(readFileSync(join(outA, name)).equals(readFileSync(join(outB, name))), `${name}が非決定論的です`);
   }
   const checksums = sums(outA);
-  assert.deepEqual([...checksums.keys()].sort(), [NATIVE_NAME, SOURCE_NAME, XPI_NAME].sort());
+  assert.deepEqual([...checksums.keys()].sort(compareText), [NATIVE_NAME, SOURCE_NAME, XPI_NAME].sort(compareText));
   for (const [name, digest] of checksums) {
     assert.equal(digest, sha256(readFileSync(join(outA, name))), `${name}のSHA-256が不一致です`);
   }
@@ -257,13 +263,50 @@ test("A5: source/output symlinkと既存署名をfail-closedで扱う", async ()
   assert.equal(readFileSync(signature, "utf8"), "EXISTING-SIGNATURE\n", "既存署名を削除または変更しました");
 });
 
+test("A5: source rootのsymlink祖先を拒否する", async () => {
+  const builder = await loadBuilder();
+  const root = copyRoot();
+  const aliasParent = mkdtempSync(join(tmpdir(), "rinka-a5-source-ancestor-"));
+  symlinkSync(dirname(root), join(aliasParent, "source-parent"), "dir");
+  const aliasedRoot = join(aliasParent, "source-parent", basename(root));
+  assert.throws(
+    () => builder.buildDistribution(aliasedRoot, join(aliasParent, "out")),
+    /symlink/i,
+  );
+});
+
+test("A5: custom outputへ至るsymlink祖先と再帰取り込みを拒否する", async () => {
+  const builder = await loadBuilder();
+  const root = copyRoot();
+  const actualOutput = join(root, "custom-output");
+  mkdirSync(actualOutput);
+  writeFileSync(join(actualOutput, "old.txt"), "OLD-OUTPUT\n");
+  const aliasParent = mkdtempSync(join(tmpdir(), "rinka-a5-output-ancestor-"));
+  symlinkSync(root, join(aliasParent, "root-alias"), "dir");
+  const aliasedOutput = join(aliasParent, "root-alias", "custom-output");
+  assert.throws(() => builder.buildDistribution(root, aliasedOutput), /symlink/i);
+  assert.equal(readFileSync(join(actualOutput, "old.txt"), "utf8"), "OLD-OUTPUT\n");
+
+  const directRoot = copyRoot();
+  const directOutput = join(directRoot, "custom-output");
+  mkdirSync(directOutput);
+  writeFileSync(join(directOutput, "old.txt"), "OLD-OUTPUT\n");
+  builder.buildDistribution(directRoot, directOutput);
+  const first = OUTPUT_NAMES.map((name) => sha256(readFileSync(join(directOutput, name))));
+  builder.buildDistribution(directRoot, directOutput);
+  const second = OUTPUT_NAMES.map((name) => sha256(readFileSync(join(directOutput, name))));
+  assert.deepEqual(second, first, "custom output directory was read back into the source");
+  const sourceNames = readCentralDirectory(readFileSync(join(directOutput, SOURCE_NAME))).map((record) => record.name);
+  assert.ok(sourceNames.every((name) => !name.endsWith("/old.txt") && !name.includes("/custom-output/")));
+});
+
 test("A5: native tarはpayload・sort・mode・uid/gid・mtimeを固定する", async () => {
   const builder = await loadBuilder();
   const outDir = mkdtempSync(join(tmpdir(), "rinka-a5-native-"));
   builder.buildDistribution(ROOT, outDir);
   const entries = parseTarGz(join(outDir, NATIVE_NAME));
   const names = entries.map((entry) => entry.name);
-  assert.deepEqual(names, [...names].sort());
+  assert.deepEqual(names, [...names].sort(compareText));
   const prefix = `rinka-native-${VERSION}/`;
   for (const entry of entries) {
     assert.ok(entry.name.startsWith(prefix), `native tarのrootが不正です: ${entry.name}`);
@@ -290,7 +333,7 @@ test("A5: reviewable source・test runner・手動Minisign gateを文書とarchi
   builder.buildDistribution(ROOT, outDir);
   const source = readFileSync(join(outDir, SOURCE_NAME));
   const names = readCentralDirectory(source).map((record) => record.name);
-  assert.deepEqual(names, [...names].sort());
+  assert.deepEqual(names, [...names].sort(compareText));
   const prefix = `rinka-${VERSION}-source/`;
   for (const required of [
     "extension/manifest.json",
@@ -319,7 +362,7 @@ test("A5: reviewable source・test runner・手動Minisign gateを文書とarchi
     "SHA256SUMS",
     "SHA256SUMS.minisig",
     "Minisign",
-    "48テスト",
+    "50テスト",
     "鍵生成",
   ], "README.md");
 });
