@@ -118,12 +118,25 @@ const colorAttr = (attrs: Attributes): Rgb => {
   };
 };
 
+const markupTokens = (svg: string): string[] => {
+  const tokens: string[] = [];
+  let cursor = 0;
+  while (cursor < svg.length) {
+    const start = svg.indexOf("<", cursor);
+    if (start < 0) break;
+    const end = svg.indexOf(">", start + 1);
+    if (end < 0) throw new Error("rinka screenshots: unterminated tag");
+    tokens.push(svg.slice(start, end + 1));
+    cursor = end + 1;
+  }
+  return tokens;
+};
+
 const parseSvg = (svg: string): Shape[] => {
   if (svg.includes("<!--") || svg.includes("<?") || svg.includes("<!")) {
     throw new Error("rinka screenshots: declarations and comments are refused");
   }
-  for (const match of svg.matchAll(/<[^>]*>/g)) {
-    const token = match[0];
+  for (const token of markupTokens(svg)) {
     let cursor = 1;
     while (/\s/.test(token[cursor] ?? "")) cursor += 1;
     if (token[cursor] === "/") cursor += 1;

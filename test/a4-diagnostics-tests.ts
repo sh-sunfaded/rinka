@@ -283,7 +283,7 @@ test("A4: diagnose --tailscaleだけがstatusとts.net証明書を検査する",
   }
 });
 
-test("A4: URL/引数とREADME・field-test・tools.tsの汎用診断契約を固定する", async () => {
+test("A4: URL/引数とREADME・field-test・tool-definitions.tsの汎用診断契約を固定する", async () => {
   const path = cleanPath();
   const env = environment(path, 1);
   const userinfo = await run(["check", "https://user:pass@127.0.0.1:1/mcp"], env);
@@ -311,7 +311,7 @@ test("A4: URL/引数とREADME・field-test・tools.tsの汎用診断契約を固
   requireTerms(readFileSync(join(ROOT, "tools/field-test.sh"), "utf8"), [
     "rinka-host.sh check", "rinka-host.sh diagnose", "diagnose --tailscale", "汎用",
   ]);
-  requireTerms(readFileSync(join(ROOT, "native-host/src/tools.ts"), "utf8"), [
+  requireTerms(readFileSync(join(ROOT, "native-host/src/tool-definitions.ts"), "utf8"), [
     "汎用HTTPS", "diagnose --tailscale",
   ]);
 });

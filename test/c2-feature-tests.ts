@@ -90,7 +90,7 @@ const loadBackground = () => {
       },
     },
   };
-  for (const name of ["guards.js", "errors.js", "capabilities.js", "background.js"]) {
+  for (const name of ["guards.js", "errors.js", "capabilities.js", "page-functions.js", "background.js"]) {
     evaluateExtensionFile(ROOT, name, context);
   }
   return {

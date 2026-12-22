@@ -35,7 +35,7 @@ test("A6: 27 toolsの内訳とREADMEの支持環境・migration・既知の限�
 
 test("A6: READMEと配布文書が0.5.0 candidateと未実施のrelease gateを区別する", () => {
   const readme = read("README.md");
-  requireTerms(readme, ["0.5.0", "50テスト", "配布50", "署名済み", "AMO"], "README.md");
+  requireTerms(readme, ["0.5.0", "55テスト", "配布55", "署名済み", "AMO"], "README.md");
   assert.ok(!readme.includes("A6未実施"), "READMEに古いA6未実施の状態を残さない");
   const migrationJa = read("docs/MIGRATION-0.4-to-0.5.ja.md");
   const migrationEn = read("docs/MIGRATION-0.4-to-0.5.en.md");

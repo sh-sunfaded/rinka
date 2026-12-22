@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# rinka tools/ts-style-check.sh — 構文規約をgrepで機械検査する（exit 0=規約どおり）。
+# rinka tools/ts-style-check.sh : 構文規約をgrepで機械検査する（exit 0=規約どおり）。
 #
 # 規約（tech-profile より）:
 #   - const アロー関数と type 中心（function宣言・interfaceで書かない）
 #   - any / as断言 / 非null断言 / 空 catch / Date.now 禁止
 #   - 決定性: 時刻の直参照は index.ts の時計注入点だけ許可
-# 対象: native-host/src test/run-tests.ts tools/build-xpi.ts
+# 対象: native-host/src test tools/build-xpi.ts
 # 注意: 非null断言(!)は文法的に誤検出が多いためgrep対象外（レビューで見る）。
 #   コメント行（// か * 始まり）は除外する。
 set -u

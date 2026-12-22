@@ -1,5 +1,5 @@
 /**
- * rinka native-host — Firefox (Native Messaging) が spawn する host の入口。
+ * rinka native-host : Firefox (Native Messaging) が spawn する host の入口。
  *
  * 起動の流れ:
  *   1. validateEnvironment（token 0600 検査・未知env拒否）

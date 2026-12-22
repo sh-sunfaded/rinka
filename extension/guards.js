@@ -1,5 +1,5 @@
 /**
- * rinka — guards.js（拡張側ガードの純関数集）。manifest の background.scripts で
+ * rinka : guards.js（拡張側ガードの純関数集）。manifest の background.scripts で
  * background.js より先に読み込まれ、globalThis.rinkaGuards へ一括公開する。
  *
  * ここに入るのは外部状態に触らない純関数だけ（決定論があるのでNode側で直接検査できる:
@@ -52,7 +52,7 @@ function requireHttpUrl(raw) {
 function requireHttpTab(tab) {
   const u = tab.url ?? "";
   if (u === "about:blank" || u === "") {
-    // 実機 2026-11-22: open_tab 直後は遷移コミット前なのでここに入る。固定拒否は不変だが案内を分ける
+    // 実ブラウザ 2026-11-22: open_tab 直後は遷移コミット前なのでここに入る。固定拒否は不変だが案内を分ける
     throw new Error(
       "このタブはまだページの読込が完了していません（about:blank）。画面が表示されてから書き込んでください。" +
         "ずっとabout:blankのままなら外部サイトへの到達性（ネットワーク・DNS・プロキシ）の確認を。書込み先はhttp/httpsのタブのみです"

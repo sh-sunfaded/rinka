@@ -314,7 +314,7 @@ const loadBackground = (afterStatus: string, afterUrl: string, failAfter: boolea
       scripting: { executeScript: async () => { throw new Error("runInPage must be stubbed"); } },
     },
   };
-  for (const name of ["guards.js", "errors.js", "capabilities.js", "background.js"]) {
+  for (const name of ["guards.js", "errors.js", "capabilities.js", "page-functions.js", "background.js"]) {
     evaluateExtensionFile(ROOT, name, context);
   }
   evaluateTestSource(`
