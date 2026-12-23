@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -57,4 +57,120 @@ test("release gate: 各source fileを40,000バイト以下に保つ", () => {
     .filter((entry) => entry.size > SIZE_LIMIT)
     .map((entry) => `${relative(ROOT, entry.path)}: ${entry.size}`);
   assert.deepEqual(findings, []);
+});
+
+const WORKFLOW = join(ROOT, ".github", "workflows", "ci.yml");
+const CHECKOUT_SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1";
+const SETUP_NODE_SHA = "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce";
+const INSTALL_NIX_SHA = "f0447bf06aa65bf41cbcb8dc59be1676534b620c";
+
+const readWorkflow = (): string =>
+  existsSync(WORKFLOW) ? readFileSync(WORKFLOW, "utf8") : "";
+
+const requireTerms = (text: string, terms: readonly string[], what: string): void => {
+  for (const term of terms) {
+    assert.ok(text.includes(term), `${what}に「${term}」がありません`);
+  }
+};
+
+const workflowJob = (text: string, name: string): string => {
+  const marker = `  ${name}:\n`;
+  const start = text.indexOf(marker);
+  if (start < 0) return "";
+  const rest = text.slice(start + marker.length);
+  const next = rest.search(/^  [A-Za-z0-9_-]+:\n/m);
+  return next < 0 ? rest : rest.slice(0, next);
+};
+
+test("CI workflow: common triggers and least privilege", () => {
+  const text = readWorkflow();
+  assert.ok(text.length > 0, ".github/workflows/ci.ymlがありません");
+  assert.match(text, /  pull_request:\n    branches: \[main\]\n    types: \[opened, synchronize, reopened\]\n/);
+  assert.match(text, /  push:\n    branches: \[main\]\n/);
+  requireTerms(text, [
+    "on:\n",
+    "  workflow_dispatch:\n",
+    "permissions:\n  contents: read\n",
+    "concurrency:\n",
+    "  group: ${{ github.workflow }}-${{ github.ref }}\n",
+    "  cancel-in-progress: true\n",
+  ], "CI workflow共通設定");
+});
+
+test("CI workflow: test job runs existing suites", () => {
+  const job = workflowJob(readWorkflow(), "test");
+  assert.ok(job.length > 0, "test jobがありません");
+  requireTerms(job, [
+    "    runs-on: ubuntu-latest\n",
+    "    timeout-minutes: 30\n",
+    `      - uses: actions/checkout@${CHECKOUT_SHA}\n`,
+    "          fetch-depth: 0\n",
+    `      - uses: actions/setup-node@${SETUP_NODE_SHA}\n`,
+    "          node-version: 22\n",
+    "      - run: bash tools/test.sh\n",
+  ], "test job");
+  assert.ok(!job.includes("cache:"), "test jobに依存cacheを追加しないでください");
+});
+
+test("CI workflow: no dangerous triggers or masked exit codes", () => {
+  const text = readWorkflow();
+  assert.ok(text.length > 0, ".github/workflows/ci.ymlがありません");
+  for (const pattern of ["pull_request_target:", "workflow_run:", "secrets", "continue-on-error:", "|| true"]) {
+    assert.ok(!text.includes(pattern), `CI workflowに禁止pattern「${pattern}」があります`);
+  }
+});
+
+test("CI workflow: distribution job checks determinism and AMO validation", () => {
+  const job = workflowJob(readWorkflow(), "distribution-and-amo");
+  assert.ok(job.length > 0, "distribution-and-amo jobがありません");
+  requireTerms(job, [
+    "    needs: test\n",
+    "    runs-on: ubuntu-latest\n",
+    "    timeout-minutes: 30\n",
+    `      - uses: actions/checkout@${CHECKOUT_SHA}\n`,
+    "          fetch-depth: 0\n",
+    `      - uses: actions/setup-node@${SETUP_NODE_SHA}\n`,
+    "          node-version: 22\n",
+    "          first=\"$(mktemp -d \"$RUNNER_TEMP/rinka-first.XXXXXX\")\"\n",
+    "          mv dist \"$first/dist\"\n",
+    "          diff -r \"$first/dist\" dist\n",
+    "      - run: (cd dist && sha256sum -c SHA256SUMS)\n",
+    "          shopt -s nullglob\n",
+    "          xpi=(dist/rinka-*.xpi)\n",
+    "          test \"${#xpi[@]}\" -eq 1\n",
+    "          npm exec --yes --ignore-scripts --package=addons-linter@10.18.0 -- addons-linter \"${xpi[0]}\"\n",
+  ], "distribution-and-amo job");
+  const build = "node --experimental-strip-types --no-warnings tools/build-distribution.ts";
+  assert.equal(job.split(build).length - 1, 2, "distribution buildは2回である必要があります");
+  assert.ok(!job.includes("cache:"), "distribution jobに依存cacheを追加しないでください");
+  for (const pattern of ["upload-artifact", "SONAR_TOKEN", "web-ext sign"]) {
+    assert.ok(!job.includes(pattern), `distribution jobに禁止pattern「${pattern}」があります`);
+  }
+  assert.doesNotMatch(job, /dist\/rinka-[0-9]/, "XPIの版数をworkflowへ固定しないでください");
+});
+
+test("CI workflow: nix job checks build and launcher smoke", () => {
+  const job = workflowJob(readWorkflow(), "nix");
+  assert.ok(job.length > 0, "nix jobがありません");
+  requireTerms(job, [
+    "    needs: test\n",
+    "    runs-on: ubuntu-latest\n",
+    "    timeout-minutes: 30\n",
+    `      - uses: actions/checkout@${CHECKOUT_SHA}\n`,
+    "          fetch-depth: 0\n",
+    `      - uses: cachix/install-nix-action@${INSTALL_NIX_SHA}\n`,
+    "          nix build .#rinka\n",
+    "          git diff --exit-code -- flake.nix flake.lock\n",
+    "          home=\"$(mktemp -d \"$RUNNER_TEMP/rinka-home.XXXXXX\")\"\n",
+    "          if output=\"$(env -u RINKA_NODE HOME=\"$home\" ./result/bin/rinka-host macro list)\"; then\n",
+    "            status=0\n",
+    "          else\n",
+    "            status=$?\n",
+    "          fi\n",
+    "          test \"$status\" -eq 0\n",
+    "          test \"$output\" = \"[]\"\n",
+  ], "nix job");
+  for (const pattern of ["install_url", "install-url", "extra_conf", "cache:"]) {
+    assert.ok(!job.includes(pattern), `nix jobに禁止pattern「${pattern}」があります`);
+  }
 });
