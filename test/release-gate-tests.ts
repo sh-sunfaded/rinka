@@ -29,7 +29,7 @@ const walk = (dir: string): string[] => {
 
 const sourceFiles = (): string[] => walk(ROOT)
   .filter((path) => !BINARY_SUFFIXES.some((suffix) => path.endsWith(suffix)))
-  .sort();
+  .sort((a, b) => a.localeCompare(b));
 
 test("release gate: 公開textに禁止文言とem dashを残さない", () => {
   const findings: string[] = [];
