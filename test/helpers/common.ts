@@ -107,11 +107,22 @@ export const parseOutgoingRequest = (outgoing: Record<string, unknown>, label: s
 
 const currentUid = (): number => typeof process.getuid === "function" ? process.getuid() : 0;
 
+export const testPathPolicy = (path: string, uid: number): { owned: boolean; writeMask: number; replaceable: boolean } => {
+  // auto-allocate-uidsではsandbox内のNix storeがnobody所有になる。canonical store pathだけで、
+  // ownerを含む全write bitを拒否する。store外の所有者検査とgroup/other-write検査は変えない。
+  const nixStore = path.startsWith("/nix/store/");
+  return {
+    owned: uid === 0 || uid === currentUid() || nixStore,
+    writeMask: nixStore ? 0o222 : 0o022,
+    replaceable: !nixStore,
+  };
+};
+
 const checkedExecutable = (path: string): string => {
   const resolved = realpathSync(path);
   const stat = statSync(resolved);
-  const owned = stat.uid === 0 || stat.uid === currentUid();
-  if (!stat.isFile() || !owned || (stat.mode & 0o022) !== 0 || (stat.mode & 0o111) === 0) {
+  const policy = testPathPolicy(resolved, stat.uid);
+  if (!stat.isFile() || !policy.owned || (stat.mode & policy.writeMask) !== 0 || (stat.mode & 0o111) === 0) {
     throw new Error(`test executableは固定所有者・非group/other-write・実行可能である必要があります: ${path}`);
   }
   return resolved;
@@ -137,12 +148,12 @@ export const fixedBash = (): string => findExecutable("bash");
 const inspectTestDirectory = (path: string): { resolved: string; safe: boolean; replaceable: boolean } => {
   const resolved = realpathSync(path);
   const stat = statSync(resolved);
-  const owned = stat.uid === 0 || stat.uid === currentUid();
+  const policy = testPathPolicy(resolved, stat.uid);
   const directory = stat.isDirectory();
   return {
     resolved,
-    safe: directory && owned && (stat.mode & 0o022) === 0,
-    replaceable: directory && owned && (stat.mode & 0o022) !== 0,
+    safe: directory && policy.owned && (stat.mode & policy.writeMask) === 0,
+    replaceable: directory && policy.owned && policy.replaceable && (stat.mode & 0o022) !== 0,
   };
 };
 
