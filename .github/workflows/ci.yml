@@ -31,9 +31,12 @@ jobs:
         run: |
           node_path="$(command -v node)"
           node_bin="$(dirname "$node_path")"
+          safe_path="$node_bin:/usr/bin"
           stat -c '%u %g %a %F %n' "$node_path" "$node_bin"
+          stat -c '%u %g %a %F %n' /usr/bin
           chmod go-w "$node_path" "$node_bin"
           stat -c '%u %g %a %F %n' "$node_path" "$node_bin"
+          printf 'PATH=%s\n' "$safe_path" >> "$GITHUB_ENV"
       - run: bash tools/test.sh
 
   distribution-and-amo:

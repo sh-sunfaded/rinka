@@ -116,7 +116,7 @@ test("CI workflow: test job runs existing suites", () => {
   assert.ok(!job.includes("cache:"), "test jobに依存cacheを追加しないでください");
 });
 
-test("CI workflow: test job normalizes setup-node write bits before suites", () => {
+test("CI workflow: test job normalizes Node permissions and uses a fixed safe PATH", () => {
   const job = workflowJob(readWorkflow(), "test");
   const normalize = "      - name: Normalize setup-node permissions for strict test PATH checks\n";
   const suites = "      - run: bash tools/test.sh\n";
@@ -130,9 +130,12 @@ test("CI workflow: test job normalizes setup-node write bits before suites", () 
     "        run: |\n",
     "          node_path=\"$(command -v node)\"\n",
     "          node_bin=\"$(dirname \"$node_path\")\"\n",
+    "          safe_path=\"$node_bin:/usr/bin\"\n",
     "          stat -c '%u %g %a %F %n' \"$node_path\" \"$node_bin\"\n",
+    "          stat -c '%u %g %a %F %n' /usr/bin\n",
     "          chmod go-w \"$node_path\" \"$node_bin\"\n",
-  ], "setup-node権限正規化");
+    "          printf 'PATH=%s\\n' \"$safe_path\" >> \"$GITHUB_ENV\"\n",
+  ], "setup-node権限正規化と固定PATH");
 });
 
 test("CI workflow: no dangerous triggers or masked exit codes", () => {
