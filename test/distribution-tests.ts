@@ -531,7 +531,7 @@ test("A3: flakeとlockが入力・package出力・devShellを固定する", () =
   assert.deepEqual(root.inputs, { "flake-utils": "flake-utils", nixpkgs: "nixpkgs" });
   const expectedLocks: ReadonlyArray<readonly [string, string, string]> = [
     ["nixpkgs", "a349d4b3ce421fa2a68b233bf13609665ebf0884", "sha256-CiN1yJeCXmymj87irCF6TEvUCqZU7dRwN0C91bQ5t/Y="],
-    ["flake-utils", "cd489559845d81f673a12885576016c65cbe9363", "sha256-o7ey9gEilsxaifqJWnBDlYSKbNWYQYtKwDyZeZU2kaU="],
+    ["flake-utils", "cd489559845d81f673a12885576016c65cbe9363", "sha256-o7ey9gEilsxaifqJWnBDlYSKbNWYQYtKwDyXeZU2kaU="],
     ["systems", "d36eeed142f88b5a636f2e3856a53c61654cf29b", "sha256-uuanbkFk8a313Zfrxdcz8Us/yQtaxNnKJtX8v0ZPpd8="],
   ];
   for (const [name, rev, narHash] of expectedLocks) {
