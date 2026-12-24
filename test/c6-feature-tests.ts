@@ -1,7 +1,7 @@
 /** C6 named macro: local plaintext storage, CLI, mask, limits and fail-closed file handling. */
 
 import { test } from "node:test";
-import { compareText, fixedBash, fixedTestEnvironment } from "./helpers/common.ts";
+import { compareText, fixedBash, fixedPath, fixedTestEnvironment } from "./helpers/common.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -10,13 +10,14 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   readdirSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { validateEnvironment } from "../native-host/src/config.ts";
@@ -176,6 +177,32 @@ test("C6 module: 同時addはlockと原子的置き換えでlost updateと一時
 });
 
 test("C6 CLI: macro add/list/show/deleteと--revealを一時HOMEで往復する", () => {
+  const pathRoot = tempDir("hosted-node");
+  const hostedBin = join(pathRoot, "hosted-bin");
+  const systemBin = join(pathRoot, "system-bin");
+  const otherUnsafeBin = join(pathRoot, "other-unsafe-bin");
+  mkdirSync(hostedBin);
+  mkdirSync(systemBin);
+  mkdirSync(otherUnsafeBin);
+  const hostedNode = join(hostedBin, "node");
+  writeFileSync(hostedNode, "test node\n", { mode: 0o755 });
+  chmodSync(hostedNode, 0o755);
+  chmodSync(hostedBin, 0o775);
+  chmodSync(otherUnsafeBin, 0o775);
+  const rewritten = fixedPath([hostedBin, systemBin].join(delimiter), hostedNode);
+  const rewrittenDirectories = rewritten.split(delimiter);
+  assert.ok(!rewrittenDirectories.includes(hostedBin), "group-writeのNode dirをPATHへ残さない");
+  assert.ok(rewrittenDirectories.includes(systemBin));
+  const safeNodeBin = rewrittenDirectories.find((directory) => existsSync(join(directory, "node")));
+  assert.ok(safeNodeBin, "現在のNodeへ張り直す安全なsymlink dirが必要です");
+  assert.equal(statSync(safeNodeBin).mode & 0o022, 0);
+  assert.equal(realpathSync(join(safeNodeBin, "node")), realpathSync(hostedNode));
+  assert.throws(
+    () => fixedPath([otherUnsafeBin, systemBin].join(delimiter), hostedNode),
+    /固定所有者・非group\/other-write/,
+    "Node以外のgroup-write dirは引き続き拒否する",
+  );
+
   const home = tempDir("cli");
   const path = pathFor(home);
   const added = runCli(home, ["add", "demo", "-"], JSON.stringify({ steps: secretSteps() }));

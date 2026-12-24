@@ -1,5 +1,6 @@
-import { realpathSync, statSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { mkdtempSync, realpathSync, statSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
 
 import { createAudit } from "../../native-host/src/audit.ts";
 import type { AddonBackend } from "../../native-host/src/backend.ts";
@@ -133,18 +134,43 @@ export const findExecutable = (name: string): string => {
 
 export const fixedBash = (): string => findExecutable("bash");
 
-export const safeTestPath = (path: string): string => {
+const inspectTestDirectory = (path: string): { resolved: string; safe: boolean; replaceable: boolean } => {
   const resolved = realpathSync(path);
   const stat = statSync(resolved);
   const owned = stat.uid === 0 || stat.uid === currentUid();
-  if (!stat.isDirectory() || !owned || (stat.mode & 0o022) !== 0) {
-    throw new Error(`test PATH directoryは固定所有者・非group/other-writeである必要があります: ${path}`);
-  }
-  return resolved;
+  const directory = stat.isDirectory();
+  return {
+    resolved,
+    safe: directory && owned && (stat.mode & 0o022) === 0,
+    replaceable: directory && owned && (stat.mode & 0o022) !== 0,
+  };
 };
 
-export const fixedPath = (path = process.env.PATH ?? ""): string => {
-  const directories = path.split(delimiter).filter((directory) => directory !== "").map(safeTestPath);
+const unsafeTestDirectory = (path: string): Error =>
+  new Error(`test PATH directoryは固定所有者・非group/other-writeである必要があります: ${path}`);
+
+export const safeTestPath = (path: string): string => {
+  const inspected = inspectTestDirectory(path);
+  if (!inspected.safe) throw unsafeTestDirectory(path);
+  return inspected.resolved;
+};
+
+const safeNodeDirectory = (nodePath: string): string => {
+  const directory = mkdtempSync(join(tmpdir(), "rinka-test-node-"));
+  symlinkSync(checkedExecutable(nodePath), join(directory, "node"));
+  return safeTestPath(directory);
+};
+
+export const fixedPath = (path = process.env.PATH ?? "", nodePath = process.execPath): string => {
+  const nodeDirectory = realpathSync(dirname(nodePath));
+  const directories = path.split(delimiter).filter((directory) => directory !== "").map((directory) => {
+    const inspected = inspectTestDirectory(directory);
+    if (inspected.resolved === nodeDirectory && inspected.replaceable) {
+      return safeNodeDirectory(nodePath);
+    }
+    if (!inspected.safe) throw unsafeTestDirectory(directory);
+    return inspected.resolved;
+  });
   if (directories.length === 0) throw new Error("test PATHが空です");
   return directories.join(delimiter);
 };

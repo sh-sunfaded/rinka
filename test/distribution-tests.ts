@@ -15,7 +15,7 @@ import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, inflateSync } from "node:zlib";
 import { createHash } from "node:crypto";
-import { findExecutable, fixedBash, fixedTestEnvironment, safeTestPath } from "./helpers/common.ts";
+import { findExecutable, fixedBash, fixedPath, fixedTestEnvironment, safeTestPath } from "./helpers/common.ts";
 import { buildExtensionXpi, readCentralDirectory } from "../tools/build-xpi.ts";
 import { createNativeReader } from "../native-host/src/native.ts";
 import "./a4-diagnostics-tests.ts";
@@ -568,7 +568,7 @@ test("A3: RINKA_NODEは絶対pathを優先し、PATHのnode無しと不正値を
   assert.equal(preferred.status, 0, `RINKA_NODEがPATHのnodeより優先されない: ${preferred.stdout}\n${preferred.stderr}`);
   assert.equal(preferred.stdout.trim(), "[]");
 
-  const realPath = safeTestPath(dirname(process.execPath)) + delimiter + cleanPath;
+  const realPath = fixedPath(dirname(process.execPath) + delimiter + cleanPath);
   const relative = run(realPath, "node");
   assert.notEqual(relative.status, 0, "相対pathのRINKA_NODEを拒否していません");
   requireTerms(relative.stderr, ["RINKA_NODE", "絶対path"], "相対pathのerror");
