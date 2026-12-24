@@ -1,5 +1,5 @@
 /**
- * rinka native-host/src/native.ts — Native Messaging のフレーミング。
+ * rinka native-host/src/native.ts : Native Messaging のフレーミング。
  *
  * Firefox仕様: stdout/stdin は「4byte リトルエンディアン uint32 長さ前置き + UTF-8 JSON」。
  * 1フレーム上限は32MB（screenshotも1メッセージで流す。これを超える相手は

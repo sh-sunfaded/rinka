@@ -27,6 +27,9 @@ import { crc32, deflateRawSync, gunzipSync } from "node:zlib";
 import {
   buildExtensionXpi,
   buildXpi,
+  canonicalCliOutputDirectory,
+  canonicalOutputDirectory,
+  readManifestVersion,
   validateArchivePath,
   verifyStored,
 } from "./build-xpi.ts";
@@ -122,15 +125,6 @@ const isExcludedSource = (path: string): boolean => {
   return false;
 };
 
-const readVersion = (rootDir: string): string => {
-  const manifest = JSON.parse(readFileSync(join(rootDir, "extension", "manifest.json"), "utf8"));
-  const version = typeof manifest.version === "string" ? manifest.version : "";
-  if (!/^[0-9A-Za-z][0-9A-Za-z._-]*$/.test(version) || version === "." || version === "..") {
-    throw new Error("rinka: manifest.version is not a safe single path component");
-  }
-  return version;
-};
-
 const canonicalExistingDirectory = (path: string, label: string): string => {
   const resolved = resolve(path);
   const canonical = realpathSync(resolved);
@@ -144,23 +138,6 @@ const canonicalExistingDirectory = (path: string, label: string): string => {
   return canonical;
 };
 
-const canonicalOutputDirectory = (path: string): string => {
-  const resolved = resolve(path);
-  const missing: string[] = [];
-  let ancestor = resolved;
-  while (true) {
-    const stat = lstatSync(ancestor, { throwIfNoEntry: false });
-    if (stat !== undefined) {
-      const canonical = canonicalExistingDirectory(ancestor, "output directory ancestor");
-      return join(canonical, ...missing);
-    }
-    const parent = dirname(ancestor);
-    if (parent === ancestor) throw new Error("rinka: output directory has no existing ancestor");
-    missing.unshift(basename(ancestor));
-    ancestor = parent;
-  }
-};
-
 const validateOutputDirectory = (rootDir: string, outDir: string): void => {
   const rootStat = lstatSync(rootDir);
   if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
@@ -169,7 +146,7 @@ const validateOutputDirectory = (rootDir: string, outDir: string): void => {
   if (isWithin(outDir, rootDir)) {
     throw new Error("rinka: output directory must not be the source root or its ancestor");
   }
-  const outStat = lstatSync(outDir, { throwIfNoEntry: false });
+  const outStat = lstatSync(outDir, { throwIfNoEntry: false }); // NOSONAR(tssecurity:S8707): CLI entry confines this canonical output directory to cwd.
   if (outStat === undefined) return;
   if (outStat.isSymbolicLink()) throw new Error("rinka: output directory symlink is refused");
   if (!outStat.isDirectory()) throw new Error("rinka: output path is not a directory");
@@ -299,11 +276,11 @@ export const buildDistribution = (rootDirectory: string, outputDirectory: string
   const rootDir = canonicalExistingDirectory(rootDirectory, "source root");
   const outDir = canonicalOutputDirectory(outputDirectory);
   validateOutputDirectory(rootDir, outDir);
-  const signatureStat = lstatSync(join(outDir, "SHA256SUMS.minisig"), { throwIfNoEntry: false });
+  const signatureStat = lstatSync(join(outDir, "SHA256SUMS.minisig"), { throwIfNoEntry: false }); // NOSONAR(tssecurity:S8707): CLI entry confines this canonical output directory to cwd.
   if (signatureStat !== undefined) {
     throw new Error("rinka: existing SHA256SUMS.minisig is preserved; manual signing is a separate gate");
   }
-  const version = readVersion(rootDir);
+  const version = readManifestVersion(rootDir);
   const sourceFiles = collectSourceFiles(rootDir, outDir);
   scanOrThrow(sourceFiles);
   const staging = mkdtempSync(join(tmpdir(), "rinka-distribution-"));
@@ -319,6 +296,7 @@ export const buildDistribution = (rootDirectory: string, outputDirectory: string
       || file.path === "extension/manifest.json"
       || file.path === "tools/install-host.sh"
       || file.path === "README.md"
+      || file.path === "README.ja.md"
       || file.path === "LICENSE"
     );
     const nativeInputs: TarInput[] = nativeFiles.map((file) => ({
@@ -370,7 +348,8 @@ const invokedDirectly = process.argv[1] === fileURLToPath(import.meta.url);
 if (invokedDirectly) {
   try {
     const rootDir = dirname(dirname(fileURLToPath(import.meta.url)));
-    const outDir = process.argv[2] !== undefined ? process.argv[2] : join(rootDir, "dist");
+    const requestedOutDir = process.argv[2];
+    const outDir = requestedOutDir === undefined ? join(rootDir, "dist") : canonicalCliOutputDirectory(requestedOutDir);
     const result = buildDistribution(rootDir, outDir);
     for (const item of result.artifacts) {
       console.log(`${item.sha256}  ${join(result.outDir, item.name)}`);

@@ -14,7 +14,7 @@
     }
   },
   "background": {
-    "scripts": ["guards.js", "errors.js", "capabilities.js", "background.js"]
+    "scripts": ["guards.js", "errors.js", "capabilities.js", "page-functions.js", "background.js"]
   },
   "action": {
     "default_title": "rinka: クリックでON/OFF切替",

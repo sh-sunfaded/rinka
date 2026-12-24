@@ -1,5 +1,5 @@
 /**
- * rinka native-host/src/http.ts — HTTP素。POST /mcp のみ。
+ * rinka native-host/src/http.ts : HTTP素。POST /mcp のみ。
  *
  * - Bearer トークン必須（定数時間比較）。不一致は401（tokenMatchesをexportしてテストも見る）
  * - Origin 絡みの防御: Originヘッダは localhost 系と chat/vibe.mistral.ai

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { runInNewContext } from "node:vm";
+import { compileFunction, runInNewContext } from "node:vm";
 
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
@@ -39,8 +39,12 @@ const loadHostValue = (
     if (!IDENTIFIER.test(name)) throw new Error(`test injection名が不正です: ${name}`);
   }
   const values = names.map((name) => injections[name]);
-  const load = new Function(...names, `${source}\nreturn ${returnExpression};`); // NOSONAR(S1523): only fixed test-owned classic scripts and validated identifiers reach this host-realm loader.
-  return load(...values);
+  const load = compileFunction( // NOSONAR(S1523): only fixed test-owned sources and validated identifiers are compiled.
+    `${source}\nreturn ${returnExpression};`,
+    names,
+    { filename: "rinka-test-host-loader.js" },
+  );
+  return load(...values); // NOSONAR(S1523): only fixed test-owned classic scripts and validated identifiers reach this host-realm loader.
 };
 
 export const loadHostGlobal = (
