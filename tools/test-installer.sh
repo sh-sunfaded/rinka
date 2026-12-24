@@ -42,6 +42,19 @@ cp -R "$ROOT/native-host" "$SOURCE/native-host"
 cp "$ROOT/extension/manifest.json" "$SOURCE/extension/manifest.json"
 cp "$ROOT/tools/install-host.sh" "$SOURCE/tools/install-host.sh"
 chmod +x "$SOURCE/native-host/install/rinka-host.sh"
+# Nix build sandboxには絶対pathの/usr/bin/envが無い。本番launcherは変えず、
+# 使い捨てcopyだけを絶対bash pathへ直す。通常環境では元のshebangをそのまま検査する。
+if [[ ! -x /usr/bin/env ]]; then
+  BASH_BIN="$(command -v bash)"
+  [[ "$BASH_BIN" == /* && -x "$BASH_BIN" && "$BASH_BIN" != *$'\n'* && "$BASH_BIN" != *$'\r'* ]] || fail "bashの絶対pathを解決できません"
+  IFS= read -r LAUNCHER_SHEBANG < "$SOURCE/native-host/install/rinka-host.sh"
+  [[ "$LAUNCHER_SHEBANG" == "#!/usr/bin/env bash" ]] || fail "launcherのshebangが想定外です: $LAUNCHER_SHEBANG"
+  {
+    printf '#!%s\n' "$BASH_BIN"
+    tail -n +2 "$SOURCE/native-host/install/rinka-host.sh"
+  } > "$TMP/launcher-with-absolute-bash.sh"
+  cat "$TMP/launcher-with-absolute-bash.sh" > "$SOURCE/native-host/install/rinka-host.sh"
+fi
 VERSION="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); process.stdout.write(m.version)' "$SOURCE/extension/manifest.json")"
 PREFIX="$HOME_DIR/.local/lib/rinka/$VERSION"
 COMMAND="$HOME_DIR/.local/bin/rinka-host"
@@ -190,6 +203,18 @@ fi
 run_or_fail "$TMP/reinstall.log" env HOME="$HOME_DIR" bash "$SOURCE/tools/install-host.sh"
 rm -rf "$SOURCE"
 CLEAN_PATH="$(dirname "$(command -v node)"):/usr/bin:/bin"
+if [[ ! -x /usr/bin/env ]]; then
+  # Nix sandboxではcoreutilsも/usr/bin外にある。launcherが使うcommandの実pathだけを足す。
+  for TOOL in dirname readlink; do
+    TOOL_PATH="$(command -v "$TOOL")" || fail "検査に必要なcommandがありません: $TOOL"
+    [[ "$TOOL_PATH" == /* ]] || fail "commandの絶対pathを解決できません: $TOOL"
+    TOOL_DIR="$(dirname "$TOOL_PATH")"
+    case ":$CLEAN_PATH:" in
+      *":$TOOL_DIR:"*) ;;
+      *) CLEAN_PATH="$CLEAN_PATH:$TOOL_DIR" ;;
+    esac
+  done
+fi
 case ":$CLEAN_PATH:" in
   *":$ROOT:"*|*":$TMP/"*) fail "検査用PATHにrepoが残っています: $CLEAN_PATH" ;;
 esac
