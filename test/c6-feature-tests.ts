@@ -176,6 +176,16 @@ test("C6 module: 同時addはlockと原子的置き換えでlost updateと一時
   assert.equal(statSync(path).mode & 0o777, 0o600);
 });
 
+test("C6 PATH: 存在しないdirectoryを除き、既存directoryへ実pathを返す", () => {
+  const pathRoot = tempDir("missing-path");
+  const systemBin = join(pathRoot, "system-bin");
+  const missingBin = join(pathRoot, "missing-bin");
+  mkdirSync(systemBin);
+  const rewritten = fixedPath([missingBin, systemBin].join(delimiter), process.execPath);
+  assert.deepEqual(rewritten.split(delimiter), [realpathSync(systemBin)]);
+  assert.throws(() => fixedPath(missingBin, process.execPath), /test PATHが空です/);
+});
+
 test("C6 CLI: macro add/list/show/deleteと--revealを一時HOMEで往復する", () => {
   const pathRoot = tempDir("hosted-node");
   const hostedBin = join(pathRoot, "hosted-bin");

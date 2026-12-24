@@ -163,13 +163,19 @@ const safeNodeDirectory = (nodePath: string): string => {
 
 export const fixedPath = (path = process.env.PATH ?? "", nodePath = process.execPath): string => {
   const nodeDirectory = realpathSync(dirname(nodePath));
-  const directories = path.split(delimiter).filter((directory) => directory !== "").map((directory) => {
-    const inspected = inspectTestDirectory(directory);
+  const directories = path.split(delimiter).filter((directory) => directory !== "").flatMap((directory) => {
+    let inspected: ReturnType<typeof inspectTestDirectory>;
+    try {
+      inspected = inspectTestDirectory(directory);
+    } catch (error) {
+      if (isRecord(error) && error.code === "ENOENT") return [];
+      throw error;
+    }
     if (inspected.resolved === nodeDirectory && inspected.replaceable) {
-      return safeNodeDirectory(nodePath);
+      return [safeNodeDirectory(nodePath)];
     }
     if (!inspected.safe) throw unsafeTestDirectory(directory);
-    return inspected.resolved;
+    return [inspected.resolved];
   });
   if (directories.length === 0) throw new Error("test PATHが空です");
   return directories.join(delimiter);
