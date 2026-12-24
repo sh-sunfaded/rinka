@@ -116,6 +116,25 @@ test("CI workflow: test job runs existing suites", () => {
   assert.ok(!job.includes("cache:"), "test jobに依存cacheを追加しないでください");
 });
 
+test("CI workflow: test job normalizes setup-node write bits before suites", () => {
+  const job = workflowJob(readWorkflow(), "test");
+  const normalize = "      - name: Normalize setup-node permissions for strict test PATH checks\n";
+  const suites = "      - run: bash tools/test.sh\n";
+  const normalizeAt = job.indexOf(normalize);
+  const suitesAt = job.indexOf(suites);
+  assert.ok(normalizeAt >= 0, "setup-nodeの権限正規化stepがありません");
+  assert.ok(suitesAt >= 0, "test suiteの実行stepがありません");
+  assert.ok(normalizeAt < suitesAt, "権限正規化はtest suiteより先に必要です");
+  requireTerms(job.slice(normalizeAt, suitesAt), [
+    "        shell: bash\n",
+    "        run: |\n",
+    "          node_path=\"$(command -v node)\"\n",
+    "          node_bin=\"$(dirname \"$node_path\")\"\n",
+    "          stat -c '%u %g %a %F %n' \"$node_path\" \"$node_bin\"\n",
+    "          chmod go-w \"$node_path\" \"$node_bin\"\n",
+  ], "setup-node権限正規化");
+});
+
 test("CI workflow: no dangerous triggers or masked exit codes", () => {
   const text = readWorkflow();
   assert.ok(text.length > 0, ".github/workflows/ci.ymlがありません");

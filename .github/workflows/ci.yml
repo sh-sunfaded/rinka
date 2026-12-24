@@ -26,6 +26,14 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 22
+      - name: Normalize setup-node permissions for strict test PATH checks
+        shell: bash
+        run: |
+          node_path="$(command -v node)"
+          node_bin="$(dirname "$node_path")"
+          stat -c '%u %g %a %F %n' "$node_path" "$node_bin"
+          chmod go-w "$node_path" "$node_bin"
+          stat -c '%u %g %a %F %n' "$node_path" "$node_bin"
       - run: bash tools/test.sh
 
   distribution-and-amo:
