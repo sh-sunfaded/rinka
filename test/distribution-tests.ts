@@ -518,9 +518,10 @@ test("A3: flakeとlockが入力・package出力・devShellを固定する", () =
     "$out/bin/rinka-host", "$out/share/rinka/extension", "$out/share/rinka/native-host",
     "$out/lib/mozilla/native-messaging-hosts/rinka.json", "RINKA_NODE",
     "${nodejs}/bin/node", "pkgs.curl", "pkgs.jq", "pkgs.openssl",
-    "export HOME=\"$TMPDIR\"", "unset RINKA_NODE",
+    "export HOME=\"$TMPDIR\"", "unset RINKA_NODE", "unset RINKA_NIX_BUILD",
     "test/run-tests.ts", "test/feature-tests.ts", "test/distribution-tests.ts",
   ], "flake.nix");
+  assert.ok(!flake.includes("export RINKA_NIX_BUILD=0"), "test-only環境変数をnative hostへ漏らさないこと");
   const lockText = read("flake.lock");
   assert.ok(lockText.length > 0, "flake.lockがありません");
   const lock = expectRecord(JSON.parse(lockText), "flake.lock");
