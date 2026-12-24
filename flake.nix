@@ -17,7 +17,7 @@
           pname = "rinka";
           version = "0.5.0";
           src = ./.;
-          nativeBuildInputs = [ nodejs ];
+          nativeBuildInputs = [ nodejs pkgs.curl ];
           dontBuild = false;
           buildPhase = ''
             runHook preBuild

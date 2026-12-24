@@ -193,10 +193,10 @@ test("C6 PATH: read-only Nix storeだけ所有者例外を許し、store外とwr
   assert.equal(store.replaceable, false);
   assert.equal(0o555 & store.writeMask, 0);
   assert.notEqual(0o755 & store.writeMask, 0, "owner writeもNix storeでは拒否する");
-  assert.equal(testPathPolicy("/tmp/bash", 65534).owned, false, "store外のnobody所有を許さない");
+  assert.equal(testPathPolicy(join(tmpdir(), "bash"), 65534).owned, false, "store外のnobody所有を許さない");
   assert.equal(testPathPolicy("/nix/store-evil/bash", 65534).owned, false, "prefixが一致するだけのpathを許さない");
-  assert.equal(testPathPolicy("/tmp/bash", 0).owned, true);
-  const local = testPathPolicy("/tmp/bin", process.getuid?.() ?? 0);
+  assert.equal(testPathPolicy(join(tmpdir(), "bash"), 0).owned, true);
+  const local = testPathPolicy(join(tmpdir(), "bin"), process.getuid?.() ?? 0);
   assert.equal(local.owned, true);
   assert.equal(local.writeMask, 0o022);
   assert.equal(local.replaceable, true);

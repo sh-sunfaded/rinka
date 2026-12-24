@@ -515,6 +515,7 @@ test("A3: flakeとlockが入力・package出力・devShellを固定する", () =
   const flake = read("flake.nix");
   requireTerms(flake, [
     "inputs = {", "nixpkgs.url", "flake-utils.url", "packages.rinka",
+    "nativeBuildInputs = [ nodejs pkgs.curl ];",
     "$out/bin/rinka-host", "$out/share/rinka/extension", "$out/share/rinka/native-host",
     "$out/lib/mozilla/native-messaging-hosts/rinka.json", "RINKA_NODE",
     "${nodejs}/bin/node", "pkgs.curl", "pkgs.jq", "pkgs.openssl",
