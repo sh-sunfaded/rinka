@@ -17,12 +17,12 @@
           pname = "rinka";
           version = "0.5.0";
           src = ./.;
-          nativeBuildInputs = [ nodejs ];
+          nativeBuildInputs = [ nodejs pkgs.curl ];
           dontBuild = false;
           buildPhase = ''
             runHook preBuild
             export HOME="$TMPDIR"
-            export RINKA_NIX_BUILD=0
+            unset RINKA_NIX_BUILD
             unset RINKA_NODE
             ${nodejs}/bin/node --experimental-strip-types --no-warnings test/run-tests.ts
             ${nodejs}/bin/node --experimental-strip-types --no-warnings test/feature-tests.ts

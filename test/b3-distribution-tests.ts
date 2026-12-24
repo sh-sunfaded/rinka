@@ -22,6 +22,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, inflateSync } from "node:zlib";
 import { readCentralDirectory } from "../tools/build-xpi.ts";
+import { LEGACY_TEST_FILES } from "./helpers/legacy-test-files.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = createDocReader(ROOT);
@@ -137,7 +138,7 @@ test("B3: listing・privacy・manifest・audit境界が同じdata flowを説明�
     "URLs", "history queries", "selectors", "wait_tab", "leaves this machine",
   ], REVIEWER);
   const forbidden = ["we do not collect any data", "no data is transmitted", "ページデータは自機から出ない"];
-  for (const path of [JA_LISTING, EN_LISTING, REVIEWER, "README.md"]) {
+  for (const path of [JA_LISTING, EN_LISTING, REVIEWER, "README.md", "README.ja.md"]) {
     const text = read(path).toLowerCase();
     for (const phrase of forbidden) assert.ok(!text.includes(phrase.toLowerCase()), `${path}に矛盾文言があります`);
   }
@@ -148,7 +149,7 @@ test("B3: reviewer notesが権限・固定関数・source build・consent・既�
   assert.ok(notes.length > 0, `${REVIEWER} がありません`);
   requireTerms(notes, [
     "<all_urls>", "tabs", "scripting", "history", "nativeMessaging", "storage",
-    "clickFunc", "fillFunc", "scrollFunc", "keyFunc", "selectsFunc", "probeFunc",
+    "extension/page-functions.js", "clickFunc", "fillFunc", "scrollFunc", "keyFunc", "selectsFunc", "probeFunc",
     "tablesFunc", "storageFunc", "indexedDbStorageFunc", "fetchPageFunc",
     "fixed inline", "no arbitrary", "tools/build-distribution.ts", "bash tools/test.sh",
     "Node 22", "SHA256SUMS", "Minisign", "Firefox 140", "Generic Linux", "Nix/NixOS",
@@ -158,7 +159,7 @@ test("B3: reviewer notesが権限・固定関数・source build・consent・既�
   assert.deepEqual(manifest.permissions, ["tabs", "scripting", "history", "nativeMessaging", "storage"]);
   assert.deepEqual(manifest.host_permissions, ["<all_urls>"]);
   assert.ok(!manifest.permissions.includes("cookies"));
-  const background = read("extension/background.js");
+  const background = read("extension/background.js") + "\n" + read("extension/page-functions.js");
   for (const name of ["clickFunc", "fillFunc", "scrollFunc", "keyFunc", "selectsFunc", "probeFunc", "tablesFunc", "storageFunc", "indexedDbStorageFunc", "fetchPageFunc"]) {
     assert.ok(background.includes(`function ${name}`), `固定関数${name}が実装にありません`);
   }
@@ -189,7 +190,7 @@ test("B3: migration・support・Apache-2.0が現行版と未実施 `gate` を正
     "token", "page data", "do not", "best-effort",
   ], "store/SUPPORT.md");
   requireTerms(read("LICENSE"), ["Apache License", "Version 2.0"], "LICENSE");
-  requireTerms(read("README.md"), ["Apache-2.0", "LICENSE"], "README.md");
+  requireTerms(read("README.ja.md"), ["Apache-2.0", "LICENSE"], "README.ja.md");
 });
 
 test("B3: 1280x800 screenshotは `reviewable` な `SVG` `source` だけで、生成PNGをcommitしない", () => {
@@ -215,6 +216,11 @@ test("B3: 1280x800 screenshotは `reviewable` な `SVG` `source` だけで、生
 
 test("B3: screenshot generatorが3枚のPNGを決定論的に生成する", async () => {
   const generator = await import("../tools/build-screenshots.ts");
+  const generatorSource = read("tools/build-screenshots.ts");
+  assert.ok(!generatorSource.includes("/<[^>]*>/g"), "SVG token走査に超線形正規表現を残さない");
+  const legacyTestSource = LEGACY_TEST_FILES.map((name) => read(`test/${name}`)).join("\n");
+  assert.ok(!legacyTestSource.includes("/^\\s*test\\(/gm"), "テスト数集計に超線形正規表現を残さない");
+  assert.ok(!legacyTestSource.includes("/(\\d+)テスト/"), "README数値抽出に超線形正規表現を残さない");
   assert.throws(() => generator.buildScreenshotFiles(ROOT, ROOT), /outside the source tree/);
   assert.throws(
     () => generator.buildScreenshotFiles(ROOT, join(ROOT, "store", "screenshots", "other")),
@@ -267,6 +273,7 @@ test("B3: source package・README・test runnerがB3資産と生成物除外を�
   const names = readCentralDirectory(source).map((record) => record.name);
   const prefix = `rinka-${JSON.parse(read("extension/manifest.json")).version}-source/`;
   for (const required of [
+    "README.md", "README.ja.md",
     JA_LISTING, EN_LISTING, REVIEWER, "store/SUPPORT.md", "store/SCREENSHOTS.md",
     "store/screenshots/01-modes.svg", "store/screenshots/02-architecture.svg",
     "store/screenshots/03-diagnostics.svg", "tools/build-screenshots.ts",
@@ -276,9 +283,9 @@ test("B3: source package・README・test runnerがB3資産と生成物除外を�
   }
   assert.ok(names.every((name) => !name.endsWith(".png") && !name.includes("do-not-package")), "生成PNGをsource packageへ入れないこと");
   requireTerms(read("test/distribution-tests.ts"), ["./b3-distribution-tests.ts"], "test/distribution-tests.ts");
-  requireTerms(read("README.md"), [
+  requireTerms(read("README.ja.md"), [
     JA_LISTING, EN_LISTING, REVIEWER, "store/SUPPORT.md", "store/SCREENSHOTS.md",
-    MIGRATION_JA, MIGRATION_EN, "tools/build-screenshots.ts", "50テスト", "配布50",
-  ], "README.md");
-  assert.equal(createHash("sha256").update(read("extension/manifest.json")).digest("hex"), "6043b58824fa424a9434be4a9a7a5238fc8d564ae2d121acd7203dac0e04aff8", "A6のmanifestを固定すること");
+    MIGRATION_JA, MIGRATION_EN, "tools/build-screenshots.ts", "55テスト", "配布55",
+  ], "README.ja.md");
+  assert.equal(createHash("sha256").update(read("extension/manifest.json")).digest("hex"), "22559faeb19a5524758aeed73f73dc57f4a26ffdcebd31ca7a901643e7281271", "A6のmanifestを固定すること");
 });

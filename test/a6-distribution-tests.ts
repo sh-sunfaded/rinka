@@ -26,16 +26,16 @@ test("A6: 27 toolsの内訳とREADMEの支持環境・migration・既知の限�
   assert.equal(writeCount, 13);
   assert.equal(TOOLS.filter((tool) => !isWriteTool(tool.name) && tool.name !== "run_macro").length, 13);
   assert.equal(TOOLS.filter((tool) => tool.name === "run_macro").length, 1);
-  requireTerms(read("README.md"), [
+  requireTerms(read("README.ja.md"), [
     "0.5.0", "A6", "ツール27本", "読み取り13", "書き込み13",
     "Generic Linux", "Nix/NixOS", "Firefox 140", "既知の限界",
     "docs/MIGRATION-0.4-to-0.5.ja.md", "docs/MIGRATION-0.4-to-0.5.en.md",
-  ], "README.md");
+  ], "README.ja.md");
 });
 
 test("A6: READMEと配布文書が0.5.0 candidateと未実施のrelease gateを区別する", () => {
-  const readme = read("README.md");
-  requireTerms(readme, ["0.5.0", "50テスト", "配布50", "署名済み", "AMO"], "README.md");
+  const readme = read("README.ja.md");
+  requireTerms(readme, ["0.5.0", "55テスト", "配布55", "署名済み", "AMO"], "README.ja.md");
   assert.ok(!readme.includes("A6未実施"), "READMEに古いA6未実施の状態を残さない");
   const migrationJa = read("docs/MIGRATION-0.4-to-0.5.ja.md");
   const migrationEn = read("docs/MIGRATION-0.4-to-0.5.en.md");

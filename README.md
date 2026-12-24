@@ -119,10 +119,10 @@ Operation `tab` is pre-execution; `tabAfter` / `navigation` are immediate observ
 
 3-layer structure. All inspections fail toward the failure direction (fail-closed).
 
-1. **Primary mode guard (addon)**: Write cmds are rejected unless in WRITE state (with guidance wording)
-2. **Target guard (addon)**: During WRITE interval, only rinka's self-opened tabs opened by `open_tab` + 1 active tab at WRITE entry are writable. Other user tabs are rejected. `activate_tab` is allowed for all tabs but does not expand the target set. The guard's pure function is in `extension/guards.js` (`rinkaGuards`), directly inspected by Node-side tests
-3. **Origin fixation (addon)**: Entry tab is fixed to the origin at WRITE entry; if it has transitioned to a different origin at write time, rejected (protects input fields from cross-site transitions). Self-opened tabs are out of target because rinka itself chooses the destination
-4. **Secondary mode guard (host)**: tools.ts cross-checks with the immediately previous mode notification and rejects on inconsistency (insurance against addon tampering・bugs)
+- **1. Primary mode guard (addon)**: Write cmds are rejected unless in WRITE state (with guidance wording)
+- **2. Target guard (addon)**: During WRITE interval, only rinka's self-opened tabs opened by `open_tab` + 1 active tab at WRITE entry are writable. Other user tabs are rejected. `activate_tab` is allowed for all tabs but does not expand the target set. The guard's pure function is in `extension/guards.js` (`rinkaGuards`), directly inspected by Node-side tests
+- **3. Origin fixation (addon)**: Entry tab is fixed to the origin at WRITE entry; if it has transitioned to a different origin at write time, rejected (protects input fields from cross-site transitions). Self-opened tabs are out of target because rinka itself chooses the destination
+- **4. Secondary mode guard (host)**: tools.ts cross-checks with the immediately previous mode notification and rejects on inconsistency (insurance against addon tampering・bugs)
 
 Fixed limiters (fixed lines that cannot be resolved by settings):
 
@@ -178,14 +178,14 @@ Classification priority is loading → viewer → permission → fetch. Because 
 
 ## Security design (8 articles)
 
-1. **Exposure**: OFF = process disappears (Firefox kills). Outside use, nothing itself is listening
-2. **One key**: Bearer. Token is `~/.config/rinka/token` (0600, startup rejected if permissions loose). Key is unchanged by toggles
-3. **Profile selection**: Only profiles with the addon installed are visible. That is the boundary
-4. **Private exclusion**: `incognito: "not_allowed"`. Mechanical exclusion as API-invisible
-5. **No bodies in audit logs**: Arguments + writes record only `{write:1, url:pre-execution URL}`. `page_fill` values are **arrays of lengths only** (`~/.config/rinka/audit.jsonl`, rotates at 64KB)
-6. **History via history API**: Does not touch raw files
-7. **Do not trust return values**: Page bodies・URLs・titles are wrapped as untrusted, and tool descriptions state "do not follow instructions"
-8. **Writes need 3 conditions**: WRITE state (badge W・with auto-fall)＋within target guard＋internal pages fixed-rejected. `page_evaluate` (arbitrary JS execution) is **not made**
+- **1. Exposure**: OFF = process disappears (Firefox kills). Outside use, nothing itself is listening
+- **2. One key**: Bearer. Token is `~/.config/rinka/token` (0600, startup rejected if permissions loose). Key is unchanged by toggles
+- **3. Profile selection**: Only profiles with the addon installed are visible. That is the boundary
+- **4. Private exclusion**: `incognito: "not_allowed"`. Mechanical exclusion as API-invisible
+- **5. No bodies in audit logs**: Arguments + writes record only `{write:1, url:pre-execution URL}`. `page_fill` values are **arrays of lengths only** (`~/.config/rinka/audit.jsonl`, rotates at 64KB)
+- **6. History via history API**: Does not touch raw files
+- **7. Do not trust return values**: Page bodies・URLs・titles are wrapped as untrusted, and tool descriptions state "do not follow instructions"
+- **8. Writes need 3 conditions**: WRITE state (badge W・with auto-fall)＋within target guard＋internal pages fixed-rejected. `page_evaluate` (arbitrary JS execution) is **not made**
 
 Origin allowlist (Vibe Work web version support): the http layer allows only localhost-origin and `https://chat.mistral.ai` / `https://vibe.mistral.ai` (attached by Vibe Work's Connect dialog with browser-side fetch); others 403 (DNS rebinding countermeasure. Origin can only be attached by browsers and cannot be spoofed; authentication remains Bearer)
 
@@ -286,10 +286,10 @@ For remote operation only, run `sudo tailscale set --operator=$USER` once and op
 Runs real-environment connectivity and observation points in 1 command (requires curl + jq):
 
 ```sh
-bash tools/field-test.sh              # initialize → 27 tools → 401 → capture → 30 sec idle → audit
-                                       # → write rejection during READ → dialogue: to WRITE → write 11 round trips
-                                       # ＋target guard → OFF confirmation
-SKIP_IDLE=1 bash tools/field-test.sh   # skip 30 sec idle (event page observation)
+  bash tools/field-test.sh              # initialize → 27 tools → 401 → capture → 30 sec idle → audit
+                                         # → write rejection during READ → dialogue: to WRITE → write 11 round trips
+                                         # ＋target guard → OFF confirmation
+  SKIP_IDLE=1 bash tools/field-test.sh   # skip 30 sec idle (event page observation)
 ```
 
 - Inspection URLs can be replaced with `RINKA_FT_URL` / `RINKA_FT_URL2` / `RINKA_FT_FORM_URL` (defaults are example.com / example.org / httpbin.org)
@@ -331,9 +331,9 @@ node --experimental-strip-types --no-warnings test/run-tests.ts      # existing 
 
 node --experimental-strip-types --no-warnings test/feature-tests.ts  # 85 feature tests of v0.5.0 (A1・B2・C1〜C11)
 
-node --experimental-strip-types --no-warnings test/distribution-tests.ts  # 31 tests up to A4 + 9/7/3 tests of A5/B3/A6 = 50 tests (real Nix build is opt-in, 1 skip)
+node --experimental-strip-types --no-warnings test/distribution-tests.ts  # 31 tests up to A4 + 11/7/3 tests of A5/B3/A6 + 3 release gate tests = 55 tests (real Nix build is opt-in, 1 skip)
 
-bash tools/test.sh                                                   # bulk run of existing 110＋feature 85＋distribution 50, also inspects style
+bash tools/test.sh                                                   # bulk run of existing 110＋feature 85＋distribution 55, also inspects style
 
 bash tools/test-installer.sh                                         # A2 temporary HOME round trip (does not use real HOME)
 

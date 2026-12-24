@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+      - name: Normalize setup-node permissions for strict test PATH checks
+        shell: bash
+        run: |
+          node_path="$(command -v node)"
+          node_bin="$(dirname "$node_path")"
+          safe_path="$node_bin:/usr/bin"
+          stat -c '%u %g %a %F %n' "$node_path" "$node_bin"
+          stat -c '%u %g %a %F %n' /usr/bin
+          chmod go-w "$node_path" "$node_bin"
+          stat -c '%u %g %a %F %n' "$node_path" "$node_bin"
+          printf 'PATH=%s\n' "$safe_path" >> "$GITHUB_ENV"
+      - run: bash tools/test.sh
+
+  distribution-and-amo:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+      - shell: bash
+        run: |
+          node --experimental-strip-types --no-warnings tools/build-distribution.ts
+          first="$(mktemp -d "$RUNNER_TEMP/rinka-first.XXXXXX")"
+          mv dist "$first/dist"
+          node --experimental-strip-types --no-warnings tools/build-distribution.ts
+          diff -r "$first/dist" dist
+      - run: (cd dist && sha256sum -c SHA256SUMS)
+      - shell: bash
+        run: |
+          shopt -s nullglob
+          xpi=(dist/rinka-*.xpi)
+          test "${#xpi[@]}" -eq 1
+          npm exec --yes --ignore-scripts --package=addons-linter@10.18.0 -- addons-linter "${xpi[0]}"
+
+  nix:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c
+      - shell: bash
+        run: |
+          nix build .#rinka
+          git diff --exit-code -- flake.nix flake.lock
+          home="$(mktemp -d "$RUNNER_TEMP/rinka-home.XXXXXX")"
+          if output="$(env -u RINKA_NODE HOME="$home" ./result/bin/rinka-host macro list)"; then
+            status=0
+          else
+            status=$?
+          fi
+          test "$status" -eq 0
+          test "$output" = "[]"

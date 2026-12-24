@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# rinka tools/field-test.sh — 実機疎通のOS観察点を一括で回す検収スクリプト（curl + jq 要）。
+# rinka tools/field-test.sh : 実ブラウザ疎通のOS観察点を一括で回す検収スクリプト（curl + jq 要）。
 #
 # 使い方（FirefoxでrinkaをONにしてから）:
 #   bash tools/field-test.sh               # 全観察点（OFF確認は対話）
@@ -75,7 +75,7 @@ command -v curl >/dev/null || { echo "curl が必要です"; exit 64; }
 command -v jq  >/dev/null || { echo "jq が必要です"; exit 64; }
 [[ -n "$TOKEN" ]] || { echo "トークンが読めません: $TOKEN_FILE"; exit 64; }
 
-echo "== rinka 実機検収: $URL =="
+echo "== rinka 実ブラウザ検収: $URL =="
 
 # ---- 1. initialize ----
 R="$(req '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}')"
@@ -156,7 +156,7 @@ ROWS="$(j "$R" '.result.structuredContent.rows | length')"
 [[ "${ROWS:-0}" -gt 0 ]] && ok "search_history('github'): rows=${ROWS}" \
                        || echo "  [info] search_history rows=${ROWS}（'github'が履歴に無いだけの可能性）"
 
-# ---- 8b. select_options: 一致なし文言の陰性probe（実機にselect#rinka-ft-absentは存在しない決定的検査） ----
+# ---- 8b. select_options: 一致なし文言の陰性probe（実ブラウザにselect#rinka-ft-absentは存在しない決定的検査） ----
 if [[ -n "$ACTIVE_ID" ]]; then
   R="$(req "{\"jsonrpc\":\"2.0\",\"id\":16,\"method\":\"tools/call\",\"params\":{\"name\":\"select_options\",\"arguments\":{\"tabId\":$ACTIVE_ID,\"selector\":\"select#rinka-ft-absent\"}}}")"
   _JQX_FALLBACK=''
@@ -168,7 +168,7 @@ if [[ -n "$ACTIVE_ID" ]]; then
   fi
 fi
 
-# ---- 8c. page_probe: 一致なし文言の陰性probe（実機に#rinka-ft-absent-probeは存在しない決定的検査） ----
+# ---- 8c. page_probe: 一致なし文言の陰性probe（実ブラウザに#rinka-ft-absent-probeは存在しない決定的検査） ----
 if [[ -n "$ACTIVE_ID" ]]; then
   R="$(req "{\"jsonrpc\":\"2.0\",\"id\":17,\"method\":\"tools/call\",\"params\":{\"name\":\"page_probe\",\"arguments\":{\"tabId\":$ACTIVE_ID,\"selector\":\"#rinka-ft-absent-probe\"}}}")"
   _JQX_FALLBACK=''
@@ -180,7 +180,7 @@ if [[ -n "$ACTIVE_ID" ]]; then
   fi
 fi
 
-# ---- 8d. table_read: 一致なし文言の陰性probe（実機にtable#rinka-ft-absentは存在しない決定的検査） ----
+# ---- 8d. table_read: 一致なし文言の陰性probe（実ブラウザにtable#rinka-ft-absentは存在しない決定的検査） ----
 if [[ -n "$ACTIVE_ID" ]]; then
   R="$(req "{\"jsonrpc\":\"2.0\",\"id\":18,\"method\":\"tools/call\",\"params\":{\"name\":\"table_read\",\"arguments\":{\"tabId\":$ACTIVE_ID,\"selector\":\"table#rinka-ft-absent\"}}}")"
   _JQX_FALLBACK=''
@@ -375,7 +375,7 @@ if [[ "$LOADED" == "1" ]]; then
   if ! wait_tab_http "$SELF_ID" 10; then
     echo "  [info] フォーム先（$FT_FORM_URL）が読込未コミット。page_fillは手動観察に格下げ"
   else
-    R="$(req "{\"jsonrpc\":\"2.0\",\"id\":22,\"method\":\"tools/call\",\"params\":{\"name\":\"page_fill\",\"arguments\":{\"tabId\":$SELF_ID,\"fields\":[{\"selector\":\"[name=custname]\",\"value\":\"rinka実機テスト\"},{\"selector\":\"[name=custtel]\",\"value\":\"09000000000\"}]}}}")"
+    R="$(req "{\"jsonrpc\":\"2.0\",\"id\":22,\"method\":\"tools/call\",\"params\":{\"name\":\"page_fill\",\"arguments\":{\"tabId\":$SELF_ID,\"fields\":[{\"selector\":\"[name=custname]\",\"value\":\"rinka実ブラウザテスト\"},{\"selector\":\"[name=custtel]\",\"value\":\"09000000000\"}]}}}")"
     F_N="$(j "$R" '.result.structuredContent.fields | length')"
     if [[ "$F_N" == "2" ]]; then
       ok "page_fill: 2欄一括入力（custname/custtel on $AFT）"
@@ -437,7 +437,7 @@ fi
 # 12h'. v3: run_macro（WRITE・dryRun:false）: open_tab→close_tab のラベル往復を実行
 #   ※ マクロ内にopen_tab直後のpage_scrollを入れない理由: tabs.create直後は遷移コミット前
 #      （about:blank）なので固定リミッタに確実に弾かれる。マクロに待ちステップはないため、
-#      実機観察はコミット状態に依存しない open→close 往復で取る（page直書きは単体工具で既に観察済み）。
+#      実ブラウザ観察はコミット状態に依存しない open→close 往復で取る（page直書きは単体工具で既に観察済み）。
 R="$(req "{\"jsonrpc\":\"2.0\",\"id\":27,\"method\":\"tools/call\",\"params\":{\"name\":\"run_macro\",\"arguments\":{\"name\":\"field-macro\",\"dryRun\":false,\"steps\":[{\"call\":\"open_tab\",\"tab\":\"ft\",\"args\":{\"url\":\"$FT_URL\",\"active\":false}},{\"call\":\"close_tab\",\"tab\":\"ft\",\"args\":{}}]}}}")"
 _JQX_FALLBACK=''
 WOK="$(j "$R" '.result.structuredContent.ok')"

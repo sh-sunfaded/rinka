@@ -14,8 +14,8 @@
  *   main の最後で必ず通してから終了する（信頼できない出力を配布経路に流さない）。
  */
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32 } from "node:zlib";
 import { renderIcon } from "./build-icons.ts";
@@ -179,12 +179,59 @@ export const verifyStored = (xpi: Buffer, entries: XpiEntry[]): void => {
   });
 };
 
+const isMissingPathError = (error: unknown): boolean => {
+  if (!(error instanceof Error) || !("code" in error)) return false;
+  return error.code === "ENOENT" || error.code === "ENOTDIR";
+};
+
+/**
+ * 出力directoryの既存祖先をrealpathで正規化し、未存在の末尾だけを後から結合する。
+ * symlink祖先は拒否し、realpath以外のerrorは握りつぶさない。
+ */
+export const canonicalOutputDirectory = (path: string): string => {
+  const resolved = resolve(path);
+  const missing: string[] = [];
+  let ancestor = resolved;
+  while (true) {
+    let canonicalAncestor: string;
+    try {
+      canonicalAncestor = realpathSync(ancestor);
+    } catch (error) {
+      if (!isMissingPathError(error)) throw error;
+      const parent = dirname(ancestor);
+      if (parent === ancestor) throw error;
+      missing.unshift(basename(ancestor));
+      ancestor = parent;
+      continue;
+    }
+    if (canonicalAncestor !== ancestor) {
+      throw new Error("rinka: output directory must not contain a symlink ancestor");
+    }
+    return join(canonicalAncestor, ...missing);
+  }
+};
+
+export const readManifestVersion = (rootDir: string): string => {
+  const manifest = JSON.parse(readFileSync(join(rootDir, "extension", "manifest.json"), "utf8"));
+  const version = typeof manifest.version === "string" ? manifest.version : "";
+  if (!/^[0-9A-Za-z][0-9A-Za-z._-]*$/.test(version) || version === "." || version === "..") {
+    throw new Error("rinka: manifest.version is not a safe single path component");
+  }
+  return version;
+};
+
+const validateOutputFile = (path: string): void => {
+  const stat = lstatSync(path, { throwIfNoEntry: false }); // NOSONAR(tssecurity:S8707): this check protects the confined canonical output file.
+  if (stat === undefined) return;
+  if (stat.isSymbolicLink()) throw new Error("rinka: output file symlink is refused");
+  if (!stat.isFile()) throw new Error("rinka: output path is not a regular file");
+};
+
 /** extension/ から配布物を組む。出力パスを返す。 */
 export const buildExtensionXpi = (rootDir: string, outDir: string): string => {
+  const canonicalOutDir = canonicalOutputDirectory(outDir);
   const extDir = join(rootDir, "extension");
-  const manifest = JSON.parse(readFileSync(join(extDir, "manifest.json"), "utf8"));
-  const version = typeof manifest.version === "string" ? manifest.version : "";
-  if (version === "") throw new Error("rinka: manifest.json に version がありません");
+  const version = readManifestVersion(rootDir);
   const iconSvg = readFileSync(join(extDir, "icons", "icon.svg"));
   const iconSvgText = iconSvg.toString("utf8");
   const entries: XpiEntry[] = [
@@ -195,6 +242,7 @@ export const buildExtensionXpi = (rootDir: string, outDir: string): string => {
     { name: "options.js", data: readFileSync(join(extDir, "options.js")) },
     { name: "guards.js", data: readFileSync(join(extDir, "guards.js")) },
     { name: "errors.js", data: readFileSync(join(extDir, "errors.js")) },
+    { name: "page-functions.js", data: readFileSync(join(extDir, "page-functions.js")) },
     { name: "background.js", data: readFileSync(join(extDir, "background.js")) },
     { name: "icons/icon.svg", data: iconSvg },
     ...[16, 32, 48, 64, 96, 128].map((size): XpiEntry => ({
@@ -204,21 +252,32 @@ export const buildExtensionXpi = (rootDir: string, outDir: string): string => {
   ];
   const xpi = buildXpi(entries);
   verifyStored(xpi, entries); // 出力前に自己検証（信頼できない配布物を作らない）
-  mkdirSync(outDir, { recursive: true });
-  const outPath = join(outDir, `rinka-${version}.xpi`);
-  writeFileSync(outPath, xpi);
+  mkdirSync(canonicalOutDir, { recursive: true }); // NOSONAR(tssecurity:S8707): CLI entry canonicalizes and confines output to cwd; symlink ancestors are rejected.
+  const outPath = join(canonicalOutDir, `rinka-${version}.xpi`);
+  validateOutputFile(outPath);
+  writeFileSync(outPath, xpi); // NOSONAR(tssecurity:S8707): the directory is canonically confined and version is one validated path component.
   return outPath;
 };
 
 // ---- CLI ----
 
+export const canonicalCliOutputDirectory = (path: string): string => {
+  const canonical = canonicalOutputDirectory(path);
+  const baseDir = realpathSync(process.cwd());
+  if (canonical !== baseDir && !canonical.startsWith(baseDir + sep)) {
+    throw new Error("rinka: CLI output directory must stay within the invocation directory");
+  }
+  return canonical;
+};
+
 const invokedDirectly = process.argv[1] === fileURLToPath(import.meta.url);
 if (invokedDirectly) {
   try {
     const rootDir = dirname(dirname(fileURLToPath(import.meta.url)));
-    const outDir = process.argv[2] !== undefined ? process.argv[2] : join(rootDir, "dist");
+    const requestedOutDir = process.argv[2];
+    const outDir = requestedOutDir === undefined ? join(rootDir, "dist") : canonicalCliOutputDirectory(requestedOutDir);
     const outPath = buildExtensionXpi(rootDir, outDir);
-    const parsed: CentralRecord[] = readCentralDirectory(readFileSync(outPath));
+    const parsed: CentralRecord[] = readCentralDirectory(readFileSync(outPath)); // NOSONAR(tssecurity:S8707): readback uses the confined canonical output and validated version.
     console.log(`rinka: ${outPath}（${parsed.length}ファイル: ${parsed.map((r) => `${r.name}(${r.size}B)`).join(", ")}）`);
     console.log("rinka: 署名前の素xpiです。AMO(unlisted)で署名するか、開発環境以外では未署名xpiは恒久installできません");
   } catch (e) {

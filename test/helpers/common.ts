@@ -1,5 +1,6 @@
-import { realpathSync, statSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { mkdtempSync, realpathSync, statSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
 
 import { createAudit } from "../../native-host/src/audit.ts";
 import type { AddonBackend } from "../../native-host/src/backend.ts";
@@ -106,11 +107,22 @@ export const parseOutgoingRequest = (outgoing: Record<string, unknown>, label: s
 
 const currentUid = (): number => typeof process.getuid === "function" ? process.getuid() : 0;
 
+export const testPathPolicy = (path: string, uid: number): { owned: boolean; writeMask: number; replaceable: boolean } => {
+  // auto-allocate-uidsではsandbox内のNix storeがnobody所有になる。canonical store pathだけで、
+  // ownerを含む全write bitを拒否する。store外の所有者検査とgroup/other-write検査は変えない。
+  const nixStore = path.startsWith("/nix/store/");
+  return {
+    owned: uid === 0 || uid === currentUid() || nixStore,
+    writeMask: nixStore ? 0o222 : 0o022,
+    replaceable: !nixStore,
+  };
+};
+
 const checkedExecutable = (path: string): string => {
   const resolved = realpathSync(path);
   const stat = statSync(resolved);
-  const owned = stat.uid === 0 || stat.uid === currentUid();
-  if (!stat.isFile() || !owned || (stat.mode & 0o022) !== 0 || (stat.mode & 0o111) === 0) {
+  const policy = testPathPolicy(resolved, stat.uid);
+  if (!stat.isFile() || !policy.owned || (stat.mode & policy.writeMask) !== 0 || (stat.mode & 0o111) === 0) {
     throw new Error(`test executableは固定所有者・非group/other-write・実行可能である必要があります: ${path}`);
   }
   return resolved;
@@ -133,18 +145,49 @@ export const findExecutable = (name: string): string => {
 
 export const fixedBash = (): string => findExecutable("bash");
 
-export const safeTestPath = (path: string): string => {
+const inspectTestDirectory = (path: string): { resolved: string; safe: boolean; replaceable: boolean } => {
   const resolved = realpathSync(path);
   const stat = statSync(resolved);
-  const owned = stat.uid === 0 || stat.uid === currentUid();
-  if (!stat.isDirectory() || !owned || (stat.mode & 0o022) !== 0) {
-    throw new Error(`test PATH directoryは固定所有者・非group/other-writeである必要があります: ${path}`);
-  }
-  return resolved;
+  const policy = testPathPolicy(resolved, stat.uid);
+  const directory = stat.isDirectory();
+  return {
+    resolved,
+    safe: directory && policy.owned && (stat.mode & policy.writeMask) === 0,
+    replaceable: directory && policy.owned && policy.replaceable && (stat.mode & 0o022) !== 0,
+  };
 };
 
-export const fixedPath = (path = process.env.PATH ?? ""): string => {
-  const directories = path.split(delimiter).filter((directory) => directory !== "").map(safeTestPath);
+const unsafeTestDirectory = (path: string): Error =>
+  new Error(`test PATH directoryは固定所有者・非group/other-writeである必要があります: ${path}`);
+
+export const safeTestPath = (path: string): string => {
+  const inspected = inspectTestDirectory(path);
+  if (!inspected.safe) throw unsafeTestDirectory(path);
+  return inspected.resolved;
+};
+
+const safeNodeDirectory = (nodePath: string): string => {
+  const directory = mkdtempSync(join(tmpdir(), "rinka-test-node-"));
+  symlinkSync(checkedExecutable(nodePath), join(directory, "node"));
+  return safeTestPath(directory);
+};
+
+export const fixedPath = (path = process.env.PATH ?? "", nodePath = process.execPath): string => {
+  const nodeDirectory = realpathSync(dirname(nodePath));
+  const directories = path.split(delimiter).filter((directory) => directory !== "").flatMap((directory) => {
+    let inspected: ReturnType<typeof inspectTestDirectory>;
+    try {
+      inspected = inspectTestDirectory(directory);
+    } catch (error) {
+      if (isRecord(error) && error.code === "ENOENT") return [];
+      throw error;
+    }
+    if (inspected.resolved === nodeDirectory && inspected.replaceable) {
+      return [safeNodeDirectory(nodePath)];
+    }
+    if (!inspected.safe) throw unsafeTestDirectory(directory);
+    return [inspected.resolved];
+  });
   if (directories.length === 0) throw new Error("test PATHが空です");
   return directories.join(delimiter);
 };

@@ -1,7 +1,7 @@
 /** C6 named macro: local plaintext storage, CLI, mask, limits and fail-closed file handling. */
 
 import { test } from "node:test";
-import { compareText, fixedBash, fixedTestEnvironment } from "./helpers/common.ts";
+import { compareText, fixedBash, fixedPath, fixedTestEnvironment, testPathPolicy } from "./helpers/common.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -10,13 +10,14 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   readdirSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { validateEnvironment } from "../native-host/src/config.ts";
@@ -175,7 +176,59 @@ test("C6 module: 同時addはlockと原子的置き換えでlost updateと一時
   assert.equal(statSync(path).mode & 0o777, 0o600);
 });
 
+test("C6 PATH: 存在しないdirectoryを除き、既存directoryへ実pathを返す", () => {
+  const pathRoot = tempDir("missing-path");
+  const systemBin = join(pathRoot, "system-bin");
+  const missingBin = join(pathRoot, "missing-bin");
+  mkdirSync(systemBin);
+  const rewritten = fixedPath([missingBin, systemBin].join(delimiter), process.execPath);
+  assert.deepEqual(rewritten.split(delimiter), [realpathSync(systemBin)]);
+  assert.throws(() => fixedPath(missingBin, process.execPath), /test PATHが空です/);
+});
+
+test("C6 PATH: read-only Nix storeだけ所有者例外を許し、store外とwrite bitを拒否する", () => {
+  const store = testPathPolicy("/nix/store/hash-bash/bin/bash", 65534);
+  assert.equal(store.owned, true);
+  assert.equal(store.writeMask, 0o222);
+  assert.equal(store.replaceable, false);
+  assert.equal(0o555 & store.writeMask, 0);
+  assert.notEqual(0o755 & store.writeMask, 0, "owner writeもNix storeでは拒否する");
+  assert.equal(testPathPolicy(join(tmpdir(), "bash"), 65534).owned, false, "store外のnobody所有を許さない");
+  assert.equal(testPathPolicy("/nix/store-evil/bash", 65534).owned, false, "prefixが一致するだけのpathを許さない");
+  assert.equal(testPathPolicy(join(tmpdir(), "bash"), 0).owned, true);
+  const local = testPathPolicy(join(tmpdir(), "bin"), process.getuid?.() ?? 0);
+  assert.equal(local.owned, true);
+  assert.equal(local.writeMask, 0o022);
+  assert.equal(local.replaceable, true);
+});
+
 test("C6 CLI: macro add/list/show/deleteと--revealを一時HOMEで往復する", () => {
+  const pathRoot = tempDir("hosted-node");
+  const hostedBin = join(pathRoot, "hosted-bin");
+  const systemBin = join(pathRoot, "system-bin");
+  const otherUnsafeBin = join(pathRoot, "other-unsafe-bin");
+  mkdirSync(hostedBin);
+  mkdirSync(systemBin);
+  mkdirSync(otherUnsafeBin);
+  const hostedNode = join(hostedBin, "node");
+  writeFileSync(hostedNode, "test node\n", { mode: 0o755 });
+  chmodSync(hostedNode, 0o755);
+  chmodSync(hostedBin, 0o775);
+  chmodSync(otherUnsafeBin, 0o775);
+  const rewritten = fixedPath([hostedBin, systemBin].join(delimiter), hostedNode);
+  const rewrittenDirectories = rewritten.split(delimiter);
+  assert.ok(!rewrittenDirectories.includes(hostedBin), "group-writeのNode dirをPATHへ残さない");
+  assert.ok(rewrittenDirectories.includes(systemBin));
+  const safeNodeBin = rewrittenDirectories.find((directory) => existsSync(join(directory, "node")));
+  assert.ok(safeNodeBin, "現在のNodeへ張り直す安全なsymlink dirが必要です");
+  assert.equal(statSync(safeNodeBin).mode & 0o022, 0);
+  assert.equal(realpathSync(join(safeNodeBin, "node")), realpathSync(hostedNode));
+  assert.throws(
+    () => fixedPath([otherUnsafeBin, systemBin].join(delimiter), hostedNode),
+    /固定所有者・非group\/other-write/,
+    "Node以外のgroup-write dirは引き続き拒否する",
+  );
+
   const home = tempDir("cli");
   const path = pathFor(home);
   const added = runCli(home, ["add", "demo", "-"], JSON.stringify({ steps: secretSteps() }));

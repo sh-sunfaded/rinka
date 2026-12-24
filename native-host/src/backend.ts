@@ -1,5 +1,5 @@
 /**
- * rinka native-host/src/backend.ts — AddonBackend（Native Messaging port上の相手）。
+ * rinka native-host/src/backend.ts : AddonBackend（Native Messaging port上の相手）。
  *
  * host→addon: {t:"req", id, cmd, args} / {t:"cfg", writeTimeoutSec}
  * addon→host: {t:"resp", id, ok:bool, result|error, errorCode?, rawCause?} / {t:"mode", v:"read"|"write"}

@@ -22,7 +22,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
-import { buildXpi, readCentralDirectory } from "../tools/build-xpi.ts";
+import { buildExtensionXpi, buildXpi, readCentralDirectory } from "../tools/build-xpi.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const VERSION = JSON.parse(readFileSync(join(ROOT, "extension", "manifest.json"), "utf8")).version;
@@ -261,6 +261,59 @@ test("A5: source/output symlinkと既存署名をfail-closedで扱う", async ()
   writeFileSync(signature, "EXISTING-SIGNATURE\n");
   assert.throws(() => builder.buildDistribution(signedRoot, signedOut), /minisig|signature|署名/i);
   assert.equal(readFileSync(signature, "utf8"), "EXISTING-SIGNATURE\n", "既存署名を削除または変更しました");
+
+  const cliRoot = copyRoot();
+  const outsideOutput = mkdtempSync(join(tmpdir(), "rinka-a5-cli-outside-"));
+  const distributionCli = spawnSync(process.execPath, [
+    "--experimental-strip-types",
+    "--no-warnings",
+    join(cliRoot, "tools", "build-distribution.ts"),
+    outsideOutput,
+  ], { cwd: cliRoot, encoding: "utf8", timeout: 30000 });
+  assert.notEqual(distributionCli.status, 0, "CLIがcwd外の出力pathを受け付けました");
+  assert.ok(!existsSync(join(outsideOutput, XPI_NAME)), "cwd外へ配布物を書きました");
+  const xpiCli = spawnSync(process.execPath, [
+    "--experimental-strip-types",
+    "--no-warnings",
+    join(cliRoot, "tools", "build-xpi.ts"),
+    outsideOutput,
+  ], { cwd: cliRoot, encoding: "utf8", timeout: 30000 });
+  assert.notEqual(xpiCli.status, 0, "XPI CLIがcwd外の出力pathを受け付けました");
+  assert.ok(!existsSync(join(outsideOutput, XPI_NAME)), "cwd外へXPIを書きました");
+});
+
+test("A5: XPI builderも未存在nested出力を作り、output symlink祖先とfileを拒否する", () => {
+  const root = copyRoot();
+  const nested = join(root, "var", "tmp", "xpi");
+  const nestedPath = buildExtensionXpi(root, nested);
+  assert.ok(existsSync(nestedPath), "cwd内の未存在nested出力を作成できません");
+
+  const outside = mkdtempSync(join(tmpdir(), "rinka-a5-xpi-outside-"));
+  const linked = join(root, "linked-output");
+  symlinkSync(outside, linked, "dir");
+  assert.throws(() => buildExtensionXpi(root, join(linked, "escaped")), /symlink/i);
+  assert.equal(existsSync(join(outside, "escaped", XPI_NAME)), false, "symlink祖先の向こうへXPIを書きました");
+
+  const fileRoot = copyRoot();
+  const fileOut = join(fileRoot, "dist");
+  mkdirSync(fileOut);
+  const victimDirectory = mkdtempSync(join(tmpdir(), "rinka-a5-xpi-victim-"));
+  const victim = join(victimDirectory, "victim.txt");
+  writeFileSync(victim, "DO-NOT-CHANGE\n");
+  symlinkSync(victim, join(fileOut, XPI_NAME));
+  assert.throws(() => buildExtensionXpi(fileRoot, fileOut), /symlink/i);
+  assert.equal(readFileSync(victim, "utf8"), "DO-NOT-CHANGE\n", "出力file symlinkの向き先を変更しました");
+});
+
+test("A5: XPI builderはmanifest.versionを単一path componentに制限する", () => {
+  const root = copyRoot();
+  const manifestPath = join(root, "extension", "manifest.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  manifest.version = "x/../../escaped";
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  const outDir = join(root, "dist");
+  assert.throws(() => buildExtensionXpi(root, outDir), /safe single path component/);
+  assert.equal(existsSync(join(root, "escaped.xpi")), false, "versionのpath traversalで出力directoryの外へ書きました");
 });
 
 test("A5: source rootのsymlink祖先を拒否する", async () => {
@@ -320,7 +373,8 @@ test("A5: native tarはpayload・sort・mode・uid/gid・mtimeを固定する", 
   const installer = entries.find((entry) => entry.name === `${prefix}tools/install-host.sh`);
   const manifest = entries.find((entry) => entry.name === `${prefix}extension/manifest.json`);
   const readme = entries.find((entry) => entry.name === `${prefix}README.md`);
-  assert.ok(launcher && installer && manifest && readme, "native installerのpayloadが不足しています");
+  const readmeJa = entries.find((entry) => entry.name === `${prefix}README.ja.md`);
+  assert.ok(launcher && installer && manifest && readme && readmeJa, "native installerのpayloadが不足しています");
   assert.equal(launcher.mode, 0o755);
   assert.equal(installer.mode, 0o755);
   assert.equal(manifest.mode, 0o644);
@@ -344,6 +398,7 @@ test("A5: reviewable source・test runner・手動Minisign gateを文書とarchi
     "flake.nix",
     "flake.lock",
     "README.md",
+    "README.ja.md",
     "LICENSE",
   ]) {
     assert.ok(names.includes(`${prefix}${required}`), `sourceに${required}がありません`);
@@ -356,13 +411,13 @@ test("A5: reviewable source・test runner・手動Minisign gateを文書とarchi
     "test/distribution-tests.ts",
     "tools/ts-style-check.sh",
   ], "tools/test.sh");
-  requireTerms(read("README.md"), [
+  requireTerms(read("README.ja.md"), [
     "A5",
     "tools/build-distribution.ts",
     "SHA256SUMS",
     "SHA256SUMS.minisig",
     "Minisign",
-    "50テスト",
+    "55テスト",
     "鍵生成",
-  ], "README.md");
+  ], "README.ja.md");
 });

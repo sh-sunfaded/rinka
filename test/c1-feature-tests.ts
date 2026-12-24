@@ -79,7 +79,7 @@ const loadBackground = () => {
       },
     },
   };
-  for (const name of ["guards.js", "errors.js", "capabilities.js", "background.js"]) {
+  for (const name of ["guards.js", "errors.js", "capabilities.js", "page-functions.js", "background.js"]) {
     evaluateExtensionFile(ROOT, name, context);
   }
   evaluateTestSource('openedTabs.add(7); selfTabs.add(7); mode = "write"; entryActiveTabId = 7; entryActiveTabOrigin = "https://example.invalid";', context);

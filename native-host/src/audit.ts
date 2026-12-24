@@ -1,5 +1,5 @@
 /**
- * rinka native-host/src/audit.ts — 監査ログ（家規5: 本文を記録しない）。
+ * rinka native-host/src/audit.ts : 監査ログ（家規5: 本文を記録しない）。
  *
  * - 1件 = 1行 JSONL。tool名と安全な引数のみ。ページ本文・screenshot・検索結果は書かない。
  * - ファイルが64KBに達したら path → path.1 へローテーション（世代1つ、肥大化防止）。
