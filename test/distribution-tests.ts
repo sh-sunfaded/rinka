@@ -101,7 +101,7 @@ test("C6: 保存macroのlocal plaintext・mask・削除をJA/ENとREADMEへ明�
     "C6", "macro add", "macro list", "macro show", "macro delete", "--reveal",
     "local plaintext", "fill values", "header values", "MCP",
   ], EN);
-  requireTerms(read("README.md"), ["macro add", "macro list", "macro show", "macro delete", "--reveal", "0600"], "README.md");
+  requireTerms(read("README.ja.md"), ["macro add", "macro list", "macro show", "macro delete", "--reveal", "0600"], "README.ja.md");
   assert.ok(!read(JA).includes("現在このファイルは作らない"), "C6の保存fileを未作成と説明しない");
   assert.ok(!read(EN).includes("This file is not created currently"), "C6の保存fileを未作成と説明しない");
 });
@@ -115,10 +115,10 @@ test("C7: MCP macro管理・local administration guard・mask・データの流�
     "C7", "macro_add", "macro_list", "macro_show", "macro_delete", "RINKA_MACRO_ADMIN",
     "WRITE state", "always", "mask", "connected client to the native host", "named reference", "not implemented",
   ], EN);
-  requireTerms(read("README.md"), [
+  requireTerms(read("README.ja.md"), [
     "27本", "読み取り13", "書き込み13", "macro_add", "macro_list", "macro_show", "macro_delete",
     "RINKA_MACRO_ADMIN", "対象ガード", "適用外", "常に", "mask",
-  ], "README.md");
+  ], "README.ja.md");
   requireTerms(read("native-host/install/rinka-host.sh"), ["27本", "-ne 27"], "rinka-host.sh");
   requireTerms(read("tools/field-test.sh"), ["tools/list(27)", "27ツール"], "field-test.sh");
   assert.ok(!read(JA).includes("MCPのmacro管理工具と名前reference実行は未実装"), "C7管理工具を未実装のまま説明しない");
@@ -134,10 +134,10 @@ test("C8: 保存名run_macro・dryRun・全静的検査・原文実行とmask/�
     "C8", "run_macro", "macro", "dryRun", "parseMacro", "original saved values", "macro_show", "mask",
     "saved name", "audit",
   ], EN);
-  requireTerms(read("README.md"), [
+  requireTerms(read("README.ja.md"), [
     "C8", "run_macro", "macro", "dryRun:true", "parseMacro", "保存原文", "macro_show", "mask",
     "保存名",
-  ], "README.md");
+  ], "README.ja.md");
   assert.ok(!read(JA).includes("`run_macro`の名前referenceと保存 `macro` 実行は未実装"), "C8を未実装のまま説明しない");
   assert.ok(!read(EN).includes("Named `run_macro` references and saved macro execution remain unimplemented"), "C8を未実装のまま説明しない");
   assert.ok(!read(JA).includes("**保存 `macro` の名前reference実行（C8）**"), "実装済みC8を予定節へ残さない");
@@ -155,10 +155,10 @@ test("C9: run_macro応答上限・集約後truncation・副作用非巻き戻し
     "truncated", "completedSteps", "omittedSteps", "totalSteps", "tabsOmitted",
     "post-aggregation", "side effects", "not rolled back", "MCP envelope", "acceptance audit",
   ], EN);
-  requireTerms(read("README.md"), [
+  requireTerms(read("README.ja.md"), [
     "C9", "maxResponseBytes", "RINKA_MACRO_MAX_RESPONSE_BYTES", "67108864",
     "truncated", "tabsOmitted", "集約後", "副作用",
-  ], "README.md");
+  ], "README.ja.md");
   assert.ok(!read(JA).includes("`maxResponseBytes`と`RINKA_MACRO_MAX_RESPONSE_BYTES`は未実装"), "C9を未実装のまま説明しない");
   assert.ok(!read(EN).includes("`maxResponseBytes` and `RINKA_MACRO_MAX_RESPONSE_BYTES` are not implemented"), "C9を未実装のまま説明しない");
   assert.ok(!read(JA).includes("**`run_macro` 応答上限（C9）**"), "実装済みC9を予定節へ残さない");
@@ -176,10 +176,10 @@ test("C11: Unicode code-point paging・byte defense・監査とMCP envelopeの�
     "Unicode", "code point", "truncated", "nextOffset", "RINKA_READ_MAX_BYTES",
     "MCP envelope", "acceptance audit", "side effects",
   ], EN);
-  requireTerms(read("README.md"), [
+  requireTerms(read("README.ja.md"), [
     "C11", "RINKA_SLICE_CHARS", "100000", "1000000", "offset", "limit",
     "Unicode", "truncated", "nextOffset", "RINKA_READ_MAX_BYTES", "副作用", "85テスト", "31テスト",
-  ], "README.md");
+  ], "README.ja.md");
   assert.ok(!read(JA).includes("`offset`と`limit`は未実装"), "C11を未実装のまま説明しない");
   assert.ok(!read(EN).includes("`offset` and `limit` are not implemented"), "C11を未実装のまま説明しない");
 });
@@ -218,7 +218,7 @@ test("B0/B1: manifestのdata collection申告と文書が一致する", () => {
 });
 
 test("B0: ページデータが外部へ出ないという矛盾した断定を配布文書に残さない", () => {
-  const targets = ["README.md", JA, EN];
+  const targets = ["README.md", "README.ja.md", JA, EN];
   const forbidden = [
     "ページデータは自機から出ない",
     "データを一切収集しない",
@@ -233,8 +233,10 @@ test("B0: ページデータが外部へ出ないという矛盾した断定を�
       assert.ok(!text.includes(phrase.toLowerCase()), `${path}に矛盾文言「${phrase}」があります`);
     }
   }
-  assert.ok(read("README.md").includes("docs/PRIVACY.ja.md"), "READMEからJA privacy文書へリンクしていません");
-  assert.ok(read("README.md").includes("docs/PRIVACY.en.md"), "READMEからEN privacy文書へリンクしていません");
+  for (const path of ["README.md", "README.ja.md"]) {
+    assert.ok(read(path).includes("docs/PRIVACY.ja.md"), `${path}からJA privacy文書へリンクしていません`);
+    assert.ok(read(path).includes("docs/PRIVACY.en.md"), `${path}からEN privacy文書へリンクしていません`);
+  }
 });
 
 const PNG_SIZES: readonly number[] = [16, 32, 48, 64, 96, 128];
@@ -302,7 +304,7 @@ test("B1: Firefox 140・data collection taxonomy・technicalAndInteraction非申
   assert.deepEqual(collection.required, ["browsingActivity", "websiteContent", "websiteActivity"]);
   assert.deepEqual(collection.optional, ["personallyIdentifyingInfo", "authenticationInfo"]);
   assert.ok(!JSON.stringify(collection).includes("technicalAndInteraction"));
-  for (const path of [JA, EN, "README.md"]) {
+  for (const path of [JA, EN, "README.md", "README.ja.md"]) {
     const text = read(path);
     requireTerms(text, ["websiteActivity", "personallyIdentifyingInfo", "authenticationInfo", "B2"], path);
     assert.ok(!text.includes("technicalAndInteraction"), `${path}がtechnicalAndInteractionを申告しています`);
@@ -332,7 +334,7 @@ test("B2/C3/C4/C5: options_uiがuser gestureの同意toggleとarea別storage同�
   assert.ok(!script.includes("innerHTML"), "options.jsへinnerHTMLを使わないこと");
   const addonCapabilities = read("extension/capabilities.js");
   requireTerms(addonCapabilities, ["permissionsApi.request", "permissionsApi.remove", "permissionsApi.getAll", "readStorageAreas", "requireStorageArea", "setStorageArea"], "capabilities.js");
-  requireTerms(read("README.md"), ["fetch_page", "27本", "C2", "C3", "C4", "C5", "sessionStorage", "document.cookie", "IndexedDB"], "README.md");
+  requireTerms(read("README.ja.md"), ["fetch_page", "27本", "C2", "C3", "C4", "C5", "sessionStorage", "document.cookie", "IndexedDB"], "README.ja.md");
   requireTerms(read("extension/options.html"), ["fetch_page", "同一origin"], "options.html");
   requireTerms(addonCapabilities, ["fetch_page"], "capabilities.js");
   requireTerms(read("native-host/src/capabilities.ts"), ["fetch_page", "localStorage", "sessionStorage", "document.cookie", "IndexedDB"], "native-host/src/capabilities.ts");
@@ -465,10 +467,10 @@ test("C10: select集約・操作後navigation・fail-closedなexpectをJA/ENとR
     "C10", "selectedValues", "selectedTexts", "optionCount", "selectionTruncated",
     "tabAfter", "navigation", "pending", "committed", "unknown", "wait_tab", "acceptance audit",
   ], EN);
-  requireTerms(read("README.md"), [
+  requireTerms(read("README.ja.md"), [
     "C10", "selectedValues", "selectedTexts", "optionCount", "selectionTruncated",
     "tabAfter", "navigation", "pending", "committed", "unknown", "wait_tab", "85テスト", "31テスト",
-  ], "README.md");
+  ], "README.ja.md");
   requireTerms(read("test/c10-feature-tests.ts"), [
     "C10", "selectedValues", "selectedTexts", "selectionTruncated", "pending", "committed", "unknown",
   ], "test/c10-feature-tests.ts");
@@ -489,11 +491,11 @@ test("A2: Generic Linux installerの往復・PATH独立・RINKA_LAUNCHERと文�
     "RINKA_LAUNCHER", "--check", "--uninstall", ".local/lib/rinka", ".local/bin/rinka-host",
     ".mozilla/native-messaging-hosts", "0600",
   ], "tools/install-host.sh");
-  requireTerms(read("README.md"), [
+  requireTerms(read("README.ja.md"), [
     "A2", "~/.local/lib/rinka/", "~/.local/bin/rinka-host",
     "~/.mozilla/native-messaging-hosts/rinka.json", "RINKA_LAUNCHER", "--check", "--uninstall",
     "0600", "sudo", "repo直実行", "install済み", "tools/test-installer.sh", "31テスト",
-  ], "README.md");
+  ], "README.ja.md");
 });
 
 const pathWithOnly = (names: readonly string[]): string => {
@@ -538,10 +540,10 @@ test("A3: flakeとlockが入力・package出力・devShellを固定する", () =
     assert.equal(locked.rev, rev, `${name}のrevが固定されていません`);
     assert.equal(locked.narHash, narHash, `${name}のnarHashが固定されていません`);
   }
-  requireTerms(read("README.md"), [
+  requireTerms(read("README.ja.md"), [
     "A3", "nix build .#rinka", "nix develop", "RINKA_NODE",
     "result/lib/mozilla/native-messaging-hosts/rinka.json", "RINKA_NIX_BUILD=1", "31テスト",
-  ], "README.md");
+  ], "README.ja.md");
 });
 
 test("A3: RINKA_NODEは絶対pathを優先し、PATHのnode無しと不正値を検査する", () => {

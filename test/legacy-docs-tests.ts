@@ -16,7 +16,7 @@ export const registerLegacyDocsTests = (): void => {
   // ============ 10. docs整合（README表記・バージョンずれの機械検査・仕様会議第3回P6） ============
 
   test("docs: READMEのツール数表記は実装（TOOLS）と一致する", () => {
-    const readme = readFileSync(join(ROOT, "README.md"), "utf8");
+    const readme = readFileSync(join(ROOT, "README.ja.md"), "utf8");
     const write = TOOLS.filter((t) => isWriteTool(t.name)).length;
     const macro = 1;
     const read = TOOLS.length - write - macro;
@@ -39,7 +39,7 @@ export const registerLegacyDocsTests = (): void => {
   test("docs: READMEのテスト数表記はlegacy moduleのtest件数と一致する", () => {
     const src = LEGACY_TEST_FILES.map((name) => readFileSync(join(ROOT, "test", name), "utf8")).join("\n");
     const count = src.split("\n").filter((line) => line.trimStart().startsWith("test(")).length;
-    const readme = readFileSync(join(ROOT, "README.md"), "utf8");
+    const readme = readFileSync(join(ROOT, "README.ja.md"), "utf8");
     let stated = "";
     let searchFrom = 0;
     while (stated === "") {

@@ -305,7 +305,7 @@ test("A4: URL/引数とREADME・field-test・tool-definitions.tsの汎用診断�
 
   const launcher = readFileSync(LAUNCHER, "utf8");
   assert.ok(!launcher.includes("host/funnel落ち"));
-  requireTerms(readFileSync(join(ROOT, "README.md"), "utf8"), [
+  requireTerms(readFileSync(join(ROOT, "README.ja.md"), "utf8"), [
     "check [URL]", "diagnose [URL]", "diagnose --tailscale", "host/上流経路落ち", "31テスト",
   ]);
   requireTerms(readFileSync(join(ROOT, "tools/field-test.sh"), "utf8"), [

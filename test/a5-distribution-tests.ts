@@ -373,7 +373,8 @@ test("A5: native tarはpayload・sort・mode・uid/gid・mtimeを固定する", 
   const installer = entries.find((entry) => entry.name === `${prefix}tools/install-host.sh`);
   const manifest = entries.find((entry) => entry.name === `${prefix}extension/manifest.json`);
   const readme = entries.find((entry) => entry.name === `${prefix}README.md`);
-  assert.ok(launcher && installer && manifest && readme, "native installerのpayloadが不足しています");
+  const readmeJa = entries.find((entry) => entry.name === `${prefix}README.ja.md`);
+  assert.ok(launcher && installer && manifest && readme && readmeJa, "native installerのpayloadが不足しています");
   assert.equal(launcher.mode, 0o755);
   assert.equal(installer.mode, 0o755);
   assert.equal(manifest.mode, 0o644);
@@ -397,6 +398,7 @@ test("A5: reviewable source・test runner・手動Minisign gateを文書とarchi
     "flake.nix",
     "flake.lock",
     "README.md",
+    "README.ja.md",
     "LICENSE",
   ]) {
     assert.ok(names.includes(`${prefix}${required}`), `sourceに${required}がありません`);
@@ -409,7 +411,7 @@ test("A5: reviewable source・test runner・手動Minisign gateを文書とarchi
     "test/distribution-tests.ts",
     "tools/ts-style-check.sh",
   ], "tools/test.sh");
-  requireTerms(read("README.md"), [
+  requireTerms(read("README.ja.md"), [
     "A5",
     "tools/build-distribution.ts",
     "SHA256SUMS",
@@ -417,5 +419,5 @@ test("A5: reviewable source・test runner・手動Minisign gateを文書とarchi
     "Minisign",
     "55テスト",
     "鍵生成",
-  ], "README.md");
+  ], "README.ja.md");
 });

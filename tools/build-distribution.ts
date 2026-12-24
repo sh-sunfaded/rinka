@@ -296,6 +296,7 @@ export const buildDistribution = (rootDirectory: string, outputDirectory: string
       || file.path === "extension/manifest.json"
       || file.path === "tools/install-host.sh"
       || file.path === "README.md"
+      || file.path === "README.ja.md"
       || file.path === "LICENSE"
     );
     const nativeInputs: TarInput[] = nativeFiles.map((file) => ({

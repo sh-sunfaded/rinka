@@ -42,13 +42,17 @@ test("release gate: 公開textに禁止文言とem dashを残さない", () => {
   assert.deepEqual(findings, []);
 });
 
-test("release gate: READMEの全角括弧を半角へ統一する", () => {
-  const text = readFileSync(join(ROOT, "README.md"), "utf8");
-  const lines = text.split("\n")
-    .map((line, index) => ({ line, number: index + 1 }))
-    .filter((entry) => /[（）]/.test(entry.line))
-    .map((entry) => String(entry.number));
-  assert.deepEqual(lines, []);
+test("release gate: 日英READMEの全角括弧を半角へ統一する", () => {
+  const findings: string[] = [];
+  for (const name of ["README.md", "README.ja.md"]) {
+    const text = readFileSync(join(ROOT, name), "utf8");
+    const lines = text.split("\n")
+      .map((line, index) => ({ line, number: index + 1 }))
+      .filter((entry) => /[（）]/.test(entry.line))
+      .map((entry) => `${name}:${String(entry.number)}`);
+    findings.push(...lines);
+  }
+  assert.deepEqual(findings, []);
 });
 
 test("release gate: 各source fileを40,000バイト以下に保つ", () => {

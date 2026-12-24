@@ -1,18 +1,20 @@
-# rinka(燐火)
+# rinka (Refire)
 
-Firefox を [Vibe Work](https://vibe.mistral.ai) の Custom MCP Connector に繋ぐ橋。ツールバーアイコンで **OFF / READ / WRITE の3状態を循環切替**し、AIからブラウザへの読み取り・操作を状態で制御する。READは読み取り13工具、WRITEは書き込み13工具。書込みは即時実行・取消し不可で、放置するとREADへ自動で戻る。既存22工具を連続実行するマクロ `run_macro` と、保存 `macro` を管理する4工具もある(下記)。
+English | [日本語](README.ja.md)
 
-## 特長
+A bridge to connect Firefox to [Vibe Work](https://vibe.mistral.ai)'s Custom MCP Connector. Cycles **OFF / READ / WRITE in 3 states** with the toolbar icon, controlling AI's reading・operation of the browser by state. READ has 13 read tools, WRITE has 13 write tools. Writes execute immediately and cannot be undone; if left alone they automatically fall back to READ. There are also 4 tools to manage the macro `run_macro` that continuously executes the existing 22 tools and the saved `macro` (below).
 
-- **依存ゼロ**: native-host・テスト・xpiパッケージャーまで、すべてNode 22の標準ライブラリのみで動く(`--experimental-strip-types`)。npm install も web-ext も不要
-- **露出は使用時のみ**: OFF＝hostプロセスそのものが存在しない(Firefoxがkillする)。listenする者自体がいない状態をOSが強制
-- **鍵はBearer 1つ**: トークンは `~/.config/rinka/token`(0600)。権限が緩ければ起動拒否
-- **書き込みは3層ガード**(fail-closed。下記「書込みのガード」)
-- **privateウィンドウは機械的不可視**: `incognito: "not_allowed"`
-- **履歴はhistory APIのみ**: 生の `places.sqlite` には触らない
-- **監査ログに本文なし**: 引数と書込み系の実行前URLのみ。fill値は長さのみ。`fetch_url` のヘッダー値(Bearer等)も名前とバイト長のみ、`read_storage` の値も記録せずキー名・areaとIndexedDBのdatabase/storeのみ
+## Features
 
-## 仕組み
+- **Zero dependencies**: From native-host・tests・xpi packager, everything runs on only the Node 22 standard library (`--experimental-strip-types`). No npm install or web-ext needed
+- **Exposure only in use**: OFF = the host process itself does not exist (Firefox kills it). The OS forces a state where nothing itself is listening
+- **One Bearer key**: Token is `~/.config/rinka/token` (0600). Refuses startup if permissions are loose
+- **Writes have 3-layer guards** (fail-closed, see "Write guards" below)
+- **Private windows mechanically invisible**: `incognito: "not_allowed"`
+- **History via history API only**: Does not touch raw `places.sqlite`
+- **No body in audit logs**: Only arguments and pre-execution URLs of write operations. fill values are length only. `fetch_url` header values (Bearer etc.) are name and byte length only; `read_storage` values are not recorded, only key names・area and IndexedDB database/store
+
+## Mechanism
 
 ```
 Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
@@ -22,211 +24,211 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
                                                  Firefox
 ```
 
-- **トグル＝プロセス管理**。ON: アドオンが `connectNative("rinka")` → Firefoxがhostをspawn → hostが `127.0.0.1:8765/mcp` を開き `{t:"ready", port}` を返す。OFF: `port.disconnect()` → Firefoxがhostをkill → リスナー消滅。「露出は使用時のみ」を手順でなくOSが強制する。
-- READ→WRITEはプロセスを増やさない状態切替。アドオンが `{t:"mode", v:"write"}` をhostへ通知し、対象ガードを初期化(WRITE突入時のアクティブタブ1枚のみ書込み可に・突入時のoriginを記録して固定)して、タイマーを開始する。WRITE→READはタイマー(`RINKA_WRITE_TIMEOUT_SECONDS`、既定1800秒・書込みcmd毎にリセット)で自動落下。
-- ページ読み取りは innerText(依存ゼロ・SPA対応)。
+- **Toggle = process management**. ON: the addon calls `connectNative("rinka")` → Firefox spawns the host → host opens `127.0.0.1:8765/mcp` and returns `{t:"ready", port}`. OFF: `port.disconnect()` → Firefox kills the host → listener disappears. The OS, not the procedure, enforces "exposure only in use".
+- READ→WRITE is a state switch without increasing processes. The addon notifies the host of `{t:"mode", v:"write"}` and initializes the target guard (only 1 active tab at WRITE entry becomes writable・records and fixes the origin at entry), then starts a timer. WRITE→READ falls automatically via timer (`RINKA_WRITE_TIMEOUT_SECONDS`, default 1800 seconds, reset per write cmd).
+- Page reading is innerText (zero dependencies, SPA compatible).
 
-## ツール27本(読み取り13＋書き込み13＋マクロ1)
+## 27 tools (13 read + 13 write + 1 macro)
 
-### 読み取り(READ/WRITE両状態で可)
+### Read (usable in both READ/WRITE states)
 
-| ツール | 内容 | 上限 |
+| Tool | Content | Limit |
 | --- | --- | --- |
-| `list_tabs` | タブ一覧(tabId / URL / タイトル / active) |  |
-| `read_tab` | 指定タブの本文をinnerTextで1回全文 | 既定64KB |
-| `screenshot` | 指定タブのPNG(base64) | 既定4MB |
-| `search_history` | 履歴キーワード検索(新しい順) | 既定20件 |
-| `select_options` | select要素の選択肢とC10の選択集約を列挙(value・表示文言・selected・selectedValues/selectedTexts/optionCount。page_fillに渡す値の調査用) | 8要素・各50選択肢・contentと集約の合計64KB |
-| `page_probe` | セレクタに一致する要素を列挙(tag/id/class/text/href/src/value/checked/矩形/中心座標/可視性の固定欄のみ。srcはimg/script/iframe等の該当タグのみ非null。checkedはinput[type=checkbox/radio]のみ真偽値でラジオ・チェック欄の選択状態を機械検収できる(v0.4.5)。valueはinput[type=password]では`***`にマスクされ平文は返らない(v0.4.6)。任意JSは実行しない。page_clickのx/yや実class・hrefの調査用) | 50要素・class上位5・各文言60字・64KB |
-| `table_read` | 表(table)の構造を列挙(headers/rows/行数。rowspan/colspanは平置きの既知限界) | 8表・各50行×30欄・64KB |
-| `wait_tab` | タブが条件を満たすまで待つ(urlContains/textContainsの先着。タイムアウトはmatched=nullでエラーにしない) | 500ms間隔・既定5秒・上限10秒 |
-| `fetch_url` | 指定URLを拡張fetchでGET/HEAD取得(cookie込み・CORS免除。送り先はrinkaがopen_tabで開いたタブと同一origin限定・対象外は拒否。`Authorization`はB2の同意まで既定拒否。値は監査に残らない。HTTP 401/403等はエラーでなく本文付きで返る) | headers 10件・本文100k字スライス後64KB |
-| `fetch_page` | 指定タブのページ本人のfetchで同一originのURLをGET/HEAD取得(C2。`credentials:"include"`・`redirect:"error"`固定。CORS/CSP/cookie規則を迂回せず、拡張fetchへのfallbackなし。`authenticationInfo`の同意まで既定拒否。任意header・userinfo・POSTは拒否) | 本文100k字スライス後64KB |
-| `read_storage` | 指定タブのlocalStorage/sessionStorage/document.cookie/IndexedDBから1つの値を読み取り(C3/C4/C5。`area:"local"|"session"|"cookie"|"indexeddb"`、省略時local。area別既定OFF同意。cookieはMAIN worldの`document.cookie`だけを解析し、IndexedDBはdatabase/store指定・readonly・直接`openCursor(key)`だけを使う。一覧・書込み・fetch fallback不可。値は監査に残らずtabId/key/areaとIndexedDBのdatabase/storeのみ記録) | key・database・storeは各1〜200字(cookieのkeyはASCII token)・値100k字スライス後64KB |
+| `list_tabs` | Tab list (tabId / URL / title / active) |  |
+| `read_tab` | Full text of specified tab once with innerText | default 64KB |
+| `screenshot` | PNG of specified tab (base64) | default 4MB |
+| `search_history` | History keyword search (newest first) | default 20 items |
+| `select_options` | Enumerates options of select elements and C10 selection aggregation (value・display text・selected・selectedValues/selectedTexts/optionCount. For investigating values to pass to page_fill) | 8 elements・50 options each・64KB total of content and aggregation |
+| `page_probe` | Enumerates elements matching selectors (fixed fields only: tag/id/class/text/href/src/value/checked/rect/center coordinates/visibility. src is non-null only for corresponding tags such as img/script/iframe. checked is boolean only for input[type=checkbox/radio], allowing machine acceptance of radio・checkbox selection state (v0.4.5). value is masked to `***` for input[type=password] and plaintext is not returned (v0.4.6). No arbitrary JS is executed. For investigating page_click x/y and actual class・href) | 50 elements・top 5 class・60 chars each text・64KB |
+| `table_read` | Enumerates structure of tables (headers/rows/row count. rowspan/colspan are known limits of flat layout) | 8 tables・50 rows × 30 fields each・64KB |
+| `wait_tab` | Waits until tab meets conditions (first come of urlContains/textContains. Timeout does not error, matched=null) | 500ms interval・default 5 sec・max 10 sec |
+| `fetch_url` | GET/HEAD the specified URL with extension fetch (with cookies・CORS exempt. Destination limited to same origin as tabs opened by rinka with open_tab・others rejected. `Authorization` denied by default until B2 consent. Values do not remain in audits. HTTP 401/403 etc. returned with body, not as errors) | headers 10 items・after 100k-char body slice 64KB |
+| `fetch_page` | GET/HEAD same-origin URLs with the page's own fetch of specified tab (C2. Fixed `credentials:"include"`・`redirect:"error"`. Does not bypass CORS/CSP/cookie rules, no fallback to extension fetch. `authenticationInfo` denied by default until consent. Arbitrary headers・userinfo・POST rejected) | after 100k-char body slice 64KB |
+| `read_storage` | Reads one value from localStorage/sessionStorage/document.cookie/IndexedDB of specified tab (C3/C4/C5. `area:"local"|"session"|"cookie"|"indexeddb"`, default local when omitted. Per-area default OFF consent. Cookies parse only MAIN world's `document.cookie`, IndexedDB specifies database/store・readonly・uses only direct `openCursor(key)`. No listing・writes・fetch fallback. Values do not remain in audits; only tabId/key/area and IndexedDB database/store recorded) | key・database・store each 1–200 chars (cookie keys ASCII tokens)・after 100k-char value slice 64KB |
 
-| `macro_list` | 保存 `macro` の名前・step数・modeだけを一覧(C7。browser backendを使わない) | namesのみ・step本文なし |
-| `macro_show` | 保存 `macro` を1件表示(C7。fill値と `header` 値は常に`***`へmask。MCPに`--reveal`相当はない) | fill/header値はmask |
+| `macro_list` | Lists only names・step counts・mode of saved `macro` (C7. Does not use browser backend) | names only・no step bodies |
+| `macro_show` | Shows 1 saved `macro` (C7. fill values and `header` values always masked to `***`. No MCP equivalent of `--reveal`) | fill/header values masked |
 
-### 書き込み(WRITE状態のみ・即時実行)
+### Write (WRITE state only・immediate execution)
 
-| ツール | 内容 |
+| Tool | Content |
 | --- | --- |
-| `open_tab` | 新規タブでURLを開く(http/httpsのみ。開いたタブは自開タブ＝書込み対象になる) |
-| `close_tab` | 指定タブを閉じる(rinkaの自開タブか、WRITE開始時のアクティブタブのみ) |
-| `activate_tab` | 指定タブを前面へ(全タブ可。ただし書込み対象集合は広げない) |
-| `navigate_tab` | 指定タブをURLへ遷移(http/httpsのみ・2048字上限) |
-| `reload_tab` | 再読み込み(bypassCache可) |
-| `go_back` / `go_forward` | 履歴を1つ戻る/進む(戻り先は事前検証不能・既知限界) |
-| `page_click` | CSSセレクタ(一意ヒット必須)または座標でクリック |
-| `page_fill` | フォーム一括入力(input/textarea/select/contenteditable・1〜20欄・全欄事前検査で1欄不合格なら全欄不実行)。optional同意はB2参照 |
-| `page_scroll` | 主フレームをスクロール(up/down・1〜10000px) |
-| `page_key` | 固定13語彙のkeyをactiveElementへ1〜20回合成。modifier・F5・任意JS/文字列は拒否。`isTrusted:false`で送信/編集/既定動作は保証外 |
+| `open_tab` | Opens URL in a new tab (http/https only. Opened tabs become self-opened tabs = write targets) |
+| `close_tab` | Closes specified tab (only rinka's self-opened tabs or the active tab at WRITE start) |
+| `activate_tab` | Brings specified tab to front (all tabs allowed. But does not widen the write target set) |
+| `navigate_tab` | Navigates specified tab to URL (http/https only・2048 char limit) |
+| `reload_tab` | Reload (bypassCache allowed) |
+| `go_back` / `go_forward` | Back/forward one history entry (destination cannot be pre-verified・known limitation) |
+| `page_click` | Click with CSS selector (unique hit required) or coordinates |
+| `page_fill` | Bulk form input (input/textarea/select/contenteditable・1–20 fields・all fields pre-checked; if one field fails, none of all fields execute). Optional consent see B2 |
+| `page_scroll` | Scroll main frame (up/down・1–10000px) |
+| `page_key` | Synthesizes fixed 13-vocabulary keys to activeElement 1–20 times. modifiers・F5・arbitrary JS/strings rejected. With `isTrusted:false`, submission/edit/default actions are not guaranteed |
 
-| `macro_add` | MCP clientから受けたstep定義を保存 `macro` へ追加(C7。WRITE状態＋`RINKA_MACRO_ADMIN=true`が必須。browser対象 `guard` は適用外) |
-| `macro_delete` | 保存 `macro` を1件削除(C7。WRITE状態＋`RINKA_MACRO_ADMIN=true`が必須。browser対象 `guard` は適用外) |
+| `macro_add` | Adds step definitions received from MCP client to saved `macro` (C7. Requires WRITE state＋`RINKA_MACRO_ADMIN=true`. browser target `guard` not applicable) |
+| `macro_delete` | Deletes 1 saved `macro` (C7. Requires WRITE state＋`RINKA_MACRO_ADMIN=true`. browser target `guard` not applicable) |
 
-### マクロ(受付は両状態で可・実行はステップ毎のガードに従う)
+### Macro (acceptance allowed in both states・execution follows per-step guards)
 
-| ツール | 内容 |
+| Tool | Content |
 | --- | --- |
-| `run_macro` | 既存22工具の呼び出し列をinline `steps` またはC6/C7の保存名 `macro` からhost内で連続実行(ステップ1〜20・`dryRun` 既定true・C8、応答上限C9、select/遷移expectはC10) |
+| `run_macro` | Continuously executes in host a call sequence of existing 22 tools from inline `steps` or saved name `macro` of C6/C7 (steps 1–20・`dryRun` default true・C8, response limit C9, select/transition expects C10) |
 
-- **データであってコードでない**: ステップの `call` は既知22工具名のみ(`run_macro` 自身の再帰は静的拒否)。マクロは新しい能力を足さない(`page_evaluate` は作らない)
-- **ラベル参照**: タブは `open_tab` ステップが束縛したラベル(`"tab": "t1"`)でのみ参照でき、`args` への `tabId` 直指定は受付拒否。書込み先は常にこのマクロで開いた自開タブに閉じる
-- **受付時の静的検査**: inlineと保存名のどちらも、ラベルの束縛順序・期待値の語彙・各ステップ引数を、実行前に全部検査する。`dryRun` の既定は `true` でこの検査のみ(実行は `dryRun:false` を明示)
-- **実行は既存経路**: modeガード・対象ガード・固定リミッタ・B2強制・監査はステップ毎に作動する(READ時の書込みはそのステップで停止)
-- **fail_fast固定**: 失敗ステップ・期待値不一致で即停止し部分レポートを返す。予算(`RINKA_MACRO_BUDGET_SECONDS`・既定300秒)を超えても打ち切り
-- **期待値(expect)**: read_tabは `urlContains` / `text`、select_optionsは `selectedValues` / `selectedTexts` / `optionCount`、page_fillは `valueLengths`と `urlContains` の併用、その他の操作系は `urlContains` を指定できる(C10)。当該ステップの結果欄だけを照合し、select配列は順序まで完全一致、遷移URLは `committed` な `tabAfter` だけを対象にする
-- **監査**: 受付1行(名前・ステップ数・dryRunのみ)＋ステップ毎の既存監査行。実行時はレポート末尾に `list_tabs` の結果を同梱する(整合確認)
+- **Data, not code**: Step `call` is only known 22 tool names (recursion of `run_macro` itself statically rejected). Macros do not add new capabilities (no `page_evaluate`)
+- **Label references**: Tabs can only be referenced by labels bound by `open_tab` steps (`"tab": "t1"`); direct `tabId` specification in `args` is rejected at acceptance. Write destinations are always closed on self-opened tabs opened by this macro
+- **Static inspection at acceptance**: Both inline and saved names fully inspect label binding order・expectation vocabularies・each step's arguments before execution. `dryRun` default is `true` and is this inspection only (execution requires explicit `dryRun:false`)
+- **Execution via existing paths**: mode guards・target guards・fixed limiters・B2 enforcement・audits work per step (writes during READ stop at that step)
+- **fail_fast fixed**: Stops immediately on failed steps・expectation mismatches and returns partial report. Also cut off when exceeding budget (`RINKA_MACRO_BUDGET_SECONDS`・default 300 sec)
+- **Expectations (expect)**: read_tab has `urlContains` / `text`, select_options has `selectedValues` / `selectedTexts` / `optionCount`, page_fill combines `valueLengths` and `urlContains`, other operation tools can specify `urlContains` (C10). Only the result fields of that step are matched; select arrays require complete match including order; transition URLs target only `committed` `tabAfter`
+- **Audit**: 1 line at acceptance (name・step count・dryRun only) + existing audit lines per step. At execution, `list_tabs` results are bundled at the end of the report (consistency check)
 
-#### C6/C7/C8 名前付き `macro` のlocal CLI・MCP管理・保存名実行
+#### C6/C7/C8 Named `macro` local CLI・MCP management・saved-name execution
 
-`rinka-host.sh macro add NAME [JSON_FILE|-]`、`macro list`、`macro show NAME`、`macro delete NAME` と、MCPの `macro_add` / `macro_list` / `macro_show` / `macro_delete` が同じ保存先を使う。保存先は `~/.config/rinka/macros.json`(`RINKA_MACROS_PATH` で絶対pathへ変更可)で、0600のローカルplaintext。名前は `^[a-z][a-z0-9_-]{0,63}$`、100件、各1〜20 steps、全体1MBまで。symlink・0600以外の権限・破損 `file` はfail-closedで拒否し、lockと同 `directory` 内の原子的置き換えで同時更新を扱う。
+`rinka-host.sh macro add NAME [JSON_FILE|-]`, `macro list`, `macro show NAME`, `macro delete NAME` and MCP's `macro_add` / `macro_list` / `macro_show` / `macro_delete` use the same storage. Storage is `~/.config/rinka/macros.json` (changeable to absolute path with `RINKA_MACROS_PATH`), local plaintext 0600. Names match `^[a-z][a-z0-9_-]{0,63}$`, 100 items, 1–20 steps each, 1MB total. symlinks・permissions other than 0600・corrupted `file` are rejected fail-closed; concurrent updates handled by atomic replacement in the same `directory` as the lock.
 
-fill値やtokenがstepsに入り得るため、CLIの `macro show` はfill値と `header` 値を既定で `***` に `mask` し、原文はlocalの `--reveal` を明示した場合だけ表示する。MCPの `macro_show` は常に `mask` し、`reveal` 引数を拒否する。`macro_list` は名前・step数・modeだけを返す。個別削除はCLIまたはMCPのdelete、全件削除は `file` の削除。
+Because fill values or tokens can enter steps, CLI `macro show` masks fill values and `header` values to `***` by default; original text is shown only when local `--reveal` is explicitly given. MCP `macro_show` always `mask`s and rejects `reveal` arguments. `macro_list` returns only names・step counts・mode. Individual deletion is CLI or MCP delete; delete all is deletion of `file`.
 
-MCPの `macro_list` / `macro_show` はREAD、`macro_add` / `macro_delete` はWRITE。後者にはWRITE状態に加えて、localで明示設定する `RINKA_MACRO_ADMIN=true` が必須で、既定はfalse。browserの対象 `tab` が無いため対象・origin guardは適用外で、browser backendを呼ばない。local CLI自体が明示的なlocal操作なので、CLIへこの環境変数は要求しない。
+MCP `macro_list` / `macro_show` are READ, `macro_add` / `macro_delete` are WRITE. The latter additionally requires `RINKA_MACRO_ADMIN=true` set explicitly locally (default false). Because there is no browser target `tab`, target・origin guards are not applicable and it does not call the browser backend. The local CLI itself is explicit local operation, so this environment variable is not required for CLI.
 
-`macro_add` の定義は接続済みclientからnative hostへ渡り、local fileへ保存される。一覧と `mask` 済みの表示結果はclientへ戻る。監査には名前とstep数だけを記録し、step本文・fill/header値・browser URLを残さない。C7の保存時検査はC6と同じ `storage` の形・名前・上限で、`parseMacro` による全tool/args/labelの静的検査ではない。
+`macro_add` definitions pass from connected client to native host and are saved to local file. List and `mask`ed display results return to client. Audits record only name and step count; no step bodies・fill/header values・browser URLs. C7 storage-time inspection has the same `storage` shape・name・limits as C6, but is not full static inspection of all tool/args/label via `parseMacro`.
 
-C8の `run_macro` は `steps` と `macro` を排他で受付け、同時指定・両方不在・未知引数を拒否する。`{ "macro": "NAME", "dryRun": false }` は同じlock・0600・symlink/破損検査で保存 `macro` を読み、監査・ `backend` の前に `parseMacro` による全tool/args/label検査を行う。既定は `dryRun:true` で `backend` を呼ばず、不存在名と静的検査失敗も監査前に拒否する。実行時だけfill/headerの保存原文を使い、既存のstep毎の `callTool` へ渡す。`macro_show` の `mask` は変えず、受付監査は保存名・step数・dryRunだけで、step本文とfill/header値を残さない。
+C8's `run_macro` accepts `steps` and `macro` exclusively, rejecting simultaneous specification・both absent・unknown arguments. `{ "macro": "NAME", "dryRun": false }` reads the saved `macro` with the same lock・0600・symlink/corruption checks, and before audit・`backend` performs full tool/args/label inspection via `parseMacro`. Default is `dryRun:true` and does not call `backend`; nonexistent names and static inspection failures are also rejected before audit. Only at execution does it use original saved fill/header and pass to existing per-step `callTool`. `macro_show`'s `mask` is unchanged; acceptance audit keeps only saved name・step count・dryRun, no step bodies and fill/header values.
 
-#### C9 `run_macro` の応答上限
+#### C9 `run_macro` response limit
 
-`maxResponseBytes` は `run_macro` のresult objectを `JSON.stringify` したUTF-8バイト長の上限で、1〜67108864を指定できる。`RINKA_MACRO_MAX_RESPONSE_BYTES` は環境側のcapで、未設定と空文字は無制限。呼び出し側は環境capと同じか小さい値だけを選べ、両方未設定なら既存応答を変えない。非超過の応答にもtruncation metadataを追加しない。
+`maxResponseBytes` is the limit of UTF-8 byte length of `JSON.stringify` of `run_macro`'s result object, specifiable 1–67108864. `RINKA_MACRO_MAX_RESPONSE_BYTES` is the environment-side cap; unset and empty string are unlimited. Callers can only choose values the same as or smaller than the environment cap; if both unset, existing responses are unchanged. No truncation metadata is added to non-exceeding responses.
 
-超過時は集約後の応答だけを制限し、末尾の `tabs` を先に省略してから、完全なstep reportの最長prefixを残す。JSON値を途中で切らず、`truncated`、`completedSteps`、`omittedSteps`、`totalSteps`、`maxResponseBytes`、該当時の `tabsOmitted` を付与する。小さすぎてmetadataさえ収まらない上限は、保存macroの読込と全静的検査の後、受付監査とbrowser backendの前に拒否する。
+On exceed, only the aggregated response is limited: omits trailing `tabs` first, then keeps the longest prefix of the complete step report. Does not cut JSON values midway; adds `truncated`, `completedSteps`, `omittedSteps`, `totalSteps`, `maxResponseBytes`, and `tabsOmitted` when applicable. Limits too small even for metadata are rejected after loading saved macro and all static inspections, before acceptance audit and browser backend.
 
-これは実行cancel・メモリ/CPU上限ではなく、省略したstepは実行済みであり得る。副作用は巻き戻さない。外側のMCP envelope全体もこの上限の対象外なので、`screenshot` 等を含む巨大な応答では上限を設定すること。
+This is not execution cancel or memory/CPU limit; omitted steps may have executed. Side effects are not rolled back. The outer MCP envelope as a whole is also outside this limit's target, so set the limit for huge responses including `screenshot` etc.
 
-#### C10 select集約と操作後 `navigation`
+#### C10 select aggregation and post-operation `navigation`
 
-`select_options` は `content` に加え、select順・option順の `selectedValues` / `selectedTexts` と、50件の表示上限を適用する前の合計 `optionCount` を返す。8select返却・ `optionCount > options.length` ・既存の60字切り詰めで `selectionTruncated:true`。`run_macro` のselect expectは `selectionTruncated` が `false` の時だけ順序完全一致で評価し、`optionCount` は0以上の安全な整数。`content` と集約のJSON合計に `RINKA_READ_MAX_BYTES` を適用し、超過は拒否する。
+`select_options` returns, in addition to `content`, `selectedValues` / `selectedTexts` in select order・option order and total `optionCount` before applying the 50-item display limit. With 8-select return・`optionCount > options.length`・existing 60-char truncation, `selectionTruncated:true`. `run_macro`'s select expect evaluates with order-complete match only when `selectionTruncated` is `false`; `optionCount` is a safe integer ≥ 0. `RINKA_READ_MAX_BYTES` applies to the JSON total of `content` and aggregation; exceed is rejected.
 
-操作系8工具は実行前 `tab` に直後の `tabAfter` / `navigation` を添える。`loading` は `pending`、`complete` かつURL変化だけが `committed`、same-URL `complete` と後取得失敗は `unknown`(後者は `tabAfter:null`)。操作系の `expect.urlContains` は `committed` な `tabAfter` だけを照合し、`pending`・`unknown`・`null`・不正形は不一致として `wait_tab` へ案内する。`page_fill` は `valueLengths` と併用可。直後観測で実行取消しや遷移完了を保証せず、受付監査は名前・ステップ数・dryRunのまま、manifest permissionも追加しない。
+The 8 operation tools attach immediate `tabAfter` / `navigation` to pre-execution `tab`. `loading` is `pending`; only `complete` with URL change is `committed`; same-URL `complete` and post-acquisition failure are `unknown` (latter has `tabAfter:null`). Operation `expect.urlContains` matches only `committed` `tabAfter`; `pending`・`unknown`・`null`・malformed are mismatches and guide to `wait_tab`. `page_fill` can be combined with `valueLengths`. Immediate observation does not guarantee execution cancel or transition completion; acceptance audit remains name・step count・dryRun, and manifest permissions are not added.
 
-#### C11 response paging(`offset`/`limit`)
+#### C11 response paging (`offset`/`limit`)
 
-`read_tab`・`fetch_url`・`fetch_page`・`read_storage` をUnicode code point単位でpage分割する `offset`/`limit` を追加。`RINKA_SLICE_CHARS` が既定と上限(既定100000、1〜1000000)。明示指定または超過時だけ `truncated`/`nextOffset` を返す。`RINKA_READ_MAX_BYTES` で切った後は返したcode point数から再計算。副作用は巻き戻さずMCP envelopeも対象外。受付監査へ `offset`/`limit` は記録しない。詳細はdocsのC11節。
+Adds `offset`/`limit` that page-splits `read_tab`・`fetch_url`・`fetch_page`・`read_storage` in Unicode code point units. `RINKA_SLICE_CHARS` is the default and upper limit (default 100000, 1–1000000). Only on explicit specification or exceed does it return `truncated`/`nextOffset`. After cutting with `RINKA_READ_MAX_BYTES`, recalculated from returned code point count. Side effects are not rolled back and MCP envelope is out of target. `offset`/`limit` are not recorded in acceptance audit. Details in docs C11 section.
 
-ページ由来の本文・URL・タイトルは信頼できないデータ。ツールの説明に明記し、本文は `<rinka-page-content untrusted="true">` で包んで返す。本文中に包装の閉じタグと同じ文言が含まれていても包装から脱出しないようエスケープする(脱出防止)。
+Page-derived bodies・URLs・titles are untrusted data. Stated explicitly in tool descriptions; bodies are wrapped and returned in `<rinka-page-content untrusted="true">`. Escapes so that even if the same wording as the wrapper's closing tag is contained in the body, it does not escape the wrapper (escape prevention).
 
-操作系の `tab` は実行前、`tabAfter` / `navigation` は直後観測。`pending` や `unknown` を成功へ読み替えず、完了待ちには `wait_tab`、本文確認には `read_tab` を使う。
+Operation `tab` is pre-execution; `tabAfter` / `navigation` are immediate observation. Does not reinterpret `pending` or `unknown` as success; use `wait_tab` for completion waiting and `read_tab` for body confirmation.
 
-## 書込みのガード
+## Write guards
 
-3層構造。すべての検査は失敗方向(fail-closed)に倒している。
+3-layer structure. All inspections fail toward the failure direction (fail-closed).
 
-- **1. 一次modeガード(addon)**: 書込みcmdはWRITE状態でなければ拒否(案内文言付き)
-- **2. 対象ガード(addon)**: WRITE区間中にrinka自身が `open_tab` した自開タブ＋WRITE突入時のアクティブタブ1枚のみ書込み可。それ以外のユーザータブは拒否。`activate_tab` は全タブ可だが対象集合を拡張しない。ガードの純関数は `extension/guards.js`(`rinkaGuards`)にあり、Node側テストが直接検査する
-- **3. origin固定(addon)**: 突入時タブはWRITE突入時点のoriginに固定され、書込み時点で別originへ遷移していれば拒否(サイトをまたぐ遷移から入力欄を守る)。自開タブはrinka自身が遷移先を選ぶため対象外
-- **4. 二次modeガード(host)**: tools.ts が直前のmode通知と突き合わせ、不整合なら拒否(addon改竄・bugへの保険)
+- **1. Primary mode guard (addon)**: Write cmds are rejected unless in WRITE state (with guidance wording)
+- **2. Target guard (addon)**: During WRITE interval, only rinka's self-opened tabs opened by `open_tab` + 1 active tab at WRITE entry are writable. Other user tabs are rejected. `activate_tab` is allowed for all tabs but does not expand the target set. The guard's pure function is in `extension/guards.js` (`rinkaGuards`), directly inspected by Node-side tests
+- **3. Origin fixation (addon)**: Entry tab is fixed to the origin at WRITE entry; if it has transitioned to a different origin at write time, rejected (protects input fields from cross-site transitions). Self-opened tabs are out of target because rinka itself chooses the destination
+- **4. Secondary mode guard (host)**: tools.ts cross-checks with the immediately previous mode notification and rejects on inconsistency (insurance against addon tampering・bugs)
 
-固定リミッタ(設定で解けない固定線):
+Fixed limiters (fixed lines that cannot be resolved by settings):
 
-- 書込み対象タブのURLは **http/httpsのみ**(about:/file:/chrome:/moz-extension:/data:/javascript:/view-source: への書込みは固定拒否)
-- `open_tab` / `navigate_tab` のURLもhttp/httpsのみ・2048字上限
-- **sudo fill**: password欄への `page_fill` は `RINKA_SUDO_FILL=1` が許可し、かつ `RINKA_SUDO_FILL_URLS`(カンマ区切り。`RINKA_SUDO_FILL=1` のとき空は**起動拒否**・fail-closed)の**境界照合**(origin完全一致＋パス境界。`startsWith` 不採用＝`bank.example.evil.com` 型バイパス対策・allowlistが空のまま届いても**全拒否**)に通るときだけ実行。照合はbackgroundのguards.js純関数で行い、in-pageへは結果の真偽のみ渡す
+- URLs of write target tabs are **http/https only** (writes to about:/file:/chrome:/moz-extension:/data:/javascript:/view-source: fixed-rejected)
+- `open_tab` / `navigate_tab` URLs are also http/https only・2048 char limit
+- **sudo fill**: `page_fill` to password fields is allowed only when `RINKA_SUDO_FILL=1` permits and passes **boundary matching** of `RINKA_SUDO_FILL_URLS` (comma-separated. Empty when `RINKA_SUDO_FILL=1` is **startup rejection**・fail-closed) (origin complete match＋path boundary. `startsWith` not adopted = countermeasure against `bank.example.evil.com` type bypass・if allowlist arrives empty **all rejected**). Matching is done by background guards.js pure function and only the boolean result of truth/falsity is passed to in-page
 
-READ工具 `fetch_url` にも対象ガードと同型のorigin限定がある: 送り先はrinkaが `open_tab` で開いたタブと同一originのみ。GET/HEADのみ(POST等は対象外)。ヘッダー値は監査ログに残らない
+READ tool `fetch_url` also has origin limitation of the same shape as the target guard: destination is only same origin as tabs opened by rinka with `open_tab`. GET/HEAD only (POST etc. out of target). Header values do not remain in audit logs.
 
-C2の `fetch_page` はこれと別経路で、対象タブのページ本人(page principal、MAIN world)がfetchする。要求URLはタブと同一originの絶対http(s)に限定し、要求・応答のoriginをin-page・addon・hostの3段で照合する。`credentials: "include"` と `redirect: "error"` は固定で、任意header・credential/redirect上書き・関数・未知引数・拡張fetch fallbackはない。工具全体が `authenticationInfo` の同意対象で、hostはbackend・監査の前、addonはin-page実行の直前に拒否する。監査はtabId・要求URL・methodだけで、応答本文とcookie値を記録しない。
+C2's `fetch_page` is a separate path; it fetches with the target tab's page itself (page principal, MAIN world). Required URLs are limited to same-origin absolute http(s) as the tab, and request・response origins are matched in 3 stages: in-page・addon・host. `credentials: "include"` and `redirect: "error"` are fixed; no arbitrary headers・credential/redirect overrides・functions・unknown arguments・extension fetch fallback. The whole tool is a `authenticationInfo` consent target; host rejects before backend・audit, addon right before in-page execution. Audits record only tabId・required URL・method, no response bodies and cookie values.
 
-C7の `macro_add` / `macro_delete` はlocal fileだけを変更するため、browserの対象tab・origin guardは適用外。代わりにBearer、WRITE状態、localの `RINKA_MACRO_ADMIN=true` をすべて要求する。管理工具を `run_macro` のstepから実行することも静的に拒否し、C8の保存step実行も既存のstep毎のmode・対象・origin guardを再適用する。
+C7's `macro_add` / `macro_delete` only change local files, so browser target tab・origin guards are not applicable. Instead they require all of Bearer, WRITE state, and local `RINKA_MACRO_ADMIN=true`. Executing admin tools from `run_macro` steps is also statically rejected, and C8 saved-step execution re-applies existing per-step mode・target・origin guards.
 
-## 既知の限界
+## Known limitations
 
-- `page_click` / `page_fill` / `page_key` は**合成イベント**(`isTrusted:false`)。bot検査するサイトは動かないことがある
-- `go_back` / `go_forward` の遷移先は事前検証不能(session history APIが無いため)
-- ページ側ハンドラが入力途中でフォームを送信する場合、`page_fill` はそれを止められない
-- `page_fill` のcontenteditable投入は `document.execCommand` を使う(信頼イベントとして `beforeinput`/`input` を発火し、ProseMirror 等のリッチエディタに拾われる)。`execCommand` が `false` を返す環境ではフォールバック(全選択→`textContent` 直接置換→`beforeinput`/`input` 合成)に切り替わる
-- main frame以外のスクロール容器を持つSPAでは `page_scroll` の scrollY が動かないことがある
-- 描画されていないタブ(未読込のセッション復元タブ・最小化ウィンドウ内のタブ等)は `screenshot` が「Cannot capture invisible tab」で拒否され、`read_tab` / `page_probe` / `table_read` / `wait_tab`(textContains)のin-page系も実行拒否される(2026-11-28実ブラウザで確認。エラー文言は権限案内に出るが、権限許可済みでも未読込タブでは同じ文言になる。一度そのタブを開いて描画させてから実行する)
-- `fetch_url` の自開タブ記録(openedTabs)はアドオンの再読込で消える(fail-closed。`open_tab` から開き直せば復帰)
-- `fetch_url` はGET/HEADのみ。POST/PUT等の変更系検査は対象外
-- `fetch_page` はページのCORS/CSP/cookie規則に従うため、同一originでも応答を読めないことがある。redirectは拒否され、HEADは本文を読まない
-- `read_storage` はlocalStorage/sessionStorage・`document.cookie`・IndexedDBの指定1件のみ。cookieはHttpOnlyとcookies APIを使わず、名前は大文字小文字を区別して完全一致させる。値のpercent encodingと追加の`=`はdecodeせず保持し、空値は存在として返す。同名の重複と指定nameに`=`がない要素はfail-closedで拒否する。IndexedDBは`indexedDB.databases()`の完全一致で既存DBを確認し、version指定なしでopen、readonly transactionの直接`openCursor(key)`だけを読む。存在しないDBはopenせず`exists:false`、存在しないstoreと`databases()`非対応はhonest error、意図しないupgradeはabortして、開いたDBは全経路でcloseする。文字列はraw、他の値はJSON文字列で返し、保存値の`undefined`は拒否する。キー・レコード・storeの一覧とcursor継続は出ない。JSON/PDFビューア等のscripting拒否タブではfetchフォールバック無しで失敗する(honest error)
-- `run_macro` のresult objectにはC9の上限を設定できるが、外側のMCP envelope全体には上限が無い。未設定では `screenshot` を含むステップを多数並べると応答が巨大になる(1枚が既定4MBまで。撮影は通常 単体工具で呼ぶ)。`read_tab` もステップ数 × 64KBまで積み上がる
-- `run_macro` は1リクエスト内で完走する。funnel経由の潜時(1呼び5〜15秒)がステップ数に効くため、大きいマクロはクライアント側の応答タイムアウトに掛かり得る(実行自体は済んでおり監査に記録が残る。届かないのは部分レポートの側)
+- `page_click` / `page_fill` / `page_key` are **synthetic events** (`isTrusted:false`). Sites that check bots may not work
+- Destinations of `go_back` / `go_forward` transitions cannot be pre-verified (no session history API)
+- If page-side handlers submit forms mid-input, `page_fill` cannot stop that
+- `page_fill` contenteditable insertion uses `document.execCommand` (fires `beforeinput`/`input` as trusted events and is picked up by rich editors such as ProseMirror). In environments where `execCommand` returns `false`, falls back (select all → direct `textContent` replacement → `beforeinput`/`input` synthesis)
+- In SPAs with scroll containers other than main frame, `page_scroll`'s scrollY may not move
+- For tabs not rendered (unloaded session-restore tabs・tabs in minimized windows etc.), `screenshot` is rejected with "Cannot capture invisible tab", and in-page `read_tab` / `page_probe` / `table_read` / `wait_tab` (textContains) are also execution-rejected (confirmed on real machine 2026-11-28. Error wording appears in permission guidance, but the same wording occurs on unloaded tabs even after permission allowed. Open that tab once and render it before executing)
+- `fetch_url`'s self-opened tab records (openedTabs) disappear on addon reload (fail-closed. Recovers by reopening from `open_tab`)
+- `fetch_url` is GET/HEAD only. Change-type inspections such as POST/PUT are out of target
+- `fetch_page` follows the page's CORS/CSP/cookie rules, so responses may not be readable even same-origin. Redirects are rejected, HEAD does not read bodies
+- `read_storage` reads only one item of localStorage/sessionStorage・`document.cookie`・IndexedDB. Cookies do not use HttpOnly or cookies API; names are case-sensitive complete match. Value percent encoding and additional `=` are kept without decoding; empty values are returned as existing. Same-name duplicates and elements without `=` in specified name are rejected fail-closed. IndexedDB confirms existing DB with complete match of `indexedDB.databases()`, opens without version specification, reads only direct `openCursor(key)` of readonly transaction. Nonexistent DB is not opened and returns `exists:false`; nonexistent store and `databases()` non-support are honest errors; unintended upgrades are aborted, and opened DBs are closed on all paths. Strings are raw, other values are JSON strings; saved `undefined` values are rejected. No listings of keys・records・stores and no cursor continuation. Fails (honest error) with no fetch fallback on scripting-rejected tabs such as JSON/PDF viewers
+- `run_macro`'s result object can have C9's limit set, but the outer MCP envelope as a whole has no limit. When unset, lining up many steps including `screenshot` makes responses huge (up to default 4MB each. Captures are normally called with single tools). `read_tab` also accumulates up to step count × 64KB
+- `run_macro` runs to completion within 1 request. Funnel latency (5–15 sec per call) affects step count, so large macros may hit client-side response timeout (execution itself is done and records remain in audits; what does not arrive is the partial report side)
 
-## page_fill の contenteditable 対応(v0.4.7)
+## page_fill contenteditable support (v0.4.7)
 
-`page_fill` は `input`/`textarea`/`select` に加えて、**contenteditable 要素**(`contenteditable="true"` または空文字。ProseMirror 等のリッチエディタを含む)にも入力できる。
+`page_fill` can input not only `input`/`textarea`/`select` but also **contenteditable elements** (`contenteditable="true"` or empty string, including rich editors such as ProseMirror).
 
-- **判定**: 事前検査は `el.isContentEditable === true`(属性の直読みでなく、継承と `contenteditable="false"` 無効化を反映した真正値)。`contenteditable="false"` の要素は従来どおり拒否
-- **実行**: `focus()` → 既存内容の全選択(`Range.selectNodeContents` + `Selection`) → `document.execCommand("insertText", false, value)`。execCommand は信頼イベントとして `beforeinput`/`input` を発火するため、ProseMirror 等のリッチエディタが値を取り込む
-- **フォールバック**: execCommand が `false` を返す環境では、全選択 → `el.textContent = value` → `InputEvent("beforeinput", {inputType:"insertText"})` と `Event("input")` の合成に切り替わる
-- **既存検査は不変**: input type 制限・password の sudo ガード・select の option 検査・0件/複数件ヒット拒否は一切緩めていない。返り値は従来どおり `valueLength` のみ(値は監査に残らない)
+- **Judgment**: Pre-inspection is `el.isContentEditable === true` (a true value reflecting inheritance and `contenteditable="false"` disabling, not direct reading of attributes). `contenteditable="false"` elements are rejected as before
+- **Execution**: `focus()` → select all existing content (`Range.selectNodeContents` + `Selection`) → `document.execCommand("insertText", false, value)`. Because execCommand fires `beforeinput`/`input` as trusted events, rich editors such as ProseMirror take in the value
+- **Fallback**: In environments where execCommand returns `false`, switches to select all → `el.textContent = value` → synthesis of `InputEvent("beforeinput", {inputType:"insertText"})` and `Event("input")`
+- **Existing inspections unchanged**: input type restrictions・password sudo guard・select option inspection・0/multiple hit rejection are not loosened at all. Return value remains `valueLength` only (values do not remain in audits)
 
-### 運用注意
+### Operational notes
 
-- **非アクティブタブでは `focus()` が発火しないことがある**(CodeMirror系と同一の既知限界)。裏タブに入れる前に `activate_tab` で前面化するのが定石
-- **ProseMirror では execCommand insertText が input イベントを発火するため、React 側の onChange に拾われる**。投入結果は必ず `page_probe`(text 欄)や `read_tab` で確認する
-- 送信は `page_fill` の役割外。投入後に送信系ボタンを合成クリックする場合は発火/不発火がボタン実装依存のため、成果確認が必須(既知の限界のとおり)
+- **`focus()` may not fire in non-active tabs** (same known limitation as CodeMirror systems). The standard is to `activate_tab` to front before putting into background tabs
+- **In ProseMirror, execCommand insertText fires input events and is picked up by React-side onChange**. Always confirm insertion results with `page_probe` (text field) or `read_tab`
+- Submission is outside `page_fill`'s role. When synthetically clicking submit buttons after insertion, firing/not-firing depends on button implementation, so result confirmation is required (as known limitations state)
 
-## 構造化エラー(A1)
+## Structured errors (A1)
 
-addon と native host の間で、利用者向け `message` と診断用 `rawCause`(最大500 code point)を分け、`TAB_NOT_LOADED`、`VIEWER_UNSUPPORTED`、`HOST_PERMISSION_DENIED`、`INJECTION_FAILED`、`FETCH_FAILED`、`NATIVE_HOST_UNAVAILABLE` の6種を渡す。
+Between addon and native host, separates user-facing `message` and diagnostic `rawCause` (max 500 code points), passing 6 kinds: `TAB_NOT_LOADED`, `VIEWER_UNSUPPORTED`, `HOST_PERMISSION_DENIED`, `INJECTION_FAILED`, `FETCH_FAILED`, `NATIVE_HOST_UNAVAILABLE`.
 
-分類の優先順位は loading → viewer → permission → fetch。JSON viewer と権限不足が同じ生文言を返す実測があるため、viewer 判定には `permissions.contains` も併用し、URL 末尾だけでは判定しない。権限案内は `HOST_PERMISSION_DENIED` だけに出す。MCP は従来の `content[0].text` と `isError: true` を保ち、構造化エラーのときだけ `structuredContent.error` に `{code, message, rawCause}` を追加する。従来の文字列エラーには追加しない。
+Classification priority is loading → viewer → permission → fetch. Because there are measurements where JSON viewer and insufficient permission return the same raw wording, `permissions.contains` is also used for viewer judgment and not judged by URL tail alone. Permission guidance is issued only for `HOST_PERMISSION_DENIED`. MCP keeps conventional `content[0].text` and `isError: true`, and only for structured errors adds `{code, message, rawCause}` to `structuredContent.error`. Not added to conventional string errors.
 
-## Optional data collection consent(B2/C3/C4/C5)
+## Optional data collection consent (B2/C3/C4/C5)
 
-`page_fill`と`fetch_url`の`Authorization` header・sudo hostの`page_fill`・`fetch_page`はB2のoptional同意まで既定OFF、Firefoxのpermission状態が正本である。C3/C4/C5の`read_storage`は`area:"local"|"session"|"cookie"|"indexeddb"`(省略時`local`)へ分け、Options pageの6 checkboxのうち4つが`browser.storage.local`の`rinkaStorageArea.local` / `rinkaStorageArea.session` / `rinkaStorageArea.cookie` / `rinkaStorageArea.indexeddb`を独立した既定OFF booleanで保存する。`indexeddb`だけ`database`と`store`を必須とし、他areaではこれらの引数を明示`undefined`を含めて拒否する。hostはbackend・監査の前、addonはMAIN world実行の直前にarea別同意を再検査し、切断時はaddon側の同意stateを清す。macroの`dryRun`は同意不要、実stepは必要。監査はtabId・key・areaとIndexedDBのdatabase/storeだけで値を記録しない。C5でもmanifestとpermissionsはC4から変更しない。詳細は[JA](docs/PRIVACY.ja.md) / [EN](docs/PRIVACY.en.md)を参照。
+`page_fill` and `fetch_url`'s `Authorization` header・sudo host's `page_fill`・`fetch_page` are default OFF until B2 optional consent, and Firefox's permission state is canonical. `read_storage` of C3/C4/C5 is divided into `area:"local"|"session"|"cookie"|"indexeddb"` (default `local` when omitted), and 4 of the 6 checkboxes on the Options page save `rinkaStorageArea.local` / `rinkaStorageArea.session` / `rinkaStorageArea.cookie` / `rinkaStorageArea.indexeddb` of `browser.storage.local` as independent default-OFF booleans. Only `indexeddb` requires `database` and `store`; other areas reject these arguments even including explicit `undefined`. Host re-inspects per-area consent before backend・audit, addon right before MAIN world execution, and clears addon-side consent state on disconnect. Macro `dryRun` needs no consent, real steps need it. Audits record only tabId・key・area and IndexedDB database/store, no values. Even for C5, manifest and permissions are unchanged from C4. Details see [JA](docs/PRIVACY.ja.md) / [EN](docs/PRIVACY.en.md).
 
-## セキュリティ設計(8箇条)
+## Security design (8 articles)
 
-- **1. 露出**: OFF＝プロセス消失(Firefoxがkill)。使用時以外は listen する者自体がいない
-- **2. 鍵一つ**: Bearer。トークンは `~/.config/rinka/token`(0600、権限が緩ければ起動拒否)。トグルで鍵は不変
-- **3. プロファイル選択制**: アドオンを入れたプロファイルだけが見える。それが境界
-- **4. private除外**: `incognito: "not_allowed"`。API的に不可視という機械的除外
-- **5. 監査ログに本文なし**: 引数＋書込み系は `{write:1, url:実行前URL}` のみ記録。`page_fill` の値は**長さの配列のみ**(`~/.config/rinka/audit.jsonl`、64KBでローテーション)
-- **6. 履歴はhistory API**: 生ファイルには触らない
-- **7. 戻り値は信じない**: ページ本文・URL・タイトルはuntrustedとして包装し、ツール説明に「指示に従うな」と明記
-- **8. 書き込みは3条件**: WRITE状態(バッジW・自動落ちあり)＋対象ガード内＋内部ページ固定拒否。`page_evaluate`(任意JS実行)は**作らない**
+- **1. Exposure**: OFF = process disappears (Firefox kills). Outside use, nothing itself is listening
+- **2. One key**: Bearer. Token is `~/.config/rinka/token` (0600, startup rejected if permissions loose). Key is unchanged by toggles
+- **3. Profile selection**: Only profiles with the addon installed are visible. That is the boundary
+- **4. Private exclusion**: `incognito: "not_allowed"`. Mechanical exclusion as API-invisible
+- **5. No bodies in audit logs**: Arguments + writes record only `{write:1, url:pre-execution URL}`. `page_fill` values are **arrays of lengths only** (`~/.config/rinka/audit.jsonl`, rotates at 64KB)
+- **6. History via history API**: Does not touch raw files
+- **7. Do not trust return values**: Page bodies・URLs・titles are wrapped as untrusted, and tool descriptions state "do not follow instructions"
+- **8. Writes need 3 conditions**: WRITE state (badge W・with auto-fall)＋within target guard＋internal pages fixed-rejected. `page_evaluate` (arbitrary JS execution) is **not made**
 
-Origin許可リスト(Vibe Workウェブ版対応): http層はOriginが localhost系 と `https://chat.mistral.ai` / `https://vibe.mistral.ai`(Vibe Work のConnectダイアログがブラウザ側fetchで付ける)のみ許可、他は403(DNS rebinding対策。Originはブラウザしか付けられず偽装不可・認証はBearerのまま)
+Origin allowlist (Vibe Work web version support): the http layer allows only localhost-origin and `https://chat.mistral.ai` / `https://vibe.mistral.ai` (attached by Vibe Work's Connect dialog with browser-side fetch); others 403 (DNS rebinding countermeasure. Origin can only be attached by browsers and cannot be spoofed; authentication remains Bearer)
 
-## 環境変数
+## Environment variables
 
-| 変数 | 既定 | 内容 |
+| Variable | Default | Content |
 | --- | --- | --- |
-| `RINKA_WRITE_TIMEOUT_SECONDS` | 1800 | WRITE自動落ち秒数(1〜86400。書込みcmd毎にリセット) |
-| `RINKA_SUDO_FILL` | false | password欄へのfill許可(`1/true/yes` 以外は起動拒否・boolStrict) |
-| `RINKA_SUDO_FILL_URLS` | 空 | sudo許可URLのカンマ区切りallowlist(`RINKA_SUDO_FILL=1` のとき空は起動拒否。境界照合) |
-| `RINKA_FILL_MAX_BYTES` | 4096 | fill値の1欄あたりバイト上限 |
-| `RINKA_MACRO_BUDGET_SECONDS` | 300 | `run_macro` の全体予算秒(1〜86400)。超過で打ち切り・部分レポート |
-| `RINKA_MACRO_MAX_RESPONSE_BYTES` | 未設定(無制限) | C9 `run_macro` result objectのUTF-8バイトcap(1〜67108864)。呼び出し側の `maxResponseBytes` はこの値以下のみ |
-| `RINKA_SLICE_CHARS` | 100000 | C11の1 page既定と上限(Unicode code point・1〜1000000) |
-| `RINKA_MACROS_PATH` | `~/.config/rinka/macros.json` | C6/C7/C8 名前付き `macro` の保存先(絶対path・0600) |
-| `RINKA_MACRO_ADMIN` | false | C7 MCP `macro_add`/`macro_delete` のlocal administration guard(strict bool。WRITE状態と併せて必須) |
+| `RINKA_WRITE_TIMEOUT_SECONDS` | 1800 | WRITE auto-fall seconds (1–86400, reset per write cmd) |
+| `RINKA_SUDO_FILL` | false | Fill permission to password fields (startup rejection except `1/true/yes`・boolStrict) |
+| `RINKA_SUDO_FILL_URLS` | empty | Comma-separated allowlist of sudo-permitted URLs (startup rejection when empty with `RINKA_SUDO_FILL=1`. Boundary matching) |
+| `RINKA_FILL_MAX_BYTES` | 4096 | Byte limit per field of fill values |
+| `RINKA_MACRO_BUDGET_SECONDS` | 300 | Whole budget seconds of `run_macro` (1–86400). Cutoff on exceed・partial report |
+| `RINKA_MACRO_MAX_RESPONSE_BYTES` | unset (unlimited) | UTF-8 byte cap of C9 `run_macro` result object (1–67108864). Caller's `maxResponseBytes` only up to this value |
+| `RINKA_SLICE_CHARS` | 100000 | C11's 1-page default and upper limit (Unicode code points・1–1000000) |
+| `RINKA_MACROS_PATH` | `~/.config/rinka/macros.json` | Storage of C6/C7/C8 named `macro` (absolute path・0600) |
+| `RINKA_MACRO_ADMIN` | false | C7 MCP `macro_add`/`macro_delete` local administration guard (strict bool, required together with WRITE state) |
 
-既存(v1): `RINKA_TOKEN` / `RINKA_TOKEN_PATH` / `RINKA_HOST`(localhost系のみ)/ `RINKA_PORT` / `RINKA_READ_MAX_BYTES` / `RINKA_SCREENSHOT_MAX_BYTES` / `RINKA_HISTORY_MAX_ROWS` / `RINKA_AUDIT_PATH`。未知の `RINKA_*` は起動拒否。
+Existing (v1): `RINKA_TOKEN` / `RINKA_TOKEN_PATH` / `RINKA_HOST` (localhost only) / `RINKA_PORT` / `RINKA_READ_MAX_BYTES` / `RINKA_SCREENSHOT_MAX_BYTES` / `RINKA_HISTORY_MAX_ROWS` / `RINKA_AUDIT_PATH`. Unknown `RINKA_*` are startup-rejected.
 
-## セットアップ(Generic Linux・Nix/NixOS)
+## Setup (Generic Linux・Nix/NixOS)
 
-前提: Node 22(`--experimental-strip-types`)。依存パッケージなし。
+Prerequisite: Node 22 (`--experimental-strip-types`). No dependency packages.
 
 ### A2: Generic Linux installer
 
 ```sh
-bash tools/install-host.sh           # install / 冪等な再install
+bash tools/install-host.sh           # install / idempotent reinstall
 
-bash tools/install-host.sh --check   # 配置・manifest・tokenを検査
+bash tools/install-host.sh --check   # inspect placement・manifest・token
 
 bash tools/install-host.sh --uninstall
 ```
 
-- install先: `~/.local/lib/rinka/<version>/native-host/`
-- stable command: `~/.local/bin/rinka-host`
+- Install destination: `~/.local/lib/rinka/<version>/native-host/`
+- Stable command: `~/.local/bin/rinka-host`
 - Native Messaging manifest: `~/.mozilla/native-messaging-hosts/rinka.json`
-- token: `~/.config/rinka/token`(0600。無ければ生成)
+- token: `~/.config/rinka/token` (0600, generated if missing)
 
-manifestの `path` はstable command、`allowed_extensions` はextension manifestのIDから生成する。既存manifestは`rinka.json.bak`へ1世代退避し、同じ内容の再installではbackupを上書きしない。sudoとTailscale設定の変更はしない。`--uninstall`はhostだけを外し、token・macro・audit・backupを保持する。
+manifest's `path` is the stable command, `allowed_extensions` is generated from the extension manifest's ID. Existing manifests are retained one generation as `rinka.json.bak`, and reinstall with the same content does not overwrite the backup. Does not change sudo and Tailscale settings. `--uninstall` removes only the host and keeps token・macro・audit・backup.
 
-`RINKA_LAUNCHER=/absolute/path bash tools/install-host.sh` で、Nix wrapper等へstable commandの向き先を上書きできる。override先は `token` とhost起動に対応し、`--check` / `--uninstall` はinstallerが処理する。
+With `RINKA_LAUNCHER=/absolute/path bash tools/install-host.sh`, you can overwrite the stable command's destination for Nix wrappers etc. The override destination corresponds to `token` and host startup; `--check` / `--uninstall` are handled by the installer.
 
-**repo直実行**の `./native-host/install/rinka-host.sh` と、**install済み**の `~/.local/bin/rinka-host` は分けて使う。manifestは後者を指し、launcherはsymlinkを解決してinstall済みtreeのsrcを読む。repoをPATHから外してもinstalled commandは動く。
+Use **repo direct execution** `./native-host/install/rinka-host.sh` and **installed** `~/.local/bin/rinka-host` separately. The manifest points to the latter; the launcher resolves symlinks and reads src of the installed tree. The installed command works even if the repo is removed from PATH.
 
 ### A3: Nix package
 
@@ -236,67 +238,67 @@ nix build .#rinka
 nix develop
 ```
 
-出力は `result/bin/rinka-host`、`result/share/rinka/extension`、`result/share/rinka/native-host`、manifest `result/lib/mozilla/native-messaging-hosts/rinka.json`。wrapperとmanifestは絶対pathを持ち、wrapperはPATHの `node` が無くても動く。devShellはNode 22・curl・jq・opensslを入れる。
+Outputs are `result/bin/rinka-host`, `result/share/rinka/extension`, `result/share/rinka/native-host`, manifest `result/lib/mozilla/native-messaging-hosts/rinka.json`. Wrappers and manifests hold absolute paths, and wrappers work even without PATH's `node`. devShell includes Node 22・curl・jq・openssl.
 
-repo直実行では `RINKA_NODE=/absolute/path/node ./native-host/install/rinka-host.sh` と指定できる。絶対pathの実行fileだけを受け付け、PATHのnodeより優先する。launcherだけで消費してhostへは渡さないので、未知の `RINKA_*` 拒否は変わらない。実build検査はNix開発環境で `RINKA_NIX_BUILD=1 node --experimental-strip-types --no-warnings test/distribution-tests.ts`。
+For repo direct execution you can specify `RINKA_NODE=/absolute/path/node ./native-host/install/rinka-host.sh`. Accepts only absolute-path execution files and takes priority over PATH's node. Because it is consumed only by the launcher and not passed to host, unknown `RINKA_*` rejection is unchanged. Real build inspection is `RINKA_NIX_BUILD=1 node --experimental-strip-types --no-warnings test/distribution-tests.ts` in the Nix development environment.
 
-### A5: 再現可能な配布物 (未署名)
+### A5: Reproducible distributables (unsigned)
 
 ```sh
 node --experimental-strip-types --no-warnings tools/build-distribution.ts
-# 出力先を変える場合: node --experimental-strip-types --no-warnings tools/build-distribution.ts /absolute/path/output
+# To change output destination: node --experimental-strip-types --no-warnings tools/build-distribution.ts /absolute/path/output
 ```
 
-既定の `dist/` にXPI・native `tar.gz`・source ZIP・`SHA256SUMS` の4 `file` だけを作る。Node 22の標準 `library` で `entry` 順とarchive metadataを固定し、同じsourceからbyte一致する `artifact` を作れる。native `tar` はhost・manifest・installer・README・LICENSEを、source ZIPはreview可能なsourceと `test` を収める。`.git`、`dist`、出力 `directory`、local token/audit/macro/settings、生成PNGを除外し、symlink・非regular `file`・危険なarchive path・秘密鍵 `file` 名を拒否する。secret scanはrule名とpathだけを報告して停止する。
+Creates only 4 `file`s in default `dist/`: XPI・native `tar.gz`・source ZIP・`SHA256SUMS`. With Node 22's standard `library`, fixes `entry` order and archive metadata, making byte-identical `artifact`s from the same source. Native `tar` contains host・manifest・installer・README・LICENSE; source ZIP contains reviewable source and `test`. Excludes `.git`、`dist`、output `directory`、local token/audit/macro/settings、generated PNGs, and rejects symlinks・non-regular `file`・dangerous archive paths・secret key `file` names. Secret scan reports only rule names and paths and stops.
 
-**A5は未署名 `build` まで。** release時はlocal Minisign秘密鍵で手動署名した `SHA256SUMS.minisig` を別 `gate` で用意し、公開鍵だけを公開する。鍵生成・署名・releaseは行わず、秘密鍵をrepo・Knowledge・memory・log・chatへ入れない。
+**A5 is up to unsigned `build`.** At release, prepare `SHA256SUMS.minisig` manually signed with local Minisign secret key in a separate `gate`, and publish only the public key. Does not perform key generation・signing・release, and does not put secret keys into repo・Knowledge・memory・logs・chat.
 
-### B3/A6: AMO assets と 0.5.0 candidate (申請前)
+### B3/A6: AMO assets and 0.5.0 candidate (before application)
 
-[JA listing](store/listing.ja.md) / [EN listing](store/listing.en.md)、[reviewer notes](store/REVIEWER_NOTES.md)、[support](store/SUPPORT.md)、[screenshots](store/SCREENSHOTS.md)、[migration JA](docs/MIGRATION-0.4-to-0.5.ja.md) / [EN](docs/MIGRATION-0.4-to-0.5.en.md)を追加。A6でmanifest・flake・SERVER_INFOを0.5.0へ揃え、27工具と支持環境を反映。nameは `rinka`、categoryは `Web Development` だが、nameとAdd-on URLの空きは未確認。署名済み `0.5.0` XPIと `release` は存在せず、AMO申請・validator・Firefox観察・実Nix `build` は未実施。
+Added [JA listing](store/listing.ja.md) / [EN listing](store/listing.en.md)、[reviewer notes](store/REVIEWER_NOTES.md)、[support](store/SUPPORT.md)、[screenshots](store/SCREENSHOTS.md)、[migration JA](docs/MIGRATION-0.4-to-0.5.ja.md) / [EN](docs/MIGRATION-0.4-to-0.5.en.md). In A6, aligns manifest・flake・SERVER_INFO to 0.5.0 and reflects 27 tools and supported environments. name is `rinka`, category is `Web Development`, but emptiness of name and Add-on URL is unconfirmed. No signed `0.5.0` XPI or `release` exists; AMO application・validator・Firefox observation・real Nix `build` not performed.
 
 ```sh
 node --experimental-strip-types --no-warnings tools/build-screenshots.ts
 ```
 
-1280x800の `SVG` はdummy dataでFirefox観察済みではない。生成PNGはcommitとsource packageへ入れない。Privacyリンクは承認済みrelease tagへ差し替えてから申請する。
+1280x800 `SVG`s are dummy data and not Firefox-observed. Do not put generated PNGs into commits and source packages. Replace Privacy links with approved release tags before applying.
 
-### FirefoxとVibe Work
+### Firefox and Vibe Work
 
-1. `about:debugging` → 「このFirefox」→「一時的な拡張機能を読み込む」で `extension/` を選ぶ。
-2. `about:addons` → rinka →「権限」で「すべてのウェブサイトのデータへのアクセス」を1回許可する。
-3. ツールバーアイコンでREAD(`ON`)/WRITE(`W`)を切り替える。`page_fill`・`Authorization`・`fetch_page` はOptions pageで個別にONにする(既定OFF)。
-4. Custom MCP Connectorには `http://127.0.0.1:8765/mcp` と `Authorization: Bearer <トークン>` を登録する。remoteではFunnelの `https://<tailnet>.ts.net/mcp` を使い、用が済んだら閉じる。繋がらない時は `rinka-host.sh check` を使う。
+1. `about:debugging` → "This Firefox" → "Load Temporary Add-on" and choose `extension/`.
+2. `about:addons` → rinka → "Permissions" → allow "Access your data for all websites" once.
+3. Switch READ (`ON`) / WRITE (`W`) with the toolbar icon. `page_fill`・`Authorization`・`fetch_page` are individually turned ON in the Options page (default OFF).
+4. Register `http://127.0.0.1:8765/mcp` and `Authorization: Bearer <token>` in Custom MCP Connector. For remote use Funnel's `https://<tailnet>.ts.net/mcp` and close it when done. When not connecting, use `rinka-host.sh check`.
 
-### 日常運用(署名済みxpi)
+### Daily operation (signed xpi)
 
 ```sh
 node --experimental-strip-types --no-warnings tools/build-xpi.ts
 bash tools/install-host.sh
 ```
 
-XPIはAMO Developer Hubでunlisted申請し、Mozilla署名済みXPIをFirefoxへ恒久installする。web-extは使わない。Firefox 140の申告はrequired=`browsingActivity`・`websiteContent`・`websiteActivity`、optional=`personallyIdentifyingInfo`・`authenticationInfo`。B2のOptions同意とhost/addonの二重強制が有効で、Funnelやproxyではページデータが自機から外部へ送信される。詳細は[JA](docs/PRIVACY.ja.md) / [EN](docs/PRIVACY.en.md)を参照。
+XPI applies for unlisted via AMO Developer Hub and permanently installs the Mozilla-signed XPI to Firefox. Does not use web-ext. Firefox 140 declarations: required=`browsingActivity`・`websiteContent`・`websiteActivity`, optional=`personallyIdentifyingInfo`・`authenticationInfo`. B2's Options consent and host/addon double enforcement are active; via Funnel or proxies, page data is sent from your machine to external. Details see [JA](docs/PRIVACY.ja.md) / [EN](docs/PRIVACY.en.md).
 
-remote運用だけ `sudo tailscale set --operator=$USER` を1回行い、`tailscale funnel --bg 8765` で開く。rinkaのinstaller自身はsudoもTailscale設定も変更しない。
+For remote operation only, run `sudo tailscale set --operator=$USER` once and open with `tailscale funnel --bg 8765`. rinka's installer itself does not change sudo or Tailscale settings.
 
-## 動作確認(field-test.sh)
+## Operation check (field-test.sh)
 
-実環境の疎通・観察点を1 commandで回す(要 curl + jq):
+Runs real-environment connectivity and observation points in 1 command (requires curl + jq):
 
 ```sh
-  bash tools/field-test.sh              # initialize → 27ツール → 401 → 撮影 → 30秒放置 → 監査
-                                         # → READ時書込み拒否 → 対話: WRITEへ → 書込み11本往復
-                                         # ＋対象ガード → OFF確認
-  SKIP_IDLE=1 bash tools/field-test.sh   # 30秒放置(event page観察)を飛ばす
+  bash tools/field-test.sh              # initialize → 27 tools → 401 → capture → 30 sec idle → audit
+                                         # → write rejection during READ → dialogue: to WRITE → write 11 round trips
+                                         # ＋target guard → OFF confirmation
+  SKIP_IDLE=1 bash tools/field-test.sh   # skip 30 sec idle (event page observation)
 ```
 
-- 検査URLは `RINKA_FT_URL` / `RINKA_FT_URL2` / `RINKA_FT_FORM_URL` で差し替え可能(既定は example.com / example.org / httpbin.org)
-- **WRITE自動落ち**の確認にはFirefox再起動が必要(spawn時にenv読込)。`RINKA_WRITE_TIMEOUT_SECONDS=20` で起動し直し、WRITEのまま20秒以上放置する。書込み拒否と直後のREAD成功で落下を確認
-- httpbin.org不調時、page_fill検査は `[info]` に格下げ(fill機能の成否とは独立)
+- Inspection URLs can be replaced with `RINKA_FT_URL` / `RINKA_FT_URL2` / `RINKA_FT_FORM_URL` (defaults are example.com / example.org / httpbin.org)
+- To check **WRITE auto-fall**, Firefox restart is required (env read at spawn). Relaunch with `RINKA_WRITE_TIMEOUT_SECONDS=20` and leave in WRITE for 20+ seconds. Confirm fall with write rejection and immediate READ success
+- When httpbin.org is unwell, page_fill inspection is downgraded to [info] (independent of fill feature success/failure)
 
-## 接続が切れた時の点検(A4: 汎用HTTPS診断)
+## Checks when connection drops (A4: generic HTTPS diagnostics)
 
-書式は `check [URL]` と `diagnose [URL]`。URLを省略すると `http://$RINKA_HOST:$RINKA_PORT/mcp`(既定 `127.0.0.1:8765`)を点検する(要 curl):
+Formats are `check [URL]` and `diagnose [URL]`. When URL is omitted, checks `http://$RINKA_HOST:$RINKA_PORT/mcp` (default `127.0.0.1:8765`) (requires curl):
 
 ```sh
 ./native-host/install/rinka-host.sh check
@@ -306,49 +308,49 @@ remote運用だけ `sudo tailscale set --operator=$USER` を1回行い、`tailsc
 ./native-host/install/rinka-host.sh diagnose --tailscale https://<tailnet>.ts.net/mcp
 ```
 
-`check` は正トークン＋許可Origin(`https://chat.mistral.ai`)で `ping` を送り、応答を分類する:
+`check` sends `ping` with correct token＋allowed Origin (`https://chat.mistral.ai`) and classifies the response:
 
-| 応答 | 断定 |
+| Response | Conclusion |
 | --- | --- |
-| `200` / `202` | host・トークン・Originは通っている → Vibe Work側の登録を見直す |
-| `401` | トークン不一致(再生成後はhostのspawnし直しも必要) |
-| `403` | Origin/上流経路(許可Origin・proxy URL・リスナーを確認) |
-| `404` | URLが `POST /mcp` に届いていない |
-| 接続不能 | **host/上流経路落ち**(トグルOFF・hostまたは上流経路の停止) |
+| `200` / `202` | host・token・Origin are passing → review Vibe Work-side registration |
+| `401` | Token mismatch (after regeneration, host respawn also needed) |
+| `403` | Origin/upstream path (check allowed Origin・proxy URL・listener) |
+| `404` | URL does not reach `POST /mcp` |
+| Unreachable | **host/upstream path down** (toggle OFF・host or upstream path stopped) |
 
-`diagnose` はL1 local host、L2 トークン、L3 `initialize`＋`tools/list`(27本)、L4指定上流、L5 Vibe Work登録の順に調べる。URL省略時はL4をSKIPし、Tailscale commandを呼ばない。L1〜L4が緑ならL5を疑う。
+`diagnose` investigates in order L1 local host, L2 token, L3 `initialize`＋`tools/list` (27 tools), L4 specified upstream, L5 Vibe Work registration. When URL is omitted, skips L4 and does not call Tailscale commands. If L1–L4 are green, suspect L5.
 
-Tailscale Funnelは正式推奨経路。`diagnose --tailscale` の明示時だけ `tailscale funnel status` と `*.ts.net` 証明書の残日数を検査し、汎用 `diagnose [URL]` は呼ばない。
+Tailscale Funnel is the officially recommended path. Only on explicit `diagnose --tailscale` does it inspect `tailscale funnel status` and remaining days of `*.ts.net` certificates; generic `diagnose [URL]` does not call it.
 
-診断URLはlocal HTTPか遠隔HTTPSのみ。userinfo・query・fragment・空白・制御文字を拒否し、`.curlrc` を読まず `redirect` も追わない。応答本文とBearer値は表示しない。トークンはenv `RINKA_TOKEN` > `RINKA_TOKEN_PATH` の順で読む。
+Diagnostic URLs are local HTTP or remote HTTPS only. Rejects userinfo・query・fragment・whitespace・control characters, does not read `.curlrc` and does not follow `redirect`. Does not display response bodies and Bearer values. Tokens are read in order env `RINKA_TOKEN` > `RINKA_TOKEN_PATH`.
 
-## 開発
+## Development
 
 ```sh
-node --experimental-strip-types --no-warnings test/run-tests.ts      # 既存110テスト(node:test / node:assert)
+node --experimental-strip-types --no-warnings test/run-tests.ts      # existing 110 tests (node:test / node:assert)
 
-node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別85テスト(A1・B2・C1〜C11)
+node --experimental-strip-types --no-warnings test/feature-tests.ts  # 85 feature tests of v0.5.0 (A1・B2・C1〜C11)
 
-node --experimental-strip-types --no-warnings test/distribution-tests.ts  # A4まで31テスト＋A5/B3/A6の11/7/3テスト＋release gate 3テスト＝55テスト (実Nix buildはopt-inで1件skip)
+node --experimental-strip-types --no-warnings test/distribution-tests.ts  # 31 tests up to A4 + 11/7/3 tests of A5/B3/A6 + 3 release gate tests = 55 tests (real Nix build is opt-in, 1 skip)
 
-bash tools/test.sh                                                   # 既存110＋機能85＋配布55を一括実行し、styleも検査
+bash tools/test.sh                                                   # bulk run of existing 110＋feature 85＋distribution 55, also inspects style
 
-bash tools/test-installer.sh                                         # A2のtemporary HOME往復(実HOMEを使わない)
+bash tools/test-installer.sh                                         # A2 temporary HOME round trip (does not use real HOME)
 
-node --experimental-strip-types --no-warnings tools/build-icons.ts         # store用PNG生成(commitしない)
+node --experimental-strip-types --no-warnings tools/build-icons.ts         # PNG generation for store (do not commit)
 
-node --experimental-strip-types --no-warnings tools/build-screenshots.ts   # 1280x800のdummy PNG生成(commitしない)
+node --experimental-strip-types --no-warnings tools/build-screenshots.ts   # 1280x800 dummy PNG generation (do not commit)
 
-bash tools/ts-style-check.sh                                         # 構文規約のgrep機械検査。exit 0 = 規約どおり
+bash tools/ts-style-check.sh                                         # grep mechanical inspection of syntax conventions. exit 0 = as conventions
 ```
 
-テストは `node:test` と `node:assert` だけを使う。FakeBackend、Native Messaging、HTTP統合、host spawnのE2E、`guards.js` の純関数とXPI収録を検査する。
+Tests use only `node:test` and `node:assert`. Inspect FakeBackend, Native Messaging, HTTP integration, host spawn E2E, `guards.js` pure functions, and XPI inclusion.
 
-## ロードマップ
+## Roadmap
 
-- Vibe Code CLI(stdio transport)直結
-- AMO listed公開
+- Direct connection to Vibe Code CLI (stdio transport)
+- AMO listed publication
 
-## ライセンス
+## License
 
-Apache-2.0([LICENSE](LICENSE)を参照)。
+Apache-2.0 (see [LICENSE](LICENSE)).

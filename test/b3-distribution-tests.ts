@@ -138,7 +138,7 @@ test("B3: listing・privacy・manifest・audit境界が同じdata flowを説明�
     "URLs", "history queries", "selectors", "wait_tab", "leaves this machine",
   ], REVIEWER);
   const forbidden = ["we do not collect any data", "no data is transmitted", "ページデータは自機から出ない"];
-  for (const path of [JA_LISTING, EN_LISTING, REVIEWER, "README.md"]) {
+  for (const path of [JA_LISTING, EN_LISTING, REVIEWER, "README.md", "README.ja.md"]) {
     const text = read(path).toLowerCase();
     for (const phrase of forbidden) assert.ok(!text.includes(phrase.toLowerCase()), `${path}に矛盾文言があります`);
   }
@@ -190,7 +190,7 @@ test("B3: migration・support・Apache-2.0が現行版と未実施 `gate` を正
     "token", "page data", "do not", "best-effort",
   ], "store/SUPPORT.md");
   requireTerms(read("LICENSE"), ["Apache License", "Version 2.0"], "LICENSE");
-  requireTerms(read("README.md"), ["Apache-2.0", "LICENSE"], "README.md");
+  requireTerms(read("README.ja.md"), ["Apache-2.0", "LICENSE"], "README.ja.md");
 });
 
 test("B3: 1280x800 screenshotは `reviewable` な `SVG` `source` だけで、生成PNGをcommitしない", () => {
@@ -273,6 +273,7 @@ test("B3: source package・README・test runnerがB3資産と生成物除外を�
   const names = readCentralDirectory(source).map((record) => record.name);
   const prefix = `rinka-${JSON.parse(read("extension/manifest.json")).version}-source/`;
   for (const required of [
+    "README.md", "README.ja.md",
     JA_LISTING, EN_LISTING, REVIEWER, "store/SUPPORT.md", "store/SCREENSHOTS.md",
     "store/screenshots/01-modes.svg", "store/screenshots/02-architecture.svg",
     "store/screenshots/03-diagnostics.svg", "tools/build-screenshots.ts",
@@ -282,9 +283,9 @@ test("B3: source package・README・test runnerがB3資産と生成物除外を�
   }
   assert.ok(names.every((name) => !name.endsWith(".png") && !name.includes("do-not-package")), "生成PNGをsource packageへ入れないこと");
   requireTerms(read("test/distribution-tests.ts"), ["./b3-distribution-tests.ts"], "test/distribution-tests.ts");
-  requireTerms(read("README.md"), [
+  requireTerms(read("README.ja.md"), [
     JA_LISTING, EN_LISTING, REVIEWER, "store/SUPPORT.md", "store/SCREENSHOTS.md",
     MIGRATION_JA, MIGRATION_EN, "tools/build-screenshots.ts", "55テスト", "配布55",
-  ], "README.md");
+  ], "README.ja.md");
   assert.equal(createHash("sha256").update(read("extension/manifest.json")).digest("hex"), "22559faeb19a5524758aeed73f73dc57f4a26ffdcebd31ca7a901643e7281271", "A6のmanifestを固定すること");
 });
