@@ -98,7 +98,7 @@ Funnelを使わない汎用HTTPS proxyも、利用者が明示的に設定した
 | 対象 | 既定場所と保護 | 保持・削除 |
 | --- | --- | --- |
 | Bearer token | `~/.config/rinka/token`。ファイルは0600相当の権限を要求。環境変数や`RINKA_TOKEN_PATH`で変更可能 | host停止後にファイルを削除し、tokenを再生成すれば旧tokenを無効化できる。環境変数に置いた場合はその環境からも削除 |
-| 監査ログ | `~/.config/rinka/audit.jsonl`。新規作成時は0600 | 64KB（65,536バイト）に達すると`.1`へローテーションし、世代は1つ。`RINKA_AUDIT_PATH`で変更可能。host停止後に本体と`.1`を削除 |
+| 監査ログ | `~/.config/rinka/audit.jsonl`。新規作成・既存file・回転世代へ0600を強制 | 64KB（65,536バイト）に達すると`.1`へローテーションし、世代は1つ。`RINKA_AUDIT_PATH`で変更可能。host停止後に本体と`.1`を削除 |
 | Native messaging登録 | Firefoxが拡張とhostを接続するための登録ファイルとhost launcher | アンインストール時は登録ファイルとlauncherも削除 |
 | storage area同意 | Firefoxの`browser.storage.local`に`rinkaStorageArea.local` / `rinkaStorageArea.session` / `rinkaStorageArea.cookie` / `rinkaStorageArea.indexeddb`のbooleanだけ。ページstorage値は保存しない | OptionsでOFFにするとfalseへ更新。拡張を削除すればFirefoxが拡張storageも削除 |
 | 保存マクロ | `~/.config/rinka/macros.json`。C6/C7/C8のlocal CLI・MCP・保存名実行が0600を強制し、fill値やtokenを含み得るローカルplaintext | `rinka-host.sh macro delete NAME`またはMCP `macro_delete`で個別削除。fileを削除すれば全件削除。`RINKA_MACROS_PATH`で変更した場合はその `file` も削除 |

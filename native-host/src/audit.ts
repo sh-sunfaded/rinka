@@ -4,7 +4,8 @@
  * - 1件 = 1行 JSONL。tool名と安全な引数のみ。ページ本文・screenshot・検索結果は書かない。
  * - ファイルが64KBに達したら path → path.1 へローテーション（世代1つ、肥大化防止）。
  *   サイズ確認は毎回 stat で行う（行数カウンタと違い、プロセス再起動を跨いでも正しい）。
- * - 0600 で作成。監査ログの失敗で本体を止めない（副次系。ただし失敗は空catchでなく
+ * - 新規作成・既存file・回転世代を0600に保つ。書き込む前にfdへfchmodする。
+ *   監査ログの失敗で本体を止めない（副次系。ただし失敗は空catchでなく
  *   stderrに記録して握り痕を残す）。
  * - 時刻は here-and-now を使わず注入するClock（決定性規約: 時刻と乱数は外から渡す。
  *   index.ts が実測時計を渡し、テストは固定時計で決定的に検査する）。
@@ -14,10 +15,21 @@
  *   fill の value は絶対に書かない（tools.ts が長さのみを渡す）。
  */
 
-import { appendFileSync, chmodSync, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
+import { closeSync, existsSync, fchmodSync, mkdirSync, openSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 const ROTATE_BYTES = 64 * 1024;
+
+/** 新規作成時も既存fileでも、書き込む前に0600へ確定する。 */
+const appendSecure = (path: string, text: string): void => {
+  const fd = openSync(path, "a", 0o600);
+  try {
+    fchmodSync(fd, 0o600);
+    writeFileSync(fd, text);
+  } finally {
+    closeSync(fd);
+  }
+};
 
 /** 監査1件のts欄を出す時計（ISO 8601文字列）。index.tsが実測時計を注入する。 */
 export type Clock = () => string;
@@ -45,10 +57,8 @@ export type Audit = {
 export const createAudit = (path: string, now: Clock): Audit => {
   try {
     mkdirSync(dirname(path), { recursive: true });
-    if (!existsSync(path)) {
-      appendFileSync(path, "", { mode: 0o600 });
-      chmodSync(path, 0o600);
-    }
+    appendSecure(path, "");
+    if (existsSync(path + ".1")) appendSecure(path + ".1", "");
   } catch (e) {
     // 監査ログ初期化失敗でも本体は止めない。握り痕をstderrに残す（空catch禁止規約）
     console.error("rinka: 監査ログの初期化に失敗しました（本体は続行）:", e instanceof Error ? e.message : e);
@@ -57,8 +67,13 @@ export const createAudit = (path: string, now: Clock): Audit => {
   return {
     record: (tool: string, args: Record<string, unknown>, tag?: AuditWriteTag) => {
       try {
-        if (existsSync(path) && statSync(path).size >= ROTATE_BYTES) {
-          renameSync(path, path + ".1");
+        if (existsSync(path)) {
+          const current = statSync(path);
+          if ((current.mode & 0o777) !== 0o600) appendSecure(path, "");
+          if (current.size >= ROTATE_BYTES) {
+            renameSync(path, path + ".1");
+            appendSecure(path + ".1", "");
+          }
         }
         const safe: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(args)) {
@@ -70,7 +85,7 @@ export const createAudit = (path: string, now: Clock): Audit => {
         if (typeof tag?.url === "string" && tag.url.length > 0) {
           entry.url = tag.url.length > 200 ? tag.url.slice(0, 200) + "…" : tag.url;
         }
-        appendFileSync(path, JSON.stringify(entry) + "\n");
+        appendSecure(path, JSON.stringify(entry) + "\n");
       } catch (e) {
         // 家規: 監査は副次系なので本体は止めない。ただし握り痕はstderrに残す（空catch禁止規約）
         console.error("rinka: 監査ログの書込に失敗しました（本体は続行）:", e instanceof Error ? e.message : e);

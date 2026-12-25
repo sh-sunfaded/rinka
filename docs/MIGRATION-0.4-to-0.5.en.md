@@ -11,7 +11,7 @@ The guide covers migration from the 0.4.7 release line to a v0.5.0 candidate con
 ## Backup before migration
 
 1. Switch the toolbar to OFF and stop the native host.
-2. Copy `~/.config/rinka/token`, `~/.config/rinka/macros.json`, `~/.config/rinka/audit.jsonl`, and `.1` to a local backup while preserving permissions. Keep the token and macros at 0600 and do not send them anywhere.
+2. Copy `~/.config/rinka/token`, `~/.config/rinka/macros.json`, `~/.config/rinka/audit.jsonl`, and `.1` to a local backup while preserving permissions. Keep the token, macros, and audit logs at 0600 and do not send them anywhere.
 3. Check saved names with `macro list` and `macro show`. The default show output is masked. If an original-value backup is necessary, copy the local file directly and never paste `--reveal` output into issues or chat.
 4. Record the current Native Messaging manifest and launcher path. Review the old registration before replacing a repo-direct launcher with the installed command.
 

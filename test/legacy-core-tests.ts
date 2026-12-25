@@ -4,7 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { NATIVE_FRAME_MAX, createNativeReader, encodeNativeFrame } from "../native-host/src/native.ts";
 import { BACKEND_CALL_TIMEOUT_MS, createAddonBackend } from "../native-host/src/backend.ts";
@@ -154,7 +154,9 @@ export const registerLegacyCoreTests = (): void => {
   test("audit: 本文を書かない・引数は書く・Clock注入でtsは決定的", () => {
     const logPath = join(tmp, "audit-test.jsonl");
     const audit = createAudit(logPath, fixedClock);
+    chmodSync(logPath, 0o644);
     audit.record("read_tab", { tabId: 7 });
+    assert.equal(statSync(logPath).mode & 0o777, 0o600, "記録前に既存fileのmodeを0600へ矯正すべき");
     audit.record("search_history", { query: "keyword", limit: 20 });
     const text = readFileSync(logPath, "utf8");
     assert.ok(!text.includes("SECRETTEXT-MARKER"), "本文マーカーが監査ログに漏れた");
@@ -168,10 +170,18 @@ export const registerLegacyCoreTests = (): void => {
 
   test("audit: ローテーション 64KB超で path.1 へ（再起動を跨ぐサイズ方式）", () => {
     const logPath = join(tmp, "audit-rot.jsonl");
+    writeFileSync(logPath, "", { mode: 0o644 });
+    writeFileSync(logPath + ".1", "old\n", { mode: 0o644 });
+    chmodSync(logPath, 0o644);
+    chmodSync(logPath + ".1", 0o644);
     const audit = createAudit(logPath, fixedClock);
+    assert.equal(statSync(logPath).mode & 0o777, 0o600, "起動時に既存の本体を0600へ矯正すべき");
+    assert.equal(statSync(logPath + ".1").mode & 0o777, 0o600, "起動時に既存の回転世代も0600へ矯正すべき");
     const big = "k".repeat(120);
     for (let i = 0; i < 700; i++) audit.record("search_history", { query: big, limit: 20 });
     assert.ok(existsSync(logPath + ".1"), "旧ログが .1 に退避すべき");
+    assert.equal(statSync(logPath).mode & 0o777, 0o600, "回転後も新しい本体は0600であるべき");
+    assert.equal(statSync(logPath + ".1").mode & 0o777, 0o600, "回転後も退避世代は0600であるべき");
   });
 
   // ============ 5. tools (FakeBackend) ============

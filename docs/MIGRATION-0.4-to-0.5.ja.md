@@ -11,7 +11,7 @@ English: [MIGRATION-0.4-to-0.5.en.md](MIGRATION-0.4-to-0.5.en.md)
 ## 移行前のbackup
 
 1. ツールバーをOFFにし、native hostを停止する。
-2. `~/.config/rinka/token`、`~/.config/rinka/macros.json`、`~/.config/rinka/audit.jsonl` と `.1` を、アクセス権を保ったlocal backupへコピーする。`token` と `macro` は0600を維持し、外部へ送らない。
+2. `~/.config/rinka/token`、`~/.config/rinka/macros.json`、`~/.config/rinka/audit.jsonl` と `.1` を、アクセス権を保ったlocal backupへコピーする。`token`・`macro`・`audit` は0600を維持し、外部へ送らない。
 3. `macro list` と `macro show` で保存名を確認する。`macro show` の既定表示は `mask` される。原文 `backup` が必要ならlocal fileを直接コピーし、`--reveal` の出力をissueやchatへ貼らない。
 4. 現在のNative Messaging manifestとlauncher pathを記録する。repo直実行からinstall済み `command` へ移る場合は、旧登録を上書きする前に内容を確認する。
 
