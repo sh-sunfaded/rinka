@@ -40,7 +40,7 @@ if [[ "$CODE" != '401' ]]; then
 fi
 
 mapfile -t PIDS < <(
-  ps -eo pid=,args= | awk '$1 ~ /^[0-9]+$/ && ($0 ~ /[r]inka-host/ || $0 ~ /[n]ative-host\/src\/index\.ts/) {print $1}'
+  ps -eo pid=,args= | awk '$1 ~ /^[0-9]+$/ && ($0 ~ /[r]inka-host/ || $0 ~ /[r]inka\/.*native-host\/.*src\/index\.ts/) {print $1}'
 )
 if (( ${#PIDS[@]} == 0 )); then
   printf 'rinka hostのPIDを特定できません。ONのまま中止します。\n'
