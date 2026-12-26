@@ -411,7 +411,7 @@ test("A5: reviewable source・test runner・手動Minisign gateを文書とarchi
     "test/distribution-tests.ts",
     "tools/ts-style-check.sh",
   ], "tools/test.sh");
-  requireTerms(read("README.ja.md"), [
+  requireTerms(read("docs/REFERENCE.ja.md"), [
     "A5",
     "tools/build-distribution.ts",
     "SHA256SUMS",
@@ -419,5 +419,5 @@ test("A5: reviewable source・test runner・手動Minisign gateを文書とarchi
     "Minisign",
     "55テスト",
     "鍵生成",
-  ], "README.ja.md");
+  ], "docs/REFERENCE.ja.md");
 });
