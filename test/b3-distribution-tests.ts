@@ -190,7 +190,7 @@ test("B3: migration・support・Apache-2.0が現行版と未実施 `gate` を正
     "token", "page data", "do not", "best-effort",
   ], "store/SUPPORT.md");
   requireTerms(read("LICENSE"), ["Apache License", "Version 2.0"], "LICENSE");
-  requireTerms(read("README.ja.md"), ["Apache-2.0", "LICENSE"], "README.ja.md");
+  requireTerms(read("docs/REFERENCE.ja.md"), ["Apache-2.0", "LICENSE"], "docs/REFERENCE.ja.md");
 });
 
 test("B3: 1280x800 screenshotは `reviewable` な `SVG` `source` だけで、生成PNGをcommitしない", () => {
@@ -283,9 +283,9 @@ test("B3: source package・README・test runnerがB3資産と生成物除外を�
   }
   assert.ok(names.every((name) => !name.endsWith(".png") && !name.includes("do-not-package")), "生成PNGをsource packageへ入れないこと");
   requireTerms(read("test/distribution-tests.ts"), ["./b3-distribution-tests.ts"], "test/distribution-tests.ts");
-  requireTerms(read("README.ja.md"), [
+  requireTerms(read("docs/REFERENCE.ja.md"), [
     JA_LISTING, EN_LISTING, REVIEWER, "store/SUPPORT.md", "store/SCREENSHOTS.md",
     MIGRATION_JA, MIGRATION_EN, "tools/build-screenshots.ts", "55テスト", "配布55",
-  ], "README.ja.md");
+  ], "docs/REFERENCE.ja.md");
   assert.equal(createHash("sha256").update(read("extension/manifest.json")).digest("hex"), "22559faeb19a5524758aeed73f73dc57f4a26ffdcebd31ca7a901643e7281271", "A6のmanifestを固定すること");
 });
