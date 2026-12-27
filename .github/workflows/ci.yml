@@ -37,6 +37,10 @@ jobs:
           chmod go-w "$node_path" "$node_bin"
           stat -c '%u %g %a %F %n' "$node_path" "$node_bin"
           printf 'PATH=%s\n' "$safe_path" >> "$GITHUB_ENV"
+      - name: Go host tests
+        run: |
+          go version
+          go test ./native-host/src
       - run: bash tools/test.sh
 
   distribution-and-amo:
@@ -86,3 +90,4 @@ jobs:
           fi
           test "$status" -eq 0
           test "$output" = "[]"
+
