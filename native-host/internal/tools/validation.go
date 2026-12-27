@@ -1,5 +1,4 @@
 package tools
-package tools
 
 import (
 	"fmt"
