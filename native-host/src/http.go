@@ -82,7 +82,7 @@ func startServer(deps HTTPDeps) (*RunningServer, error) {
 	toolDeps := &ToolDeps{Config: deps.Config, Audit: deps.Audit, Backend: deps.Backend, Now: deps.Now}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/mcp", func(writer http.ResponseWriter, request *http.Request) {
-		if request.Method != http.MethodPost || request.URL.Path != "/mcp" {
+		if request.Method != http.MethodPost || request.URL.RequestURI() != "/mcp" {
 			sendHTTPJSON(writer, http.StatusNotFound, map[string]any{"error": "rinka: POST /mcp のみ受け付けます"})
 			return
 		}

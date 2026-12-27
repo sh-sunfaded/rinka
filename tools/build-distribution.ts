@@ -10,7 +10,9 @@
  */
 
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import {
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -107,7 +109,8 @@ const isWithin = (parent: string, child: string): boolean => {
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 };
 
-const archiveMode = (path: string): number => path.endsWith(".sh") ? 0o755 : 0o644;
+const archiveMode = (path: string): number =>
+  path.endsWith(".sh") || path === "native-host/bin/rinka-host" ? 0o755 : 0o644;
 
 const isPrivateKeyFilename = (path: string): boolean => {
   const base = path.split("/").pop() ?? "";
@@ -119,6 +122,8 @@ const isPrivateKeyFilename = (path: string): boolean => {
 const isExcludedSource = (path: string): boolean => {
   const base = path.split("/").pop() ?? "";
   if (LOCAL_BASENAMES.has(base) || base.startsWith(".env.") || base.endsWith(".bak")) return true;
+  // The compiled binary is a native payload, not reviewable source.
+  if (path === "native-host/bin/rinka-host") return true;
   if (/^extension\/icons\/icon-.*\.png$/.test(path)) return true;
   if (/^store\/icons\//.test(path)) return true;
   if (/^store\/screenshots\/.*\.png$/i.test(path)) return true;
@@ -272,6 +277,17 @@ const validateOutputFiles = (outDir: string, artifacts: readonly DistributionArt
   }
 };
 
+const buildNativeHost = (rootDir: string): void => {
+  if (existsSync(join(rootDir, "native-host", "bin", "rinka-host"))) return;
+  const result = spawnSync("bash", [join(rootDir, "tools", "build-host.sh")], {
+    cwd: rootDir,
+    stdio: "inherit",
+  });
+  if (result.error !== undefined || result.status !== 0) {
+    throw new Error("rinka: Go native host build failed");
+  }
+};
+
 export const buildDistribution = (rootDirectory: string, outputDirectory: string): DistributionResult => {
   const rootDir = canonicalExistingDirectory(rootDirectory, "source root");
   const outDir = canonicalOutputDirectory(outputDirectory);
@@ -281,6 +297,7 @@ export const buildDistribution = (rootDirectory: string, outputDirectory: string
     throw new Error("rinka: existing SHA256SUMS.minisig is preserved; manual signing is a separate gate");
   }
   const version = readManifestVersion(rootDir);
+  buildNativeHost(rootDir);
   const sourceFiles = collectSourceFiles(rootDir, outDir);
   scanOrThrow(sourceFiles);
   const staging = mkdtempSync(join(tmpdir(), "rinka-distribution-"));
@@ -304,6 +321,16 @@ export const buildDistribution = (rootDirectory: string, outputDirectory: string
       data: file.data,
       mode: file.mode,
     }));
+    const hostBinaryPath = join(rootDir, "native-host", "bin", "rinka-host");
+    const hostBinaryStat = lstatSync(hostBinaryPath);
+    if (hostBinaryStat.isSymbolicLink() || !hostBinaryStat.isFile()) {
+      throw new Error("rinka: native host binary must be a regular file");
+    }
+    nativeInputs.push({
+      name: `${nativePrefix}/native-host/bin/rinka-host`,
+      data: readFileSync(hostBinaryPath),
+      mode: 0o755,
+    });
     for (const required of ["native-host/install/rinka-host.sh", "tools/install-host.sh", "extension/manifest.json"]) {
       if (!nativeFiles.some((file) => file.path === required)) {
         throw new Error(`rinka: native payload is missing ${required}`);

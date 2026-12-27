@@ -27,4 +27,4 @@ Replace the 15 TypeScript files in `native-host/src` with Go implementations and
 2. GREEN: add the Go implementation, replace host TypeScript and migrate host-dependent tests; run the same CI.
 3. Verify branch readback and CI status. Do not merge without separate approval.
 
-Local sandbox has no Go toolchain, so compile and test evidence comes from GitHub Actions, not from an unrun local claim.
+Local sandbox has no Go toolchain, so compile and test evidence comes from GitHub Actions, not from an unrun local claim. The consolidated test entrypoint and the explicit coverage boundary are recorded in `docs/GO-HOST-TESTING.md`; removed TypeScript host suites are not represented as ported tests.

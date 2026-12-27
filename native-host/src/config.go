@@ -65,7 +65,7 @@ func environmentBool(name, raw string, exists bool) (bool, error) {
 
 func loadToken(env map[string]string, homeDir string) (string, error) {
 	if token, ok := env["RINKA_TOKEN"]; ok && token != "" {
-		if runeLength(token) < 32 {
+		if utf16Length(token) < 32 {
 			return "", fmt.Errorf("rinka: トークンが短すぎます（32字以上）")
 		}
 		return token, nil
@@ -78,7 +78,7 @@ func loadToken(env map[string]string, homeDir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("rinka: トークンファイルがありません: %s", path)
 	}
-	if info.Mode().Perm()&0o077 != 0 {
+	if info.Mode().Perm()&0o177 != 0 {
 		return "", fmt.Errorf("rinka: トークンファイルの権限が緩いです（0600にしてください）: %s", path)
 	}
 	content, err := os.ReadFile(path)
@@ -86,7 +86,7 @@ func loadToken(env map[string]string, homeDir string) (string, error) {
 		return "", fmt.Errorf("rinka: トークンファイルを読めません: %s", path)
 	}
 	token := strings.TrimSpace(string(content))
-	if runeLength(token) < 32 {
+	if utf16Length(token) < 32 {
 		return "", fmt.Errorf("rinka: トークンが短すぎます（32字以上）: %s", path)
 	}
 	return token, nil

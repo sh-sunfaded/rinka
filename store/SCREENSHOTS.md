@@ -2,7 +2,7 @@
 
 The three SVG files in `store/screenshots/` are deterministic, reviewable sources at 1280x800. They use dummy data only and are labeled `NOT FIREFOX OBSERVATION`. They are schematic store previews, not evidence that Firefox observation or AMO review has passed.
 
-Generate PNG files with Node 22 and no third-party packages:
+Generate PNG files with the Node.js 22 build tool and no third-party packages (not required by the Go host at runtime):
 
 ```sh
 node --experimental-strip-types --no-warnings tools/build-screenshots.ts

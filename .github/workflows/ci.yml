@@ -31,16 +31,14 @@ jobs:
         run: |
           node_path="$(command -v node)"
           node_bin="$(dirname "$node_path")"
-          safe_path="$node_bin:/usr/bin"
+          go_path="$(command -v go)"
+          go_bin="$(dirname "$go_path")"
+          safe_path="$node_bin:$go_bin:/usr/bin"
           stat -c '%u %g %a %F %n' "$node_path" "$node_bin"
           stat -c '%u %g %a %F %n' /usr/bin
           chmod go-w "$node_path" "$node_bin"
           stat -c '%u %g %a %F %n' "$node_path" "$node_bin"
           printf 'PATH=%s\n' "$safe_path" >> "$GITHUB_ENV"
-      - name: Go host tests
-        run: |
-          go version
-          go test ./native-host/src
       - run: bash tools/test.sh
 
   distribution-and-amo:
@@ -56,9 +54,13 @@ jobs:
           node-version: 22
       - shell: bash
         run: |
-          node --experimental-strip-types --no-warnings tools/build-distribution.ts
+          bash tools/build-host.sh
           first="$(mktemp -d "$RUNNER_TEMP/rinka-first.XXXXXX")"
+          cp native-host/bin/rinka-host "$first/rinka-host"
+          node --experimental-strip-types --no-warnings tools/build-distribution.ts
           mv dist "$first/dist"
+          bash tools/build-host.sh
+          cmp "$first/rinka-host" native-host/bin/rinka-host
           node --experimental-strip-types --no-warnings tools/build-distribution.ts
           diff -r "$first/dist" dist
       - run: (cd dist && sha256sum -c SHA256SUMS)
@@ -83,7 +85,7 @@ jobs:
           nix build .#rinka
           git diff --exit-code -- flake.nix flake.lock
           home="$(mktemp -d "$RUNNER_TEMP/rinka-home.XXXXXX")"
-          if output="$(env -u RINKA_NODE HOME="$home" ./result/bin/rinka-host macro list)"; then
+          if output="$(env -u RINKA_HOST_BIN HOME="$home" ./result/bin/rinka-host macro list)"; then
             status=0
           else
             status=$?

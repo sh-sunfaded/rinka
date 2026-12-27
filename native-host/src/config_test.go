@@ -57,6 +57,12 @@ func TestTokenFileMustBe0600(t *testing.T) {
 	if _, err := validateEnvironment(map[string]string{"RINKA_TOKEN_PATH": path}, home); err == nil {
 		t.Fatal("0644 token file was accepted")
 	}
+	if err := os.Chmod(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := validateEnvironment(map[string]string{"RINKA_TOKEN_PATH": path}, home); err == nil {
+		t.Fatal("0700 token file was accepted")
+	}
 }
 
 func TestNativeFrameRoundTripAndLimit(t *testing.T) {

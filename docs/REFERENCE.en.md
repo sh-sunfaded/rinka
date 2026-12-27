@@ -8,7 +8,7 @@ A bridge to connect Firefox to [Vibe Work](https://vibe.mistral.ai)'s Custom MCP
 
 ## Features
 
-- **Zero dependencies**: From native-host・tests・xpi packager, everything runs on only the Node 22 standard library (`--experimental-strip-types`). No npm install or web-ext needed
+- **Go host**: The native host is one binary using only the Go standard library, with no runtime Node.js. Only extension tests and the XPI packager use the Node.js 22 standard library. No npm install or web-ext is needed
 - **Exposure only in use**: OFF = the host process itself does not exist (Firefox kills it). The OS forces a state where nothing itself is listening
 - **One Bearer key**: Token is `~/.config/rinka/token` (0600). Refuses startup if permissions are loose
 - **Writes have 3-layer guards** (fail-closed, see "Write guards" below)
@@ -19,7 +19,7 @@ A bridge to connect Firefox to [Vibe Work](https://vibe.mistral.ai)'s Custom MCP
 ## Mechanism
 
 ```
-Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
+Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (Go)
                                                     │  Native Messaging (stdio)
                                                  extension (MV3)
                                                     │  WebExtension API
@@ -124,7 +124,7 @@ Operation `tab` is pre-execution; `tabAfter` / `navigation` are immediate observ
 - **1. Primary mode guard (addon)**: Write cmds are rejected unless in WRITE state (with guidance wording)
 - **2. Target guard (addon)**: During WRITE interval, only rinka's self-opened tabs opened by `open_tab` + 1 active tab at WRITE entry are writable. Other user tabs are rejected. `activate_tab` is allowed for all tabs but does not expand the target set. The guard's pure function is in `extension/guards.js` (`rinkaGuards`), directly inspected by Node-side tests
 - **3. Origin fixation (addon)**: Entry tab is fixed to the origin at WRITE entry; if it has transitioned to a different origin at write time, rejected (protects input fields from cross-site transitions). Self-opened tabs are out of target because rinka itself chooses the destination
-- **4. Secondary mode guard (host)**: tools.ts cross-checks with the immediately previous mode notification and rejects on inconsistency (insurance against addon tampering・bugs)
+- **4. Secondary mode guard (host)**: tools.go cross-checks with the immediately previous mode notification and rejects on inconsistency (insurance against addon tampering・bugs)
 
 Fixed limiters (fixed lines that cannot be resolved by settings):
 
@@ -209,7 +209,7 @@ Existing (v1): `RINKA_TOKEN` / `RINKA_TOKEN_PATH` / `RINKA_HOST` (localhost only
 
 ## Setup (Generic Linux・Nix/NixOS)
 
-Prerequisite: Node 22 (`--experimental-strip-types`). No dependency packages.
+Runtime: Linux and Firefox 140 or later. The Go host binary needs no runtime Node.js. Source builds use Go 1.23 or later and Node.js 22 (`--experimental-strip-types`), with no dependency packages.
 
 ### A2: Generic Linux installer
 
@@ -230,7 +230,7 @@ manifest's `path` is the stable command, `allowed_extensions` is generated from 
 
 With `RINKA_LAUNCHER=/absolute/path bash tools/install-host.sh`, you can overwrite the stable command's destination for Nix wrappers etc. The override destination corresponds to `token` and host startup; `--check` / `--uninstall` are handled by the installer.
 
-Use **repo direct execution** `./native-host/install/rinka-host.sh` and **installed** `~/.local/bin/rinka-host` separately. The manifest points to the latter; the launcher resolves symlinks and reads src of the installed tree. The installed command works even if the repo is removed from PATH.
+Use **repo direct execution** `bash ./native-host/install/rinka-host.sh` and **installed** `~/.local/bin/rinka-host` separately. The manifest points to the latter; the launcher resolves symlinks and reads the installed tree's binary. The installed command works even if the repo is removed from PATH. The source launcher needs no executable bit; the installer sets it during installation.
 
 ### A3: Nix package
 
@@ -240,9 +240,9 @@ nix build .#rinka
 nix develop
 ```
 
-Outputs are `result/bin/rinka-host`, `result/share/rinka/extension`, `result/share/rinka/native-host`, manifest `result/lib/mozilla/native-messaging-hosts/rinka.json`. Wrappers and manifests hold absolute paths, and wrappers work even without PATH's `node`. devShell includes Node 22・curl・jq・openssl.
+Outputs are `result/bin/rinka-host`, `result/share/rinka/extension`, `result/share/rinka/native-host`, manifest `result/lib/mozilla/native-messaging-hosts/rinka.json`. Wrappers and manifests hold absolute paths, and the wrapper executes the Go binary without PATH's `node`. devShell includes Go・Node.js 22・curl・jq・openssl.
 
-For repo direct execution you can specify `RINKA_NODE=/absolute/path/node ./native-host/install/rinka-host.sh`. Accepts only absolute-path execution files and takes priority over PATH's node. Because it is consumed only by the launcher and not passed to host, unknown `RINKA_*` rejection is unchanged. Real build inspection is `RINKA_NIX_BUILD=1 node --experimental-strip-types --no-warnings test/distribution-tests.ts` in the Nix development environment.
+For repo direct execution you can specify `RINKA_HOST_BIN=/absolute/path/rinka-host bash ./native-host/install/rinka-host.sh`. It accepts only an absolute executable path and takes priority over the default binary. Because it is consumed only by the launcher and not passed to the host, unknown `RINKA_*` rejection is unchanged. Real build inspection is `RINKA_NIX_BUILD=1 node --experimental-strip-types --no-warnings test/distribution-tests.ts` in the Nix development environment.
 
 ### A5: Reproducible distributables (unsigned)
 
@@ -251,7 +251,7 @@ node --experimental-strip-types --no-warnings tools/build-distribution.ts
 # To change output destination: node --experimental-strip-types --no-warnings tools/build-distribution.ts /absolute/path/output
 ```
 
-Creates only 4 `file`s in default `dist/`: XPI・native `tar.gz`・source ZIP・`SHA256SUMS`. With Node 22's standard `library`, fixes `entry` order and archive metadata, making byte-identical `artifact`s from the same source. Native `tar` contains host・manifest・installer・README・LICENSE; source ZIP contains reviewable source and `test`. Excludes `.git`、`dist`、output `directory`、local token/audit/macro/settings、generated PNGs, and rejects symlinks・non-regular `file`・dangerous archive paths・secret key `file` names. Secret scan reports only rule names and paths and stops.
+Creates only 4 `file`s in default `dist/`: XPI・native `tar.gz`・source ZIP・`SHA256SUMS`. Node 22's standard `library` fixes `entry` order and archive metadata, making byte-identical `artifact`s from the same source, including the Go binary. Native `tar` contains the Go host binary・manifest・installer・README・LICENSE; source ZIP contains reviewable source and `test` but excludes the binary. It excludes `.git`、`dist`、output `directory`、local token/audit/macro/settings、generated PNGs, and rejects symlinks・non-regular `file`・dangerous archive paths・secret key `file` names. Secret scan reports only rule names and paths and stops.
 
 **A5 is up to unsigned `build`.** At release, prepare `SHA256SUMS.minisig` manually signed with local Minisign secret key in a separate `gate`, and publish only the public key. Does not perform key generation・signing・release, and does not put secret keys into repo・Knowledge・memory・logs・chat.
 
@@ -303,11 +303,11 @@ Runs real-environment connectivity and observation points in 1 command (requires
 Formats are `check [URL]` and `diagnose [URL]`. When URL is omitted, checks `http://$RINKA_HOST:$RINKA_PORT/mcp` (default `127.0.0.1:8765`) (requires curl):
 
 ```sh
-./native-host/install/rinka-host.sh check
-./native-host/install/rinka-host.sh check https://proxy.example/mcp
-./native-host/install/rinka-host.sh diagnose
-./native-host/install/rinka-host.sh diagnose https://proxy.example/mcp
-./native-host/install/rinka-host.sh diagnose --tailscale https://<tailnet>.ts.net/mcp
+bash ./native-host/install/rinka-host.sh check
+bash ./native-host/install/rinka-host.sh check https://proxy.example/mcp
+bash ./native-host/install/rinka-host.sh diagnose
+bash ./native-host/install/rinka-host.sh diagnose https://proxy.example/mcp
+bash ./native-host/install/rinka-host.sh diagnose --tailscale https://<tailnet>.ts.net/mcp
 ```
 
 `check` sends `ping` with correct token＋allowed Origin (`https://chat.mistral.ai`) and classifies the response:
@@ -329,13 +329,12 @@ Diagnostic URLs are local HTTP or remote HTTPS only. Rejects userinfo・query・
 ## Development
 
 ```sh
-node --experimental-strip-types --no-warnings test/run-tests.ts      # existing 110 tests (node:test / node:assert)
+bash tools/test.sh   # Run Go tests, gofmt, one host build, retained Node suites, and style checks once
 
-node --experimental-strip-types --no-warnings test/feature-tests.ts  # 85 feature tests of v0.5.0 (A1・B2・C1〜C11)
-
-node --experimental-strip-types --no-warnings test/distribution-tests.ts  # 31 tests up to A4 + 11/7/3 tests of A5/B3/A6 + 3 release gate tests = 55 tests (real Nix build is opt-in, 1 skip)
-
-bash tools/test.sh                                                   # bulk run of existing 110＋feature 85＋distribution 55, also inspects style
+# test/run-tests.ts registers the extension, documentation, and distribution suites together.
+# Old host-dependent TypeScript suites were removed, not represented as ported.
+# docs/GO-HOST-TESTING.md records the current 17 Go test functions and coverage boundary.
+# Compile and Go-test evidence comes from GitHub Actions.
 
 bash tools/test-installer.sh                                         # A2 temporary HOME round trip (does not use real HOME)
 
@@ -346,7 +345,7 @@ node --experimental-strip-types --no-warnings tools/build-screenshots.ts   # 128
 bash tools/ts-style-check.sh                                         # grep mechanical inspection of syntax conventions. exit 0 = as conventions
 ```
 
-Tests use only `node:test` and `node:assert`. Inspect FakeBackend, Native Messaging, HTTP integration, host spawn E2E, `guards.js` pure functions, and XPI inclusion.
+Go tests use only the standard `testing` package; retained Node tests use only `node:test` and `node:assert`. They inspect configuration, Native Messaging, HTTP integration, tool guards, macro stores, `guards.js` pure functions, host spawn, and XPI inclusion. Removed TypeScript host suites are not claimed as ported.
 
 ## Roadmap
 

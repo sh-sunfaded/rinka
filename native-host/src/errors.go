@@ -19,7 +19,7 @@ var errorMessages = map[string]string{
 	"HOST_PERMISSION_DENIED":  "このサイトへのアクセス権限が未許可です。about:addons → rinka → 「権限」で「すべてのウェブサイトのデータへのアクセス」を許可してください",
 	"INJECTION_FAILED":        "ページ内への注入に失敗しました。タブの状態を確認して再実行してください",
 	"FETCH_FAILED":            "fetchによる取得に失敗しました。ネットワーク・DNS・オフライン・対象URLの到達性を確認してください",
-	"NATIVE_HOST_UNAVAILABLE": "native hostに接続できません。native hostの登録、rinkaホストとrinkaがONであることを確認してください",
+	"NATIVE_HOST_UNAVAILABLE": "native hostに接続できません。native hostの登録と、rinkaがONであることを確認してください",
 }
 
 func isErrorCode(value string) bool {

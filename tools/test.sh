@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
-# rinkaのlocal testを一括実行する。実HOME・Firefox・networkには触らない。
-# 実Nix buildだけはRINKA_NIX_BUILD=1を明示した時だけ動き、未指定なら1件skip。
+# Run the consolidated Go host, extension, distribution, and style checks.
+# Real Firefox, the user's HOME, and external network are not used.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+go test ./native-host/src
+unformatted="$(gofmt -l native-host/src)"
+if [[ -n "$unformatted" ]]; then
+  echo "rinka: gofmtが必要なfileがあります" >&2
+  exit 1
+fi
+bash tools/build-host.sh
 node --experimental-strip-types --no-warnings test/run-tests.ts
-node --experimental-strip-types --no-warnings test/feature-tests.ts
-node --experimental-strip-types --no-warnings test/distribution-tests.ts
 bash tools/ts-style-check.sh

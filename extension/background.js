@@ -32,7 +32,7 @@
  *               境界照合（origin完全一致＋パス境界。startsWith不採用=bank.example.evil.comバイパス対策）
  *               に通るときだけin-pageで入力する。照合はrinkaGuards.sudoUrlAllowed（純関数）を
  *               backgroundが計算し、in-pageへは結果の真偽のみ渡す
- *   二次mode  : host側（tools.ts の requireWriteMode、不整合への保険）
+ *   二次mode  : host側（tools.go の requireWriteMode、不整合への保険）
  *   fetch_url: READ工具だが対象ガード同様に送り先originを限定（openedTabsのoriginのみ・仕様会議第5回決定4）
  *
  * page_click/page_fill/page_scroll は合成イベント（isTrusted:false）。

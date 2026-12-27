@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SIZE_LIMIT = 40000;
-const SKIP_DIRS = new Set([".git", "dist", "node_modules"]);
+const SKIP_DIRS = new Set([".git", "dist", "node_modules", "bin"]);
 const BINARY_SUFFIXES = [".png", ".xpi", ".zip", ".gz"];
 const FORBIDDEN_WORD = "\u5b9f\u6a5f";
 const EM_DASH = "\u2014";
@@ -116,7 +116,7 @@ test("CI workflow: test job runs existing suites", () => {
   assert.ok(!job.includes("cache:"), "test jobに依存cacheを追加しないでください");
 });
 
-test("CI workflow: test job normalizes Node permissions and uses a fixed safe PATH", () => {
+test("CI workflow: test job normalizes Node permissions and uses a fixed safe PATH with Go", () => {
   const job = workflowJob(readWorkflow(), "test");
   const normalize = "      - name: Normalize setup-node permissions for strict test PATH checks\n";
   const suites = "      - run: bash tools/test.sh\n";
@@ -130,7 +130,9 @@ test("CI workflow: test job normalizes Node permissions and uses a fixed safe PA
     "        run: |\n",
     "          node_path=\"$(command -v node)\"\n",
     "          node_bin=\"$(dirname \"$node_path\")\"\n",
-    "          safe_path=\"$node_bin:/usr/bin\"\n",
+    "          go_path=\"$(command -v go)\"\n",
+    "          go_bin=\"$(dirname \"$go_path\")\"\n",
+    "          safe_path=\"$node_bin:$go_bin:/usr/bin\"\n",
     "          stat -c '%u %g %a %F %n' \"$node_path\" \"$node_bin\"\n",
     "          stat -c '%u %g %a %F %n' /usr/bin\n",
     "          chmod go-w \"$node_path\" \"$node_bin\"\n",
@@ -188,7 +190,7 @@ test("CI workflow: nix job checks build and launcher smoke", () => {
     "          nix build .#rinka\n",
     "          git diff --exit-code -- flake.nix flake.lock\n",
     "          home=\"$(mktemp -d \"$RUNNER_TEMP/rinka-home.XXXXXX\")\"\n",
-    "          if output=\"$(env -u RINKA_NODE HOME=\"$home\" ./result/bin/rinka-host macro list)\"; then\n",
+    "          if output=\"$(env -u RINKA_HOST_BIN HOME=\"$home\" ./result/bin/rinka-host macro list)\"; then\n",
     "            status=0\n",
     "          else\n",
     "            status=$?\n",
@@ -200,3 +202,4 @@ test("CI workflow: nix job checks build and launcher smoke", () => {
     assert.ok(!job.includes(pattern), `nix jobに禁止pattern「${pattern}」があります`);
   }
 });
+

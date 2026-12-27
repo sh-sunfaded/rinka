@@ -90,6 +90,20 @@ func TestHTTPAuthOriginAndNotification(t *testing.T) {
 	if response.StatusCode != http.StatusAccepted || len(body) != 0 {
 		t.Fatalf("notification status=%d body=%q", response.StatusCode, body)
 	}
+
+	request, err = http.NewRequest(http.MethodPost, url+"?ignored=1", bytes.NewBufferString(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer "+deps.Config.Token)
+	response, err = http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusNotFound {
+		t.Fatalf("query URL status = %d", response.StatusCode)
+	}
 }
 
 func TestTokenMatches(t *testing.T) {
