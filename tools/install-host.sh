@@ -44,10 +44,10 @@ usage() {
 MODE="${1:-install}"
 [[ "$MODE" == "install" || "$MODE" == "--check" || "$MODE" == "--uninstall" ]] || usage
 
-[[ -f "$LAUNCHER" ]] || fail "launcherが見当たらない: $LAUNCHER"
+[[ -f "$LAUNCHER" && ! -L "$LAUNCHER" ]] || fail "launcherが通常fileとして見当たらない: $LAUNCHER"
 [[ -f "$MANIFEST_SRC" ]] || fail "manifest templateが見当たらない: $MANIFEST_SRC"
 [[ -f "$EXT_MANIFEST" ]] || fail "extension/manifest.jsonが見当たらない: $EXT_MANIFEST"
-command -v node >/dev/null 2>&1 || fail "node 22がPATHに必要"
+command -v node >/dev/null 2>&1 || fail "node 22がPATHに必要（manifestと配布tool用）"
 
 # versionはpath部品なので、manifestから読んだ後も安全な1成分へ限定する。
 mapfile -t META < <(node - "$EXT_MANIFEST" <<'NODE'
@@ -85,7 +85,7 @@ if [[ "$MODE" == "--check" ]]; then
   [[ -x "$COMMAND" ]] || fail "stable commandの向き先が実行できません: $COMMAND"
   [[ ! -L "$PREFIX" ]] || fail "install directoryのsymlinkは拒否します: $PREFIX"
   [[ -f "$INSTALLED_LAUNCHER" && ! -L "$INSTALLED_LAUNCHER" ]] || fail "install済みlauncherがありません: $INSTALLED_LAUNCHER"
-  [[ -f "$PREFIX/native-host/src/index.ts" && ! -L "$PREFIX/native-host/src/index.ts" ]] || fail "install済みnative hostがありません: $PREFIX"
+  [[ -f "$PREFIX/native-host/bin/rinka-host" && -x "$PREFIX/native-host/bin/rinka-host" && ! -L "$PREFIX/native-host/bin/rinka-host" ]] || fail "install済みGo native hostがありません: $PREFIX"
   [[ -f "$DEST" && ! -L "$DEST" ]] || fail "native messaging manifestがありません: $DEST"
   [[ "$(stat -c '%a' "$DEST")" == "600" ]] || fail "manifestは0600であること: $DEST"
   check_manifest
@@ -111,7 +111,12 @@ if [[ "$MODE" == "--uninstall" ]]; then
 fi
 
 # ---- install ----
-[[ -x "$LAUNCHER" ]] || fail "launcherに実行bitがありません: $LAUNCHER"
+HOST_BIN="$ROOT/native-host/bin/rinka-host"
+if [[ ! -x "$HOST_BIN" ]]; then
+  command -v go >/dev/null 2>&1 || fail "Go 1.23以降がPATHに必要（binary未build時）"
+  bash "$ROOT/tools/build-host.sh" || fail "Go native hostをbuildできません"
+fi
+[[ -f "$HOST_BIN" && -x "$HOST_BIN" && ! -L "$HOST_BIN" ]] || fail "Go native host binaryがありません: $HOST_BIN"
 [[ -L "$LIB_DIR" || -L "$BIN_DIR" || -L "$DEST_DIR" ]] && fail "配置directoryのsymlinkは拒否します"
 [[ -L "$PREFIX" ]] && fail "install directoryのsymlinkは拒否します: $PREFIX"
 [[ -L "$DEST" ]] && fail "symlinkのmanifestは上書きしません: $DEST"

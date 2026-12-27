@@ -1,23 +1,18 @@
-/** C4 read_storage: document.cookie の1件読み取り・独立同意・厳格なparserと監査非漏洩を固定する。 */
+/** C4 read_storage: 拡張側の document.cookie の1件読み取り・独立同意・厳格なparserと監査非漏洩を固定する。 */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createAddonBackend } from "../native-host/src/backend.ts";
-import { callTool, TOOLS } from "../native-host/src/tools.ts";
-import { api, compareText, grantAreas, record, testDepsForHome } from "./helpers/common.ts";
-import { assertStorageBackendContract, createStorageMacroBackend, fakeConsentStorage, loadCapabilities, storageMacroSteps } from "./helpers/storage.ts";
+import { api, compareText, record } from "./helpers/common.ts";
+import { fakeConsentStorage, loadCapabilities } from "./helpers/storage.ts";
 import { loadStorageBackground } from "./helpers/storage-background.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const tmp = mkdtempSync(join(tmpdir(), "rinka-c4-test-"));
 const tab = { tabId: 7, url: "https://example.invalid/", title: "例", active: true };
 
-const deps = testDepsForHome(tmp, "2026-12-19T00:00:00.000Z");
 
 const loadBackground = () => {
   let cookieJar = "";
@@ -63,90 +58,6 @@ test("C4 addon capabilities: cookieはlocal/sessionから独立した既定OFF�
   assert.deepEqual(await api(capabilities, "readStorageAreas")(storage), ["local", "session"]);
   assert.ok(writes.every((write) => Object.keys(write).length === 1 && typeof Object.values(write)[0] === "boolean"));
   assert.deepEqual(Object.keys(data).sort(compareText), ["rinkaStorageArea.cookie", "rinkaStorageArea.local", "rinkaStorageArea.session"]);
-});
-
-test("C4 host read_storage: cookie同意をbackend・監査より先に強制し、keyとmacro実stepも検査する", async () => {
-  const capabilities = await import("../native-host/src/capabilities.ts");
-  const backend = createAddonBackend(() => { throw new Error("unexpected native request"); });
-  assert.throws(() => api(capabilities, "requireStorageArea")(backend, "cookie"), /cookie/);
-  const seen: { tabId: number; key: string; area: string }[] = [];
-  record(backend).readStorage = async (tabId: number, key: string, area: string) => {
-    seen.push({ tabId, key, area });
-    return { tab: { ...tab, tabId }, value: "raw%20value==", exists: true, truncated: false };
-  };
-  record(backend).openTab = async (url: string) => ({ tab: { ...tab, tabId: 7, url } });
-  record(backend).listTabs = async () => ({ tabs: [{ ...tab }] });
-  backend.onMessage({ t: "mode", v: "write" });
-  const d = deps(backend, "host");
-  const auditPath = join(tmp, "host.jsonl");
-  const args = { tabId: 7, key: "token", area: "cookie" };
-  await assert.rejects(callTool("read_storage", args, d), /cookie/);
-  assert.equal(seen.length, 0, "consent must be enforced before backend");
-  assert.equal(readFileSync(auditPath, "utf8"), "", "consent must be enforced before audit");
-
-  grantAreas(backend, ["cookie", "cookie", "unknown"]);
-  assert.deepEqual(api(backend, "getStorageAreas")(), ["cookie"]);
-  const result = await callTool("read_storage", args, d);
-  assert.deepEqual(Object.keys(result).sort(compareText), ["exists", "key", "tab", "truncated", "value"]);
-  assert.equal(result.key, "token");
-  assert.match(String(result.value), /raw%20value==/);
-  assert.deepEqual(seen, [{ tabId: 7, key: "token", area: "cookie" }]);
-
-  for (const invalid of [
-    { ...args, key: "" },
-    { ...args, key: "x".repeat(201) },
-    { ...args, key: "bad name" },
-    { ...args, key: "bad;name" },
-    { ...args, key: "bad=name" },
-    { ...args, key: "é" },
-    { ...args, area: "indexeddb" },
-    { ...args, extra: true },
-  ]) {
-    await assert.rejects(callTool("read_storage", invalid, d));
-  }
-  assert.equal(seen.length, 1, "invalid args must not reach backend");
-  const audit = readFileSync(auditPath, "utf8");
-  assert.ok(audit.includes('"area":"cookie"'));
-  assert.ok(!audit.includes("raw%20value=="), "cookie value must not reach audit");
-
-  const dryBackend = createAddonBackend(() => { throw new Error("unexpected native request"); });
-  const dry = await callTool("run_macro", {
-    steps: storageMacroSteps(tab, "cookie"),
-  }, deps(dryBackend, "dry"));
-  assert.equal(dry.dryRun, true, "macro dryRun needs no cookie consent");
-
-  const { backend: realBackend, readCount } = createStorageMacroBackend(tab);
-  const realDeps = deps(realBackend, "real");
-  const steps = storageMacroSteps(tab, "cookie");
-  const denied = await callTool("run_macro", { dryRun: false, steps }, realDeps);
-  assert.equal(denied.ok, false);
-  assert.equal(denied.failedStep, 1);
-  assert.match(String(record(denied.steps && Array.isArray(denied.steps) ? denied.steps[1] : {}).error), /cookie/);
-  assert.equal(readCount(), 0, "real macro step must enforce cookie consent");
-  grantAreas(realBackend, ["cookie"]);
-  const allowed = await callTool("run_macro", { dryRun: false, steps }, realDeps);
-  assert.equal(allowed.ok, true);
-  assert.equal(readCount(), 1);
-  assert.equal(TOOLS.length, 27);
-});
-
-test("C4 backend: cookieのstorage/getと応答を厳格検査し、area名を正しくerrorへ出す", async (t) => {
-  const { readStorage, validArgs } = await assertStorageBackendContract({
-    tab,
-    area: "cookie",
-    value: "raw%20value==",
-    wrongArea: "local",
-  });
-
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const malformed = Promise.resolve(readStorage(...validArgs));
-  t.mock.timers.tick(15000);
-  await assert.rejects(malformed, (error: unknown) => {
-    assert.equal(record(error).code, "NATIVE_HOST_UNAVAILABLE");
-    assert.match(String(record(error).rawCause), /fail-closed（cookieを取得できません）/);
-    return true;
-  });
-  t.mock.timers.reset();
 });
 
 test("C4 background: document.cookieをMAIN worldで解析し、raw value・空・不存在・100k字sliceを返す", async () => {

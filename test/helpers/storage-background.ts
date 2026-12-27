@@ -1,7 +1,13 @@
-import type { TabInfo } from "../../native-host/src/types.ts";
 import { browserInteractionStub } from "./browser.ts";
 import { expectRecord } from "./common.ts";
 import { evaluateExtensionFile } from "./vm-loader.ts";
+
+type TabInfo = {
+  tabId: number;
+  url: string;
+  title: string;
+  active: boolean;
+};
 
 type ResultMutator = (value: Record<string, unknown>) => Record<string, unknown>;
 type StorageGet = (keys: unknown) => Promise<Record<string, unknown>>;

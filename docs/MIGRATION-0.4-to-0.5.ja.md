@@ -6,7 +6,7 @@ English: [MIGRATION-0.4-to-0.5.en.md](MIGRATION-0.4-to-0.5.en.md)
 
 この `guide` は移行草案である。現行manifestは `0.5.0` で、A6の版上げは実施済みである。署名済み `0.5.0` XPI、AMO listing、releaseは存在しない。以下の手順を、公開済み `0.5.0` がすでにあるかのように実行しないこと。
 
-対象は、0.4.7 release lineから、A1〜A6・B0〜B3・C1〜C11を累積したv0.5.0 candidateへ移る場合である。主な変更はFirefox 140以上、27工具、6項目の既定OFF同意、保存macro、response paging、Generic Linux installer、Nix package、汎用HTTPS診断、決定論的な未署名配布物である。
+対象は、0.4.7 release lineから、A1〜A6・B0〜B3・C1〜C11を累積したv0.5.0 candidateへ移る場合である。主な変更はFirefox 140以上、Go製native host、27工具、6項目の既定OFF同意、保存macro、response paging、Generic Linux installer、Nix package、汎用HTTPS診断、決定論的な未署名配布物である。実行時のNode.jsは不要だが、source buildにはGo 1.23以降とNode.js 22を使う。
 
 ## 移行前のbackup
 
@@ -21,10 +21,14 @@ English: [MIGRATION-0.4-to-0.5.en.md](MIGRATION-0.4-to-0.5.en.md)
 
 ```sh
 bash tools/test.sh
+(cd native-host && go test ./...)
+bash tools/build-host.sh
 node --experimental-strip-types --no-warnings tools/build-distribution.ts /absolute/path/output
 cd /absolute/path/output
 sha256sum -c SHA256SUMS
 ```
+
+`tools/test.sh` は保持したNode testとstyle検査だけを実行する。Go testと配布testは別の層で、同じsuiteの再実行ではない。
 
 release candidateでは、別 `gate` の `SHA256SUMS.minisig` を `Minisign` で検証する。A6でも鍵生成と署名を行わない。
 
@@ -39,7 +43,7 @@ Firefox側は、承認された署名済みXPIへ更新する。現時点の未�
 
 ## 設定とデータの互換性
 
-- `token` と `audit` の既定 `path` は変えない。未知の `RINKA_*` は起動拒否なので、旧環境変数を確認する。
+- `token` と `audit` の既定 `path` は変えない。未知の `RINKA_*` は起動拒否なので、旧環境変数を確認する。旧launcherの `RINKA_NODE` は使わず、repo直実行でbinaryを指定する場合は `RINKA_HOST_BIN` を絶対pathへ変更する。これはlauncherだけで消費し、hostへは渡さない。
 - 保存 `macro` はv0.5.0 candidateで追加されたlocal plaintextである。0.4.7 release lineにmacro fileが無くても変換は不要である。fill値やtokenを含み得るため、backupと削除を分けて管理する。
 - WRITE対象・origin guard、optional同意、area別同意は更新後も再確認する。dryRunは静的検査だけで、実stepとは同じ同意済みとみなさない。
 - `RINKA_SLICE_CHARS`、`RINKA_MACRO_MAX_RESPONSE_BYTES`、`RINKA_MACRO_ADMIN` は新旧の既定が異なる場合がある。release notesと現在値を照合する。

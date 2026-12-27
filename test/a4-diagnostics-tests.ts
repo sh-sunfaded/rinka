@@ -283,7 +283,7 @@ test("A4: diagnose --tailscaleだけがstatusとts.net証明書を検査する",
   }
 });
 
-test("A4: URL/引数とREADME・field-test・tool-definitions.tsの汎用診断契約を固定する", async () => {
+test("A4: URL/引数とREADME・field-test・launcherの汎用診断契約を固定する", async () => {
   const path = cleanPath();
   const env = environment(path, 1);
   const userinfo = await run(["check", "https://user:pass@127.0.0.1:1/mcp"], env);
@@ -306,12 +306,13 @@ test("A4: URL/引数とREADME・field-test・tool-definitions.tsの汎用診断�
   const launcher = readFileSync(LAUNCHER, "utf8");
   assert.ok(!launcher.includes("host/funnel落ち"));
   requireTerms(readFileSync(join(ROOT, "docs/REFERENCE.ja.md"), "utf8"), [
-    "check [URL]", "diagnose [URL]", "diagnose --tailscale", "host/上流経路落ち", "31テスト",
+    "check [URL]", "diagnose [URL]", "diagnose --tailscale", "host/上流経路落ち", "Go",
   ]);
   requireTerms(readFileSync(join(ROOT, "tools/field-test.sh"), "utf8"), [
     "rinka-host.sh check", "rinka-host.sh diagnose", "diagnose --tailscale", "汎用",
   ]);
-  requireTerms(readFileSync(join(ROOT, "native-host/src/tool-definitions.ts"), "utf8"), [
-    "汎用HTTPS", "diagnose --tailscale",
+  requireTerms(launcher, [
+    "check [URL]", "diagnose [--tailscale] [URL]", "汎用上流URL",
   ]);
 });
+

@@ -10,7 +10,9 @@
  */
 
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import {
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -21,7 +23,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, deflateRawSync, gunzipSync } from "node:zlib";
 import {
@@ -107,7 +109,8 @@ const isWithin = (parent: string, child: string): boolean => {
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 };
 
-const archiveMode = (path: string): number => path.endsWith(".sh") ? 0o755 : 0o644;
+const archiveMode = (path: string): number =>
+  path.endsWith(".sh") || path === "native-host/bin/rinka-host" ? 0o755 : 0o644;
 
 const isPrivateKeyFilename = (path: string): boolean => {
   const base = path.split("/").pop() ?? "";
@@ -119,6 +122,8 @@ const isPrivateKeyFilename = (path: string): boolean => {
 const isExcludedSource = (path: string): boolean => {
   const base = path.split("/").pop() ?? "";
   if (LOCAL_BASENAMES.has(base) || base.startsWith(".env.") || base.endsWith(".bak")) return true;
+  // The compiled binary is a native payload, not reviewable source.
+  if (path === "native-host/bin/rinka-host") return true;
   if (/^extension\/icons\/icon-.*\.png$/.test(path)) return true;
   if (/^store\/icons\//.test(path)) return true;
   if (/^store\/screenshots\/.*\.png$/i.test(path)) return true;
@@ -272,6 +277,57 @@ const validateOutputFiles = (outDir: string, artifacts: readonly DistributionArt
   }
 };
 
+const safeExecutablePath = (candidate: string): string | null => {
+  try {
+    if (!isAbsolute(candidate)) return null;
+    const canonical = realpathSync(candidate);
+    const uid = process.getuid?.();
+    if (!isAbsolute(canonical) || uid === undefined) return null;
+    let current = canonical;
+    while (true) {
+      const stat = lstatSync(current);
+      if (stat.isSymbolicLink() || (stat.uid !== 0 && stat.uid !== uid)) return null;
+      const inNixStore = current === "/nix/store" || current.startsWith("/nix/store/");
+      if ((stat.mode & (inNixStore ? 0o222 : 0o022)) !== 0) return null;
+      if (current === canonical) {
+        if (!stat.isFile() || (stat.mode & 0o111) === 0) return null;
+      } else if (!stat.isDirectory()) {
+        return null;
+      }
+      const parent = dirname(current);
+      if (parent === current) return canonical;
+      current = parent;
+    }
+  } catch {
+    return null;
+  }
+};
+
+const resolveBash = (): string => {
+  const candidates = ["/bin/bash", "/usr/bin/bash", "/usr/local/bin/bash"];
+  for (const directory of (process.env.PATH ?? "").split(delimiter)) {
+    if (isAbsolute(directory)) candidates.push(join(directory, "bash"));
+  }
+  for (const candidate of candidates) {
+    const safe = safeExecutablePath(candidate);
+    if (safe !== null) return safe;
+  }
+  throw new Error("rinka: safe bash executable was not found");
+};
+
+const buildNativeHost = (rootDir: string): void => {
+  if (existsSync(join(rootDir, "native-host", "bin", "rinka-host"))) return;
+  const bashPath = resolveBash();
+  if (!isAbsolute(bashPath)) throw new Error("rinka: bash path must be absolute");
+  const result = spawnSync(bashPath, [join(rootDir, "tools", "build-host.sh")], {
+    cwd: rootDir,
+    stdio: "inherit",
+  });
+  if (result.error !== undefined || result.status !== 0) {
+    throw new Error("rinka: Go native host build failed");
+  }
+};
+
 export const buildDistribution = (rootDirectory: string, outputDirectory: string): DistributionResult => {
   const rootDir = canonicalExistingDirectory(rootDirectory, "source root");
   const outDir = canonicalOutputDirectory(outputDirectory);
@@ -281,6 +337,7 @@ export const buildDistribution = (rootDirectory: string, outputDirectory: string
     throw new Error("rinka: existing SHA256SUMS.minisig is preserved; manual signing is a separate gate");
   }
   const version = readManifestVersion(rootDir);
+  buildNativeHost(rootDir);
   const sourceFiles = collectSourceFiles(rootDir, outDir);
   scanOrThrow(sourceFiles);
   const staging = mkdtempSync(join(tmpdir(), "rinka-distribution-"));
@@ -304,6 +361,16 @@ export const buildDistribution = (rootDirectory: string, outputDirectory: string
       data: file.data,
       mode: file.mode,
     }));
+    const hostBinaryPath = join(rootDir, "native-host", "bin", "rinka-host");
+    const hostBinaryStat = lstatSync(hostBinaryPath);
+    if (hostBinaryStat.isSymbolicLink() || !hostBinaryStat.isFile()) {
+      throw new Error("rinka: native host binary must be a regular file");
+    }
+    nativeInputs.push({
+      name: `${nativePrefix}/native-host/bin/rinka-host`,
+      data: readFileSync(hostBinaryPath),
+      mode: 0o755,
+    });
     for (const required of ["native-host/install/rinka-host.sh", "tools/install-host.sh", "extension/manifest.json"]) {
       if (!nativeFiles.some((file) => file.path === required)) {
         throw new Error(`rinka: native payload is missing ${required}`);

@@ -1,5 +1,5 @@
 /**
- * rinka test/legacy-extension-tests.ts: 既存110件の分割登録module。
+ * rinka test/legacy-extension-tests.ts: 保持する拡張JavaScriptの登録module。
  */
 
 import { test, before } from "node:test";
@@ -7,9 +7,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildExtensionXpi, readCentralDirectory } from "../tools/build-xpi.ts";
-import { isRecord } from "../native-host/src/types.ts";
+import { isRecord } from "./helpers/common.ts";
 import { loadExtensionGlobal, loadHostFunction } from "./helpers/vm-loader.ts";
-import { ROOT, tmp, fail, expectString, expectNumber, expectRecord, expectArray } from "./helpers/legacy-context.ts";
+import { ROOT, tmp, fail, expectString, expectNumber, expectRecord, expectArray } from "./helpers/extension-context.ts";
 
 export const registerLegacyExtensionTests = (): void => {
   // ============ 11. guards.js（拡張側ガードの純関数・Node側テスト基盤・仕様会議第3回 P2/P3/会議決定2） ============
@@ -196,7 +196,7 @@ export const registerLegacyExtensionTests = (): void => {
 
   test("ext: background.jsのpage_probe checked欄実装の静的検査（v0.4.5・仕様会議第7回）", () => {
     const bg = readFileSync(join(ROOT, "extension", "background.js"), "utf8") + "\n" + readFileSync(join(ROOT, "extension", "page-functions.js"), "utf8");
-    const toolsSrc = readFileSync(join(ROOT, "native-host", "src", "tool-definitions.ts"), "utf8");
+    const toolsSrc = readFileSync(join(ROOT, "native-host", "internal", "tools", "definitions.json"), "utf8");
     assert.ok(bg.includes("CHECKED_TYPES"), "checked欄はCHECKED_TYPESでinput種別を限定している");
     assert.ok(bg.includes("checked: checked,"), "probe応答要素にchecked欄がある");
     assert.ok(bg.includes("el.checked === true"), "checkedはel.checkedの読み取りのみ");
@@ -228,7 +228,7 @@ export const registerLegacyExtensionTests = (): void => {
     assert.ok(bg.includes("isPassword"), "password判定がある");
     assert.ok(bg.includes('(isPassword ? "***" : cut(el.value))'), "password欄は***にマスクしてからcut対象にする");
     assert.ok(!/cut\(el\.value\)\s*: null/.test(bg.replace(/\(isPassword \? "\*\*\*" : cut\(el\.value\)\)/, "")), "マスクを迂回する平文value経路が残っていない");
-    const toolsSrc = readFileSync(join(ROOT, "native-host", "src", "tool-definitions.ts"), "utf8");
+    const toolsSrc = readFileSync(join(ROOT, "native-host", "internal", "tools", "definitions.json"), "utf8");
     assert.ok(toolsSrc.includes("***にマスク"), "page_probe説明にマスクの明記がある");
   });
 
@@ -476,12 +476,12 @@ export const registerLegacyExtensionTests = (): void => {
     assert.equal(page.execCalls.length, 0, "input/textarea/selectにはexecCommandを使わない");
   });
 
-  test("ext: page-functions.js/tool-definitions.tsのcontenteditable対応の静的検査（v0.4.7）", () => {
+  test("ext: page-functions.js/tool-definitions.jsonのcontenteditable対応の静的検査（v0.4.7）", () => {
     const bg = readFileSync(join(ROOT, "extension", "background.js"), "utf8") + "\n" + readFileSync(join(ROOT, "extension", "page-functions.js"), "utf8");
     assert.ok(bg.includes("el.isContentEditable === true"), "contenteditable判定はisContentEditable（属性直読みでなく真正値）");
     assert.ok(bg.includes('document.execCommand("insertText"'), "execCommand insertTextで挿入");
     assert.ok(bg.includes("fill: 対象は input/textarea/select/contenteditable のみです"), "拒否文言はcontenteditable込み");
-    const toolsSrc = readFileSync(join(ROOT, "native-host", "src", "tool-definitions.ts"), "utf8");
+    const toolsSrc = readFileSync(join(ROOT, "native-host", "internal", "tools", "definitions.json"), "utf8");
     assert.ok(toolsSrc.includes("contenteditable"), "page_fill説明にcontenteditableの明記");
     const fixture = readFileSync(join(ROOT, "test", "fixtures", "contenteditable.html"), "utf8");
     assert.ok(fixture.includes('<label for="text-input">'), "inputへlabelを関連付ける");
@@ -489,3 +489,4 @@ export const registerLegacyExtensionTests = (): void => {
   });
 
 };
+

@@ -152,7 +152,7 @@ test("B3: reviewer notesが権限・固定関数・source build・consent・既�
     "extension/page-functions.js", "clickFunc", "fillFunc", "scrollFunc", "keyFunc", "selectsFunc", "probeFunc",
     "tablesFunc", "storageFunc", "indexedDbStorageFunc", "fetchPageFunc",
     "fixed inline", "no arbitrary", "tools/build-distribution.ts", "bash tools/test.sh",
-    "Node 22", "SHA256SUMS", "Minisign", "Firefox 140", "Generic Linux", "Nix/NixOS",
+    "Go", "Node.js 22", "SHA256SUMS", "Minisign", "Firefox 140", "Generic Linux", "Nix/NixOS",
     "OFF by default", "dryRun", "isTrusted:false", "not roll back", "AMO validator",
   ], REVIEWER);
   const manifest = JSON.parse(read("extension/manifest.json"));
@@ -285,7 +285,8 @@ test("B3: source package・README・test runnerがB3資産と生成物除外を�
   requireTerms(read("test/distribution-tests.ts"), ["./b3-distribution-tests.ts"], "test/distribution-tests.ts");
   requireTerms(read("docs/REFERENCE.ja.md"), [
     JA_LISTING, EN_LISTING, REVIEWER, "store/SUPPORT.md", "store/SCREENSHOTS.md",
-    MIGRATION_JA, MIGRATION_EN, "tools/build-screenshots.ts", "55テスト", "配布55",
+    MIGRATION_JA, MIGRATION_EN, "tools/build-screenshots.ts", "tools/test.sh", "Goホスト",
   ], "docs/REFERENCE.ja.md");
   assert.equal(createHash("sha256").update(read("extension/manifest.json")).digest("hex"), "22559faeb19a5524758aeed73f73dc57f4a26ffdcebd31ca7a901643e7281271", "A6のmanifestを固定すること");
 });
+

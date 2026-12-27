@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
-# rinkaのlocal testを一括実行する。実HOME・Firefox・networkには触らない。
-# 実Nix buildだけはRINKA_NIX_BUILD=1を明示した時だけ動き、未指定なら1件skip。
+# 保持したNode testとTS styleを1回実行する。Go hostと配布suiteはCIの専用jobで実行する。
+# 実HOME・Firefox・networkには触らない。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 node --experimental-strip-types --no-warnings test/run-tests.ts
-node --experimental-strip-types --no-warnings test/feature-tests.ts
-node --experimental-strip-types --no-warnings test/distribution-tests.ts
 bash tools/ts-style-check.sh

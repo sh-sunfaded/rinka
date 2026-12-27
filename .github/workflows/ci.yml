@@ -81,8 +81,14 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 22
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.23.x'
+          cache: false
       - shell: bash
         run: |
+          bash tools/build-host.sh
+          node --experimental-strip-types --no-warnings test/distribution-tests.ts
           node --experimental-strip-types --no-warnings tools/build-distribution.ts
           first="$(mktemp -d "$RUNNER_TEMP/rinka-first.XXXXXX")"
           mv dist "$first/dist"
@@ -110,7 +116,7 @@ jobs:
           nix build .#rinka
           git diff --exit-code -- flake.nix flake.lock
           home="$(mktemp -d "$RUNNER_TEMP/rinka-home.XXXXXX")"
-          if output="$(env -u RINKA_NODE HOME="$home" ./result/bin/rinka-host macro list)"; then
+          if output="$(env -u RINKA_HOST_BIN -u RINKA_NODE HOME="$home" ./result/bin/rinka-host macro list)"; then
             status=0
           else
             status=$?

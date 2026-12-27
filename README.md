@@ -26,7 +26,7 @@ Writes run immediately and cannot be undone. Only tabs opened by rinka, plus the
 
 ## Setup
 
-You need Linux, Firefox 140 or later, and Node.js 22. There are no npm dependencies.
+You need Linux and Firefox 140 or later. The native host is a Go binary, so Node.js is not required at runtime. Building from source requires Go 1.23 or later; extension and packaging tools use Node.js 22 without npm dependencies.
 
 1. Install the host.
 
@@ -56,7 +56,7 @@ A client running in the cloud also needs an HTTPS route such as Tailscale Funnel
 bash tools/test.sh
 ```
 
-Environment variables, Nix installation and packaging are covered in the [reference](docs/REFERENCE.en.md).
+Environment variables, Nix installation and packaging are covered in the [reference](docs/REFERENCE.en.md). `tools/test.sh` runs the retained Node tests and style checks once. Go tests and distribution checks are separate CI gates, with the coverage boundary documented in [Go host testing](docs/GO-HOST-TESTING.md).
 
 ## License
 

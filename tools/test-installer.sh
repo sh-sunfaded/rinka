@@ -34,14 +34,19 @@ run_or_fail() {
   fi
 }
 
-unset RINKA_TOKEN RINKA_TOKEN_PATH RINKA_LAUNCHER RINKA_MACROS_PATH RINKA_MACRO_ADMIN RINKA_HOST RINKA_PORT
+unset RINKA_TOKEN RINKA_TOKEN_PATH RINKA_LAUNCHER RINKA_HOST_BIN RINKA_NODE RINKA_MACROS_PATH RINKA_MACRO_ADMIN RINKA_HOST RINKA_PORT
+if [[ ! -x "$ROOT/native-host/bin/rinka-host" ]]; then
+  bash "$ROOT/tools/build-host.sh"
+fi
 HOME_DIR="$TMP/home"
 SOURCE="$TMP/source tree with spaces"
 mkdir -p "$HOME_DIR" "$SOURCE/tools" "$SOURCE/extension"
 cp -R "$ROOT/native-host" "$SOURCE/native-host"
 cp "$ROOT/extension/manifest.json" "$SOURCE/extension/manifest.json"
 cp "$ROOT/tools/install-host.sh" "$SOURCE/tools/install-host.sh"
-chmod +x "$SOURCE/native-host/install/rinka-host.sh"
+cp "$ROOT/tools/build-host.sh" "$SOURCE/tools/build-host.sh"
+# repoのsource modeへ依存せず、install時にlauncherへ実行bitを付けることを検査する。
+chmod 0644 "$SOURCE/native-host/install/rinka-host.sh"
 # Nix build sandboxには絶対pathの/usr/bin/envが無い。本番launcherは変えず、
 # 使い捨てcopyだけを絶対bash pathへ直す。通常環境では元のshebangをそのまま検査する。
 if [[ ! -x /usr/bin/env ]]; then
@@ -70,7 +75,8 @@ chmod 600 "$MANIFEST"
 cp "$MANIFEST" "$TMP/old-manifest.json"
 run_or_fail "$TMP/install-1.log" env HOME="$HOME_DIR" bash "$SOURCE/tools/install-host.sh"
 assert_file "$PREFIX/native-host/install/rinka-host.sh"
-assert_file "$PREFIX/native-host/src/index.ts"
+assert_file "$PREFIX/native-host/bin/rinka-host"
+[[ -x "$PREFIX/native-host/bin/rinka-host" ]] || fail "install済みGo binaryに実行bitがありません"
 [[ -x "$PREFIX/native-host/install/rinka-host.sh" ]] || fail "install済みlauncherに実行bitがありません"
 [[ -L "$COMMAND" ]] || fail "commandがstable symlinkではありません: $COMMAND"
 [[ -x "$COMMAND" ]] || fail "commandが実行できません: $COMMAND"
@@ -199,13 +205,13 @@ if env HOME="$HOME_DIR" bash "$SOURCE/tools/install-host.sh" --check >"$TMP/chec
   fail "uninstall後の--checkが成功しました"
 fi
 
-# 再install後、source treeを削除してもrepo外のPATHだけでinstalled commandが動く。
+# 再install後、source treeとNodeをPATHから外してもinstalled commandが動く。
 run_or_fail "$TMP/reinstall.log" env HOME="$HOME_DIR" bash "$SOURCE/tools/install-host.sh"
 rm -rf "$SOURCE"
-CLEAN_PATH="$(dirname "$(command -v node)"):/usr/bin:/bin"
+CLEAN_PATH="/usr/bin:/bin"
 if [[ ! -x /usr/bin/env ]]; then
-  # Nix sandboxではcoreutilsも/usr/bin外にある。launcherが使うcommandの実pathだけを足す。
-  for TOOL in dirname readlink; do
+  # Nix sandboxではbashとcoreutilsも/usr/bin外にある。launcherが使うcommandの実pathだけを足す。
+  for TOOL in bash dirname readlink; do
     TOOL_PATH="$(command -v "$TOOL")" || fail "検査に必要なcommandがありません: $TOOL"
     [[ "$TOOL_PATH" == /* ]] || fail "commandの絶対pathを解決できません: $TOOL"
     TOOL_DIR="$(dirname "$TOOL_PATH")"

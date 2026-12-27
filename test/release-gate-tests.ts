@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SIZE_LIMIT = 40000;
-const SKIP_DIRS = new Set([".git", "dist", "node_modules"]);
+const SKIP_DIRS = new Set([".git", "dist", "node_modules", "bin"]);
 const BINARY_SUFFIXES = [".png", ".xpi", ".zip", ".gz"];
 const FORBIDDEN_WORD = "\u5b9f\u6a5f";
 const EM_DASH = "\u2014";
@@ -66,6 +66,7 @@ test("release gate: 各source fileを40,000バイト以下に保つ", () => {
 const WORKFLOW = join(ROOT, ".github", "workflows", "ci.yml");
 const CHECKOUT_SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1";
 const SETUP_NODE_SHA = "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce";
+const SETUP_GO_SHA = "d8cbb8045d7f43706b9177cceb36c1f91a6644d5";
 const INSTALL_NIX_SHA = "f0447bf06aa65bf41cbcb8dc59be1676534b620c";
 
 const readWorkflow = (): string =>
@@ -146,7 +147,7 @@ test("CI workflow: no dangerous triggers or masked exit codes", () => {
   }
 });
 
-test("CI workflow: distribution job checks determinism and AMO validation", () => {
+test("CI workflow: distribution job builds Go, runs distribution tests, and checks determinism", () => {
   const job = workflowJob(readWorkflow(), "distribution-and-amo");
   assert.ok(job.length > 0, "distribution-and-amo jobがありません");
   requireTerms(job, [
@@ -157,6 +158,11 @@ test("CI workflow: distribution job checks determinism and AMO validation", () =
     "          fetch-depth: 0\n",
     `      - uses: actions/setup-node@${SETUP_NODE_SHA}\n`,
     "          node-version: 22\n",
+    `      - uses: actions/setup-go@${SETUP_GO_SHA}`,
+    "          go-version: '1.23.x'\n",
+    "          cache: false\n",
+    "          bash tools/build-host.sh\n",
+    "          node --experimental-strip-types --no-warnings test/distribution-tests.ts\n",
     "          first=\"$(mktemp -d \"$RUNNER_TEMP/rinka-first.XXXXXX\")\"\n",
     "          mv dist \"$first/dist\"\n",
     "          diff -r \"$first/dist\" dist\n",
@@ -166,10 +172,21 @@ test("CI workflow: distribution job checks determinism and AMO validation", () =
     "          test \"${#xpi[@]}\" -eq 1\n",
     "          npm exec --yes --ignore-scripts --package=addons-linter@10.18.0 -- addons-linter \"${xpi[0]}\"\n",
   ], "distribution-and-amo job");
+  const setupGo = `      - uses: actions/setup-go@${SETUP_GO_SHA}`;
+  const hostBuild = "          bash tools/build-host.sh\n";
+  const distributionTests = "          node --experimental-strip-types --no-warnings test/distribution-tests.ts\n";
+  const firstBuild = "          node --experimental-strip-types --no-warnings tools/build-distribution.ts\n";
+  const setupGoAt = job.indexOf(setupGo);
+  const hostBuildAt = job.indexOf(hostBuild);
+  const distributionTestsAt = job.indexOf(distributionTests);
+  const firstBuildAt = job.indexOf(firstBuild);
+  assert.ok(setupGoAt >= 0 && setupGoAt < hostBuildAt, "Go setupはhost buildより先に必要です");
+  assert.ok(hostBuildAt < distributionTestsAt, "host buildはdistribution testより先に必要です");
+  assert.ok(distributionTestsAt < firstBuildAt, "distribution testは2回のbuildより先に必要です");
   const build = "node --experimental-strip-types --no-warnings tools/build-distribution.ts";
   assert.equal(job.split(build).length - 1, 2, "distribution buildは2回である必要があります");
-  assert.ok(!job.includes("cache:"), "distribution jobに依存cacheを追加しないでください");
-  for (const pattern of ["upload-artifact", "SONAR_TOKEN", "web-ext sign"]) {
+  assert.equal(job.split("          cache: false\n").length - 1, 1, "Go setupのcacheはfalseへ固定してください");
+  for (const pattern of ["upload-artifact", "SONAR_TOKEN", "web-ext sign", "cache: true"]) {
     assert.ok(!job.includes(pattern), `distribution jobに禁止pattern「${pattern}」があります`);
   }
   assert.doesNotMatch(job, /dist\/rinka-[0-9]/, "XPIの版数をworkflowへ固定しないでください");
@@ -188,7 +205,7 @@ test("CI workflow: nix job checks build and launcher smoke", () => {
     "          nix build .#rinka\n",
     "          git diff --exit-code -- flake.nix flake.lock\n",
     "          home=\"$(mktemp -d \"$RUNNER_TEMP/rinka-home.XXXXXX\")\"\n",
-    "          if output=\"$(env -u RINKA_NODE HOME=\"$home\" ./result/bin/rinka-host macro list)\"; then\n",
+    "          if output=\"$(env -u RINKA_HOST_BIN -u RINKA_NODE HOME=\"$home\" ./result/bin/rinka-host macro list)\"; then\n",
     "            status=0\n",
     "          else\n",
     "            status=$?\n",

@@ -26,7 +26,7 @@ AIからFirefoxを読み取り・操作できるようにするMCPサーバー�
 
 ## セットアップ
 
-Linux、Firefox 140以降、Node.js 22が必要です。npmの依存パッケージはありません。
+LinuxとFirefox 140以降が必要です。native hostはGo製binaryなので、実行時にNode.jsは不要です。sourceからbuildするにはGo 1.23以降が必要で、拡張・配布工具はNode.js 22を使います。npmの依存packageはありません。
 
 1. ホストをインストールします。
 
@@ -56,7 +56,7 @@ Linux、Firefox 140以降、Node.js 22が必要です。npmの依存パッケー
 bash tools/test.sh
 ```
 
-環境変数、Nixでの導入、配布物の作り方は[リファレンス](docs/REFERENCE.ja.md)にあります。
+環境変数、Nixでの導入、配布物の作り方は[リファレンス](docs/REFERENCE.ja.md)にあります。`tools/test.sh` は保持したNode testとstyle検査を1回だけ実行します。Go testと配布検査は別のCI gateで、coverageの境界は[Goホストの試験](docs/GO-HOST-TESTING.md)に記載しています。
 
 ## ライセンス
 

@@ -6,7 +6,7 @@ Japanese: [MIGRATION-0.4-to-0.5.ja.md](MIGRATION-0.4-to-0.5.ja.md)
 
 This is a migration draft. The current manifest is `0.5.0`, and the A6 version bump is implemented. No signed `0.5.0` XPI, AMO listing, or release exists. Do not follow these steps as though `0.5.0` were already published.
 
-The guide covers migration from the 0.4.7 release line to a v0.5.0 candidate containing A1 through A6, B0 through B3, and C1 through C11. Major changes are Firefox 140 or later, 27 tools, six OFF-by-default consent choices, saved macros, response paging, a Generic Linux installer, a Nix package, generic HTTPS diagnostics, and deterministic unsigned distribution artifacts.
+The guide covers migration from the 0.4.7 release line to a v0.5.0 candidate containing A1 through A6, B0 through B3, and C1 through C11. Major changes are Firefox 140 or later, a Go native host, 27 tools, six OFF-by-default consent choices, saved macros, response paging, a Generic Linux installer, a Nix package, generic HTTPS diagnostics, and deterministic unsigned distribution artifacts. Runtime Node.js is no longer needed, but source builds use Go 1.23 or later and Node.js 22.
 
 ## Backup before migration
 
@@ -21,10 +21,14 @@ Run the following from an approved source tree for this 0.5.0 candidate:
 
 ```sh
 bash tools/test.sh
+(cd native-host && go test ./...)
+bash tools/build-host.sh
 node --experimental-strip-types --no-warnings tools/build-distribution.ts /absolute/path/output
 cd /absolute/path/output
 sha256sum -c SHA256SUMS
 ```
+
+`tools/test.sh` runs only the retained Node tests and style checks. Go tests and distribution tests cover separate layers; they are not repeated runs of the same suite.
 
 At the release-candidate gate, verify the separately produced `SHA256SUMS.minisig` with Minisign. A6 generates neither keys nor signatures.
 
@@ -39,7 +43,7 @@ Update Firefox only with an approved signed XPI. Do not represent the current un
 
 ## Settings and data compatibility
 
-- Default token and audit paths are unchanged. Unknown `RINKA_*` variables are rejected, so review the old environment.
+- Default token and audit paths are unchanged. Unknown `RINKA_*` variables are rejected, so review the old environment. Legacy `RINKA_NODE` is not used. For repo-direct execution with a specific binary, use an absolute `RINKA_HOST_BIN` path instead. The launcher consumes it and does not pass it to the host.
 - Saved macros are local plaintext introduced in the v0.5.0 candidate. No conversion is needed when the 0.4.7 release line has no macro file. They can contain fill values or tokens, so manage backup and deletion separately.
 - Recheck WRITE target and origin guards, optional consent, and per-area consent after updating. A dryRun is static validation only and must not be treated as consent for a real step.
 - Defaults for `RINKA_SLICE_CHARS`, `RINKA_MACRO_MAX_RESPONSE_BYTES`, and `RINKA_MACRO_ADMIN` can differ between versions. Compare the release notes with current values.

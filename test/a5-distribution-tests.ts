@@ -374,7 +374,10 @@ test("A5: native tarはpayload・sort・mode・uid/gid・mtimeを固定する", 
   const manifest = entries.find((entry) => entry.name === `${prefix}extension/manifest.json`);
   const readme = entries.find((entry) => entry.name === `${prefix}README.md`);
   const readmeJa = entries.find((entry) => entry.name === `${prefix}README.ja.md`);
-  assert.ok(launcher && installer && manifest && readme && readmeJa, "native installerのpayloadが不足しています");
+  const hostBinary = entries.find((entry) => entry.name === `${prefix}native-host/bin/rinka-host`);
+  assert.ok(launcher && installer && manifest && readme && readmeJa && hostBinary, "native installerのpayloadが不足しています");
+  assert.equal(hostBinary.mode, 0o755);
+  assert.ok(hostBinary.data.equals(readFileSync(join(ROOT, "native-host/bin/rinka-host"))));
   assert.equal(launcher.mode, 0o755);
   assert.equal(installer.mode, 0o755);
   assert.equal(manifest.mode, 0o644);
@@ -391,7 +394,8 @@ test("A5: reviewable source・test runner・手動Minisign gateを文書とarchi
   const prefix = `rinka-${VERSION}-source/`;
   for (const required of [
     "extension/manifest.json",
-    "native-host/src/index.ts",
+    "native-host/cmd/rinka-host/main.go",
+    "tools/build-host.sh",
     "tools/build-distribution.ts",
     "tools/build-xpi.ts",
     "test/a5-distribution-tests.ts",
@@ -403,21 +407,25 @@ test("A5: reviewable source・test runner・手動Minisign gateを文書とarchi
   ]) {
     assert.ok(names.includes(`${prefix}${required}`), `sourceに${required}がありません`);
   }
-  assert.ok(names.every((name) => name.startsWith(prefix) && !name.includes("/dist/") && !name.endsWith(".png")));
+  assert.ok(names.every((name) => name.startsWith(prefix) && !name.includes("/dist/") && !name.endsWith(".png") && !name.endsWith("/native-host/bin/rinka-host")));
   assert.ok(zipEntry(source, `${prefix}extension/manifest.json`).equals(readFileSync(join(ROOT, "extension", "manifest.json"))));
   requireTerms(read("tools/test.sh"), [
     "test/run-tests.ts",
-    "test/feature-tests.ts",
-    "test/distribution-tests.ts",
     "tools/ts-style-check.sh",
   ], "tools/test.sh");
+  requireTerms(read(".github/workflows/ci.yml"), [
+    "bash tools/build-host.sh",
+    "test/distribution-tests.ts",
+  ], "ci.yml");
   requireTerms(read("docs/REFERENCE.ja.md"), [
     "A5",
     "tools/build-distribution.ts",
     "SHA256SUMS",
     "SHA256SUMS.minisig",
     "Minisign",
-    "55テスト",
+    "Go",
+    "tools/test.sh",
     "鍵生成",
   ], "docs/REFERENCE.ja.md");
 });
+

@@ -12,7 +12,7 @@ Rinka requires a native host and manual configuration. Target platforms are Gene
 Vibe Work Custom MCP Connector
   | HTTP + Bearer, localhost or an explicitly configured HTTPS path
   v
-native host (Node 22)
+native host (Go)
   | Native Messaging over stdio
   v
 Firefox MV3 extension
@@ -33,7 +33,7 @@ Tool arguments and results can reach the native host and Vibe Work. Remote conne
 | `tabs` | Lists tab ID, URL, title, and active state, and supports explicit tab navigation and lifecycle tools. |
 | `scripting` | Runs fixed, self-contained functions in a selected tab. No function body is accepted from an MCP caller. |
 | `history` | Searches Firefox history through `browser.history.search`. Rinka does not read `places.sqlite` directly. |
-| `nativeMessaging` | Connects the extension to the local Node native host over stdio. |
+| `nativeMessaging` | Connects the extension to the local Go native host over stdio. |
 | `storage` | Persists the four independent storage-area consent booleans. The two data-collection consent choices use the Firefox permissions API. No page storage value is saved in extension storage. |
 
 The manifest does not request the `cookies` permission. HttpOnly cookies are not read. Private browsing is disallowed by `incognito: "not_allowed"`.
@@ -60,14 +60,18 @@ The boundary is not a claim that no page-derived string is stored. URLs, history
 
 The source ZIP contains the extension, native host, tests, store listings, reviewer notes, migration guides, privacy policies, SVG screenshot sources, and build scripts. Generated icon and screenshot PNG files, local tokens, audit logs, macros, settings, private keys, `dist`, and the selected output directory are excluded.
 
-Node 22 standard-library modules are sufficient; no npm install, network access, minifier, remote code, or obfuscation is used.
+The native host uses only the Go 1.23 standard library and runs without Node.js. Node.js 22 standard-library modules are used for retained tests and packaging; no npm install, minifier, remote code, or obfuscation is used. Building the host requires Go 1.23 or later.
 
 ```sh
 bash tools/test.sh
+(cd native-host && go test ./...)
+bash tools/build-host.sh
 node --experimental-strip-types --no-warnings tools/build-distribution.ts /absolute/path/output
 cd /absolute/path/output
 sha256sum -c SHA256SUMS
 ```
+
+The first command runs the retained Node tests and style checks. Go tests and distribution checks are separate gates, not repeated runs of one suite.
 
 The builder creates an unsigned XPI, native-host tar.gz, reviewable source ZIP, and `SHA256SUMS`. Archive order and metadata are fixed. `SHA256SUMS.minisig` is a separate manual Minisign release gate; this candidate generates no key and no signature.
 

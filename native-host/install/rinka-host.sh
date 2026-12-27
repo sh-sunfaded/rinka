@@ -17,8 +17,8 @@
 #                                --tailscaleだけがfunnel statusと*.ts.net証明書を検査する。
 #                                応答本文とBearerは表示せず、redirectも追わない。
 #
-# Node 22（--experimental-strip-types）必須。tsx等の依存ゼロ。
-# RINKA_NODEには絶対pathの実行fileを指定できる。launcherだけで消費し、hostへは渡さない。
+# native hostはGo製の単一バイナリ。Node.jsは起動に使わない。
+# RINKA_HOST_BINには絶対pathの実行fileを指定できる。launcherだけで消費し、hostへは渡さない。
 
 set -euo pipefail
 
@@ -26,7 +26,7 @@ set -euo pipefail
 readonly http_scheme="http"
 readonly https_scheme="https"
 
-# stable commandからのsymlinkを解決し、install済みtreeのsrcを見つける（A2）。
+# stable commandからのsymlinkを解決し、install済みtreeのbinaryを見つける（A2）。
 SOURCE="${BASH_SOURCE[0]}"
 SYMLINK_DEPTH=0
 while [[ -L "$SOURCE" ]]; do
@@ -47,32 +47,22 @@ HERE="$(cd -P "$(dirname "$SOURCE")" && pwd)"
 unset SOURCE SOURCE_DIR LINK_TARGET SYMLINK_DEPTH
 export RINKA_TOKEN_PATH="${RINKA_TOKEN_PATH:-$HOME/.config/rinka/token}"
 
-resolve_node() {
-  local candidate=""
-  if [[ -n "${RINKA_NODE:-}" ]]; then
-    candidate="$RINKA_NODE"
+resolve_host() {
+  local candidate="$HERE/../bin/rinka-host"
+  if [[ -n "${RINKA_HOST_BIN:-}" ]]; then
+    candidate="$RINKA_HOST_BIN"
     if [[ "$candidate" != /* ]]; then
-      echo "rinka: RINKA_NODE は絶対pathで指定してください（実測: $candidate）" >&2
-      return 1
-    fi
-  else
-    candidate="$(command -v node 2>/dev/null || true)"
-    if [[ -z "$candidate" ]]; then
-      echo "rinka: node が見つかりません。RINKA_NODE にNode 22の絶対pathを指定してください" >&2
-      return 1
-    fi
-    if [[ "$candidate" != /* ]]; then
-      echo "rinka: PATH のnodeが絶対pathで解決できません（実測: $candidate）" >&2
+      echo "rinka: RINKA_HOST_BIN は絶対pathで指定してください" >&2
       return 1
     fi
   fi
   if [[ ! -f "$candidate" || ! -x "$candidate" ]]; then
-    echo "rinka: RINKA_NODE は実行可能なfileを指定してください（実測: $candidate）" >&2
+    echo "rinka: Go製native hostが見つかりません: $candidate" >&2
     return 1
   fi
-  NODE_BIN="$candidate"
+  HOST_BIN="$candidate"
   # hostの未知RINKA_*拒否を緩めず、launcher専用varを子processへ漏らさない。
-  unset RINKA_NODE
+  unset RINKA_HOST_BIN RINKA_NODE
 }
 
 # 診断URLはlocal HTTPか遠隔HTTPSだけに限定し、資格情報をURLへ埋め込ませない。
@@ -149,8 +139,8 @@ fi
 
 if [[ "${1:-}" == "macro" ]]; then
   shift
-  resolve_node
-  exec "$NODE_BIN" --experimental-strip-types --no-warnings "$HERE/../src/macros.ts" "$@"
+  resolve_host
+  exec "$HOST_BIN" macro "$@"
 fi
 
 if [[ "${1:-}" == "check" ]]; then
@@ -159,13 +149,13 @@ if [[ "${1:-}" == "check" ]]; then
     echo "使い方: rinka-host.sh check [URL]" >&2
     exit 64
   fi
-  # host/portは config.ts と同じ既定（127.0.0.1 / 8765）。::1 はURL組み立てのためだけ括る。
+  # host/portは config.go と同じ既定（127.0.0.1 / 8765）。::1 はURL組み立てのためだけ括る。
   rhost="${RINKA_HOST:-127.0.0.1}"
   if [[ "$rhost" == *:* ]]; then rhost="[$rhost]"; fi
   rurl="${1:-${http_scheme}://${rhost}:${RINKA_PORT:-8765}/mcp}" # NOSONAR (shell:S5332): HTTP is accepted only for loopback; validate_diagnostic_url rejects every other HTTP host.
   validate_diagnostic_url "$rurl" || exit 64
 
-  # トークン: env RINKA_TOKEN > RINKA_TOKEN_PATH のファイル（config.ts の loadToken と同じ順）
+  # トークン: env RINKA_TOKEN > RINKA_TOKEN_PATH のファイル（config.go の loadToken と同じ順）
   if [[ -n "${RINKA_TOKEN:-}" ]]; then
     rtok="$RINKA_TOKEN"
     rsrc="環境変数 RINKA_TOKEN"
@@ -349,5 +339,5 @@ if [[ "${1:-}" == "diagnose" ]]; then
   exit 0
 fi
 
-resolve_node
-exec "$NODE_BIN" --experimental-strip-types --no-warnings "$HERE/../src/index.ts"
+resolve_host
+exec "$HOST_BIN"

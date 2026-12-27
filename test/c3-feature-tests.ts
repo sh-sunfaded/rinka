@@ -1,23 +1,17 @@
-/** C3 read_storage: local/session の独立同意・厳格な引数と応答・監査非漏洩を固定する。 */
+/** C3 read_storage: 拡張側の local/session の独立同意・厳格な引数と応答・監査非漏洩を固定する。 */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createAddonBackend } from "../native-host/src/backend.ts";
-import { callTool, TOOLS } from "../native-host/src/tools.ts";
-import { api, compareText, grantAreas, record, testDepsForHome } from "./helpers/common.ts";
-import { assertStorageBackendContract, fakeConsentStorage, loadCapabilities, storageMacroSteps } from "./helpers/storage.ts";
+import { api, compareText, record } from "./helpers/common.ts";
+import { fakeConsentStorage, loadCapabilities } from "./helpers/storage.ts";
 import { loadStorageBackground } from "./helpers/storage-background.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const tmp = mkdtempSync(join(tmpdir(), "rinka-c3-test-"));
 const tab = { tabId: 7, url: "https://example.invalid/", title: "例", active: true };
 
-const deps = testDepsForHome(tmp, "2026-12-19T00:00:00.000Z");
 
 const loadBackground = () => loadStorageBackground({
   root: ROOT,
@@ -54,81 +48,6 @@ test("C3 addon capabilities: local/sessionは独立した既定OFFで、boolean�
   assert.equal(data["rinkaStorageArea.session"], true);
   assert.ok(writes.every((write) => Object.keys(write).length === 1 && typeof Object.values(write)[0] === "boolean"));
   assert.deepEqual(Object.keys(data).sort(compareText), ["rinkaStorageArea.local", "rinkaStorageArea.session"]);
-});
-
-test("C3 host capabilities: 初期値は空で、area通知の付与・取消し・不正値をfail-closedに扱う", async () => {
-  const capabilities = await import("../native-host/src/capabilities.ts");
-  const requireStorageArea = record(capabilities).requireStorageArea;
-  assert.equal(typeof requireStorageArea, "function");
-  const backend = createAddonBackend(() => {});
-  assert.deepEqual(api(backend, "getStorageAreas")(), []);
-  assert.throws(() => api(capabilities, "requireStorageArea")(backend, "local"), /localStorage/);
-  grantAreas(backend, ["local", "local", "unknown"]);
-  assert.deepEqual(api(backend, "getStorageAreas")(), ["local"]);
-  assert.doesNotThrow(() => api(capabilities, "requireStorageArea")(backend, "local"));
-  assert.throws(() => api(capabilities, "requireStorageArea")(backend, "session"), /sessionStorage/);
-  grantAreas(backend, ["session"]);
-  assert.deepEqual(api(backend, "getStorageAreas")(), ["session"]);
-  assert.throws(() => api(capabilities, "requireStorageArea")(backend, "local"), /localStorage/);
-  grantAreas(backend, "local");
-  assert.deepEqual(api(backend, "getStorageAreas")(), []);
-});
-
-test("C3 host read_storage: area既定・独立同意・厳格な引数・既存応答shape・監査非漏洩を検査する", async () => {
-  const backend = createAddonBackend(() => { throw new Error("unexpected native request"); });
-  const seen: { tabId: number; key: string; area: string }[] = [];
-  record(backend).readStorage = async (tabId: number, key: string, area: string) => {
-    seen.push({ tabId, key, area });
-    return { tab: { ...tab, tabId }, value: `${area}-secret`, exists: true, truncated: false };
-  };
-  const d = deps(backend, "host");
-  const auditPath = join(tmp, "host.jsonl");
-  await assert.rejects(callTool("read_storage", { tabId: 7, key: "token" }, d), /localStorage/);
-  assert.equal(seen.length, 0, "consent must be enforced before backend");
-  assert.equal(readFileSync(auditPath, "utf8"), "", "consent must be enforced before audit");
-
-  grantAreas(backend, ["local"]);
-  const local = await callTool("read_storage", { tabId: 7, key: "token" }, d);
-  assert.deepEqual(Object.keys(local).sort(compareText), ["exists", "key", "tab", "truncated", "value"]);
-  assert.equal(local.key, "token");
-  assert.match(String(local.value), /local-secret/);
-  assert.deepEqual(seen, [{ tabId: 7, key: "token", area: "local" }]);
-  await assert.rejects(callTool("read_storage", { tabId: 7, key: "token", area: "session" }, d), /sessionStorage/);
-  assert.equal(seen.length, 1);
-
-  grantAreas(backend, ["local", "session"]);
-  await callTool("read_storage", { tabId: 7, key: "token", area: "session" }, d);
-  assert.equal(seen.length, 2);
-  for (const args of [
-    { tabId: 7, key: "token", area: "indexeddb" },
-    { tabId: 7, key: "token", extra: true },
-    { tabId: 7, key: "" },
-    { tabId: 7, key: "x".repeat(201) },
-  ]) {
-    await assert.rejects(callTool("read_storage", args, d));
-  }
-  assert.equal(seen.length, 2, "invalid args must not reach backend");
-  const audit = readFileSync(auditPath, "utf8");
-  assert.ok(audit.includes('"area":"local"') && audit.includes('"area":"session"'));
-  assert.ok(!audit.includes("local-secret") && !audit.includes("session-secret"));
-
-  const dryBackend = createAddonBackend(() => { throw new Error("unexpected native request"); });
-  const dry = await callTool("run_macro", {
-    steps: storageMacroSteps(tab, "session"),
-  }, deps(dryBackend, "dry"));
-  assert.equal(dry.dryRun, true, "macro dryRun needs no storage consent");
-  assert.equal(TOOLS.length, 27);
-});
-
-test("C3 backend: storage/getのareaとtabId/key/value/exists/truncatedを厳格検査する", async () => {
-  await assertStorageBackendContract({
-    tab,
-    area: "session",
-    value: "session-secret",
-    invalidRequestArea: "local",
-    invalidValue: "local-secret",
-    wrongArea: "session",
-  });
 });
 
 test("C3 background: local/sessionをMAIN worldで読み、同意取消しと未知argを実行前に拒否する", async () => {
