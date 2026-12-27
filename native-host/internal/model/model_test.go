@@ -16,7 +16,7 @@ func TestRequireAddonPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != page {
+	if got.Offset != page.Offset || got.Total != page.Total || got.Truncated != page.Truncated || got.NextOffset == nil || page.NextOffset == nil || *got.NextOffset != *page.NextOffset {
 		t.Fatalf("page=%+v want=%+v", got, page)
 	}
 	if _, err := RequireAddonPage(raw, PageRequest{Offset: 1, Limit: 3}, "cde"); err == nil {
