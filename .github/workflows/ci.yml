@@ -51,24 +51,7 @@ jobs:
           chmod go-w "$node_path" "$node_bin" "$go_path" "$go_bin"
           stat -c '%u %g %a %F %n' "$node_path" "$node_bin" "$go_path" "$go_bin"
           printf 'PATH=%s\n' "$safe_path" >> "$GITHUB_ENV"
-      - name: Run tests with sanitized failure categories
-        shell: bash
-        run: |
-          set +e
-          output="$(bash tools/test.sh 2>&1)"
-          status=$?
-          set -e
-          if [ "$status" -eq 0 ]; then
-            printf 'tools/test.sh passed\n'
-            exit 0
-          fi
-          failures="$(printf '%s\n' "$output" | sed -nE 's/^ *--- FAIL: ([^ ]+).*/\1/p' | sort -u | paste -sd, -)"
-          if [ -n "$failures" ]; then
-            printf '::error::Go test failure; failing tests: %s\n' "$failures"
-          else
-            printf '::error::tools/test.sh failed outside Go test assertions\n'
-          fi
-          exit "$status"
+      - run: bash tools/test.sh
 
   distribution-and-amo:
     needs: test
