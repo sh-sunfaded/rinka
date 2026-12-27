@@ -2,11 +2,7 @@ import { mkdtempSync, realpathSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 
-import { createAudit } from "../../native-host/src/audit.ts";
-import type { AddonBackend } from "../../native-host/src/backend.ts";
-import type { Config } from "../../native-host/src/config.ts";
-import type { ToolDeps } from "../../native-host/src/tools.ts";
-import { isRecord } from "../../native-host/src/types.ts";
+import { isRecord } from "./legacy-context.ts";
 
 export const compareText = (left: string, right: string): number => {
   if (left < right) return -1;
@@ -44,66 +40,6 @@ export const callApi = (api: Record<string, unknown>, name: string, args: unknow
 };
 
 export const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
-
-export const testConfig = (home: string, overrides: Partial<Config> = {}): Config => ({
-  host: "127.0.0.1",
-  port: 0,
-  token: "x".repeat(40),
-  readMaxBytes: 65536,
-  screenshotMaxBytes: 4194304,
-  historyMaxRows: 20,
-  auditPath: join(home, "audit.jsonl"),
-  macrosPath: join(home, "macros.json"),
-  macroAdmin: false,
-  writeTimeoutSec: 1800,
-  sudoFill: false,
-  sudoFillUrls: [],
-  fillMaxBytes: 4096,
-  macroBudgetSec: 300,
-  sliceChars: 100000,
-  macroMaxResponseBytes: null,
-  ...overrides,
-});
-
-export const testDeps = (
-  backend: AddonBackend,
-  config: Config,
-  auditPath: string,
-  timestamp: string,
-): ToolDeps => ({
-  config,
-  audit: createAudit(auditPath, () => timestamp),
-  backend,
-  now: () => 0,
-});
-
-export const testDepsForHome = (home: string, timestamp: string) =>
-  (backend: AddonBackend, name: string): ToolDeps => testDeps(
-    backend,
-    testConfig(home),
-    join(home, `${name}.jsonl`),
-    timestamp,
-  );
-
-export const grantAreas = (backend: AddonBackend, areas: unknown): void => {
-  backend.onMessage({ t: "capabilities", dataCollection: [], storageAreas: areas });
-};
-
-export type OutgoingRequest = {
-  id: number;
-  cmd: string;
-  args: Record<string, unknown>;
-};
-
-export const parseOutgoingRequest = (outgoing: Record<string, unknown>, label: string): OutgoingRequest => {
-  const id = outgoing.id;
-  const cmd = outgoing.cmd;
-  const args = isRecord(outgoing.args) ? outgoing.args : {};
-  if (typeof id !== "number" || typeof cmd !== "string") {
-    throw new Error(`${label}: invalid outgoing request`);
-  }
-  return { id, cmd, args };
-};
 
 const currentUid = (): number => typeof process.getuid === "function" ? process.getuid() : 0;
 

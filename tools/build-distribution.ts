@@ -5,10 +5,13 @@
  *   node --experimental-strip-types --no-warnings tools/build-distribution.ts [outDir]
  *
  * 出力: XPI、native host tar.gz、reviewable source ZIP、SHA256SUMS。
+ * native tarには linux/amd64 向けの CGO_ENABLED=0 rinka-host（Go製単一binary）を
+ * native-host/bin/rinka-host として同梱する。buildにはPATHのgoを使い、外部moduleは取得しない。
  * Minisignの鍵生成と SHA256SUMS.minisig の生成は行わない。署名は別承認の手動gate。
  * 依存はNode標準libraryだけ。時刻・uid/gid・出力directoryの再読込をarchiveへ入れない。
  */
 
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   lstatSync,
@@ -120,6 +123,7 @@ const isExcludedSource = (path: string): boolean => {
   const base = path.split("/").pop() ?? "";
   if (LOCAL_BASENAMES.has(base) || base.startsWith(".env.") || base.endsWith(".bak")) return true;
   if (/^extension\/icons\/icon-.*\.png$/.test(path)) return true;
+  if (/^native-host\/bin\//.test(path)) return true;
   if (/^store\/icons\//.test(path)) return true;
   if (/^store\/screenshots\/.*\.png$/i.test(path)) return true;
   return false;
@@ -256,6 +260,23 @@ const buildGzip = (data: Buffer): Buffer => {
   return compressed;
 };
 
+// 再現可能なhost binary。時刻・path・VCS情報・build IDを埋めない。
+const buildHostBinary = (rootDir: string, staging: string): Buffer => {
+  const out = join(staging, "rinka-host");
+  const built = spawnSync("go", [
+    "build", "-trimpath", "-buildvcs=false", "-ldflags=-buildid=", "-o", out, "./cmd/rinka-host",
+  ], {
+    cwd: join(rootDir, "native-host"),
+    env: { ...process.env, CGO_ENABLED: "0", GOOS: "linux", GOARCH: "amd64", GOFLAGS: "", GOTOOLCHAIN: "local" },
+    encoding: "utf8",
+    timeout: 300000,
+  });
+  if (built.error !== undefined || built.status !== 0) {
+    throw new Error(`rinka: go build of rinka-host failed: ${built.error?.message ?? built.stderr}`);
+  }
+  return readFileSync(out);
+};
+
 const artifact = (name: string, data: Buffer): DistributionArtifact => ({
   name,
   data,
@@ -304,7 +325,8 @@ export const buildDistribution = (rootDirectory: string, outputDirectory: string
       data: file.data,
       mode: file.mode,
     }));
-    for (const required of ["native-host/install/rinka-host.sh", "tools/install-host.sh", "extension/manifest.json"]) {
+    nativeInputs.push({ name: `${nativePrefix}/native-host/bin/rinka-host`, data: buildHostBinary(rootDir, staging), mode: 0o755 });
+    for (const required of ["native-host/cmd/rinka-host/main.go", "native-host/go.mod", "tools/install-host.sh", "extension/manifest.json"]) {
       if (!nativeFiles.some((file) => file.path === required)) {
         throw new Error(`rinka: native payload is missing ${required}`);
       }

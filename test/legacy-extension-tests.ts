@@ -1,5 +1,5 @@
 /**
- * rinka test/legacy-extension-tests.ts: 既存110件の分割登録module。
+ * rinka test/legacy-extension-tests.ts: 既存29件(host部分はGoへ移行)の分割登録module。
  */
 
 import { test, before } from "node:test";
@@ -7,9 +7,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildExtensionXpi, readCentralDirectory } from "../tools/build-xpi.ts";
-import { isRecord } from "../native-host/src/types.ts";
 import { loadExtensionGlobal, loadHostFunction } from "./helpers/vm-loader.ts";
-import { ROOT, tmp, fail, expectString, expectNumber, expectRecord, expectArray } from "./helpers/legacy-context.ts";
+import { ROOT, tmp, fail, isRecord, expectString, expectNumber, expectRecord, expectArray } from "./helpers/legacy-context.ts";
 
 export const registerLegacyExtensionTests = (): void => {
   // ============ 11. guards.js（拡張側ガードの純関数・Node側テスト基盤・仕様会議第3回 P2/P3/会議決定2） ============
@@ -196,7 +195,7 @@ export const registerLegacyExtensionTests = (): void => {
 
   test("ext: background.jsのpage_probe checked欄実装の静的検査（v0.4.5・仕様会議第7回）", () => {
     const bg = readFileSync(join(ROOT, "extension", "background.js"), "utf8") + "\n" + readFileSync(join(ROOT, "extension", "page-functions.js"), "utf8");
-    const toolsSrc = readFileSync(join(ROOT, "native-host", "src", "tool-definitions.ts"), "utf8");
+    const toolsSrc = readFileSync(join(ROOT, "native-host", "internal", "host", "tools.json"), "utf8");
     assert.ok(bg.includes("CHECKED_TYPES"), "checked欄はCHECKED_TYPESでinput種別を限定している");
     assert.ok(bg.includes("checked: checked,"), "probe応答要素にchecked欄がある");
     assert.ok(bg.includes("el.checked === true"), "checkedはel.checkedの読み取りのみ");
@@ -228,7 +227,7 @@ export const registerLegacyExtensionTests = (): void => {
     assert.ok(bg.includes("isPassword"), "password判定がある");
     assert.ok(bg.includes('(isPassword ? "***" : cut(el.value))'), "password欄は***にマスクしてからcut対象にする");
     assert.ok(!/cut\(el\.value\)\s*: null/.test(bg.replace(/\(isPassword \? "\*\*\*" : cut\(el\.value\)\)/, "")), "マスクを迂回する平文value経路が残っていない");
-    const toolsSrc = readFileSync(join(ROOT, "native-host", "src", "tool-definitions.ts"), "utf8");
+    const toolsSrc = readFileSync(join(ROOT, "native-host", "internal", "host", "tools.json"), "utf8");
     assert.ok(toolsSrc.includes("***にマスク"), "page_probe説明にマスクの明記がある");
   });
 
@@ -240,19 +239,6 @@ export const registerLegacyExtensionTests = (): void => {
     assert.ok(bg.includes("openedTabOrigins.delete(tabId)"), "ユーザー側でタブが閉じられたら削除");
     assert.ok(bg.includes("openedTabOrigins.delete(args.tabId)"), "tabs/closeで削除");
     assert.ok(bg.includes("openedTabOrigins.set(args.tabId, rinkaGuards.originOf(args.url))"), "tabs/navigateで自開タブのoriginを記録し直す");
-  });
-
-  test("host: rinka-host.sh diagnose 5層復旧診断（A4・汎用HTTPSとTailscale分離）", () => {
-    const sh = readFileSync(join(ROOT, "native-host", "install", "rinka-host.sh"), "utf8");
-    assert.ok(sh.includes('"${1:-}" == "diagnose"'), "diagnoseサブコマンドがある");
-    const layers = ["L1 host到達", "L2 トークン", "L3 handshake", "L3 tools/list", "L4 上流経路", "L4 Tailscale", "L5 Vibe Work側登録"];
-    for (const layer of layers) {
-      assert.ok(sh.includes(layer), layer + " の層がある");
-    }
-    assert.ok(sh.includes('"${1:-}" == "--tailscale"'), "Tailscale固有検査の明示フラグがある");
-    assert.ok(sh.includes("tools/list"), "tools/listでツールカタログ件数を数える");
-    assert.ok(sh.includes("enddate"), "ts.net証明書の残日数チェックがある");
-    assert.ok(!sh.includes("host/funnel落ち"), "Funnel限定の接続断文言を残さない");
   });
 
   // ============ 12. fillFunc（page-functions.jsのin-page入力関数・contenteditable対応 v0.4.7） ============
@@ -476,12 +462,12 @@ export const registerLegacyExtensionTests = (): void => {
     assert.equal(page.execCalls.length, 0, "input/textarea/selectにはexecCommandを使わない");
   });
 
-  test("ext: page-functions.js/tool-definitions.tsのcontenteditable対応の静的検査（v0.4.7）", () => {
+  test("ext: page-functions.js/tools.jsonのcontenteditable対応の静的検査（v0.4.7）", () => {
     const bg = readFileSync(join(ROOT, "extension", "background.js"), "utf8") + "\n" + readFileSync(join(ROOT, "extension", "page-functions.js"), "utf8");
     assert.ok(bg.includes("el.isContentEditable === true"), "contenteditable判定はisContentEditable（属性直読みでなく真正値）");
     assert.ok(bg.includes('document.execCommand("insertText"'), "execCommand insertTextで挿入");
     assert.ok(bg.includes("fill: 対象は input/textarea/select/contenteditable のみです"), "拒否文言はcontenteditable込み");
-    const toolsSrc = readFileSync(join(ROOT, "native-host", "src", "tool-definitions.ts"), "utf8");
+    const toolsSrc = readFileSync(join(ROOT, "native-host", "internal", "host", "tools.json"), "utf8");
     assert.ok(toolsSrc.includes("contenteditable"), "page_fill説明にcontenteditableの明記");
     const fixture = readFileSync(join(ROOT, "test", "fixtures", "contenteditable.html"), "utf8");
     assert.ok(fixture.includes('<label for="text-input">'), "inputへlabelを関連付ける");

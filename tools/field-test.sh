@@ -6,9 +6,9 @@
 #   SKIP_IDLE=1 bash tools/field-test.sh   # 30秒放置（event page観察）を飛ばす
 #
 # 接続点検はlauncherの汎用診断を使う（このfield-testとは独立）:
-#   bash native-host/install/rinka-host.sh check [URL]
-#   bash native-host/install/rinka-host.sh diagnose [URL]
-#   bash native-host/install/rinka-host.sh diagnose --tailscale [URL]
+#   rinka-host check [URL]
+#   rinka-host diagnose [URL]
+#   rinka-host diagnose --tailscale [URL]
 # 最後の--tailscaleだけがFunnel statusとts.net証明書を検査する。
 #
 # 差し替え可能な検査URL（example.comが到達不能な環境向け）:

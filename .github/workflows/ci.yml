@@ -26,16 +26,30 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 22
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: 1.27.4
+          cache: false
+      - name: Go host format, vet and CGO-free build
+        shell: bash
+        working-directory: native-host
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$RUNNER_TEMP/rinka-host" ./cmd/rinka-host
+          if go list -m all | grep -v '^github.com/sh-sunfaded/rinka/native-host$'; then exit 1; fi
       - name: Normalize setup-node permissions for strict test PATH checks
         shell: bash
         run: |
           node_path="$(command -v node)"
           node_bin="$(dirname "$node_path")"
-          safe_path="$node_bin:/usr/bin"
-          stat -c '%u %g %a %F %n' "$node_path" "$node_bin"
+          go_path="$(command -v go)"
+          go_bin="$(dirname "$go_path")"
+          safe_path="$node_bin:$go_bin:/usr/bin"
+          stat -c '%u %g %a %F %n' "$node_path" "$node_bin" "$go_path" "$go_bin"
           stat -c '%u %g %a %F %n' /usr/bin
-          chmod go-w "$node_path" "$node_bin"
-          stat -c '%u %g %a %F %n' "$node_path" "$node_bin"
+          chmod go-w "$node_path" "$node_bin" "$go_path" "$go_bin"
+          stat -c '%u %g %a %F %n' "$node_path" "$node_bin" "$go_path" "$go_bin"
           printf 'PATH=%s\n' "$safe_path" >> "$GITHUB_ENV"
       - run: bash tools/test.sh
 
@@ -50,6 +64,10 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 22
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: 1.27.4
+          cache: false
       - shell: bash
         run: |
           node --experimental-strip-types --no-warnings tools/build-distribution.ts
@@ -79,7 +97,7 @@ jobs:
           nix build .#rinka
           git diff --exit-code -- flake.nix flake.lock
           home="$(mktemp -d "$RUNNER_TEMP/rinka-home.XXXXXX")"
-          if output="$(env -u RINKA_NODE HOME="$home" ./result/bin/rinka-host macro list)"; then
+          if output="$(env -i HOME="$home" ./result/bin/rinka-host macro list)"; then
             status=0
           else
             status=$?

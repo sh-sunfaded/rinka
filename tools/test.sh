@@ -6,6 +6,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+(cd native-host && go test ./...)
 node --experimental-strip-types --no-warnings test/run-tests.ts
 node --experimental-strip-types --no-warnings test/feature-tests.ts
 node --experimental-strip-types --no-warnings test/distribution-tests.ts

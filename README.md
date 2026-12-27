@@ -26,7 +26,7 @@ Writes run immediately and cannot be undone. Only tabs opened by rinka, plus the
 
 ## Setup
 
-You need Linux, Firefox 140 or later, and Node.js 22. There are no npm dependencies.
+You need Linux and Firefox 140 or later. The host is a single Go binary and needs no Node.js; building it from source needs Go 1.27.4 or later. There are no external dependencies.
 
 1. Install the host.
 

@@ -42,7 +42,7 @@ MCP応答shapeは`tab`・`key`・`exists`・`truncated`・`value`の既存5欄�
 
 `run_macro`の実stepも同じ`callTool`経由で強制する。`dryRun`はbrowser backendを呼ばず、保存名指定時はlocal macro fileの静的検査だけを行うため、optional同意も `area` 別同意も要求しない。capability検査・監査へ `header` 値やfill値、storage値を書かない。C3/C4/C5の実stepも `area` 別同意を要求する。
 
-C6のlocal CLI（`rinka-host.sh macro add NAME`、`macro list`、`macro show NAME`、`macro delete NAME`）は、名前付き `macro` を`~/.config/rinka/macros.json`へ0600のローカル `plaintext` で保存する。名前は`^[a-z][a-z0-9_-]{0,63}$`、100件、各1〜20 steps、全体1MBまで。fill値やtokenがstepsに入り得る。`macro show`はfill値と `header` 値を既定で`***`へ `mask` し、原文はlocalの`--reveal`を明示した場合だけ表示する。`macro delete NAME`で個別削除し、file自体を削除すれば全 `macro` を削除できる。symlink、0600以外の権限、破損 `file` はfail-closedで拒否し、lockと同 `directory` 内の原子的置き換えで同時更新を扱う。
+C6のlocal CLI（`rinka-host macro add NAME`、`macro list`、`macro show NAME`、`macro delete NAME`）は、名前付き `macro` を`~/.config/rinka/macros.json`へ0600のローカル `plaintext` で保存する。名前は`^[a-z][a-z0-9_-]{0,63}$`、100件、各1〜20 steps、全体1MBまで。fill値やtokenがstepsに入り得る。`macro show`はfill値と `header` 値を既定で`***`へ `mask` し、原文はlocalの`--reveal`を明示した場合だけ表示する。`macro delete NAME`で個別削除し、file自体を削除すれば全 `macro` を削除できる。symlink、0600以外の権限、破損 `file` はfail-closedで拒否し、lockと同 `directory` 内の原子的置き換えで同時更新を扱う。
 
 C7ではMCPの`macro_add`/`macro_list`/`macro_show`/`macro_delete`が同じ保存経路を使う。`macro_list`と`macro_show`はREAD、`macro_add`と`macro_delete`はWRITE状態に加えてlocalの`RINKA_MACRO_ADMIN=true`を必須とする既定OFFのlocal administration guardで保護する。browserの対象 `tab` が無いため対象・origin guardは適用外で、browser backendを呼ばない。`macro_add`の定義は接続済みclientからnative hostへ渡ってlocal fileへ保存され、一覧と表示結果はclientへ戻る。`macro_show`はfill値と `header` 値を常に`***`へ `mask` し、`reveal`引数は拒否する。`macro_list`は名前・step数・modeだけを返す。監査には名前とstep数だけを記録し、step本文・fill/header値・browser URLを残さない。保存時検査はC6と同じ `storage` の形・名前・上限であり、`parseMacro`による全tool/args/labelの静的検査ではない。
 
@@ -101,7 +101,7 @@ Funnelを使わない汎用HTTPS proxyも、利用者が明示的に設定した
 | 監査ログ | `~/.config/rinka/audit.jsonl`。新規作成時は0600 | 64KB（65,536バイト）に達すると`.1`へローテーションし、世代は1つ。`RINKA_AUDIT_PATH`で変更可能。host停止後に本体と`.1`を削除 |
 | Native messaging登録 | Firefoxが拡張とhostを接続するための登録ファイルとhost launcher | アンインストール時は登録ファイルとlauncherも削除 |
 | storage area同意 | Firefoxの`browser.storage.local`に`rinkaStorageArea.local` / `rinkaStorageArea.session` / `rinkaStorageArea.cookie` / `rinkaStorageArea.indexeddb`のbooleanだけ。ページstorage値は保存しない | OptionsでOFFにするとfalseへ更新。拡張を削除すればFirefoxが拡張storageも削除 |
-| 保存マクロ | `~/.config/rinka/macros.json`。C6/C7/C8のlocal CLI・MCP・保存名実行が0600を強制し、fill値やtokenを含み得るローカルplaintext | `rinka-host.sh macro delete NAME`またはMCP `macro_delete`で個別削除。fileを削除すれば全件削除。`RINKA_MACROS_PATH`で変更した場合はその `file` も削除 |
+| 保存マクロ | `~/.config/rinka/macros.json`。C6/C7/C8のlocal CLI・MCP・保存名実行が0600を強制し、fill値やtokenを含み得るローカルplaintext | `rinka-host macro delete NAME`またはMCP `macro_delete`で個別削除。fileを削除すれば全件削除。`RINKA_MACROS_PATH`で変更した場合はその `file` も削除 |
 
 ローテーションやファイル削除は、バックアップ、Copy-on-Write filesystem、SSDの残存データまで確実に消去することを保証しない。Firefox側の履歴・cookie・site dataはrinkaの監査ログとは別で、Firefoxの設定から管理する。
 

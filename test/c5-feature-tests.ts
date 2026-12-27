@@ -2,22 +2,15 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createAddonBackend } from "../native-host/src/backend.ts";
-import { callTool, TOOLS } from "../native-host/src/tools.ts";
-import { api, compareText, grantAreas, record, testDepsForHome } from "./helpers/common.ts";
-import { assertStorageBackendContract, createStorageMacroBackend, fakeConsentStorage, loadCapabilities, storageMacroSteps } from "./helpers/storage.ts";
+import { api, compareText, record } from "./helpers/common.ts";
+import { fakeConsentStorage, loadCapabilities } from "./helpers/storage.ts";
 import { loadStorageBackground } from "./helpers/storage-background.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const tmp = mkdtempSync(join(tmpdir(), "rinka-c5-test-"));
 const tab = { tabId: 7, url: "https://example.invalid/", title: "例", active: true };
-
-const deps = testDepsForHome(tmp, "2026-12-20T00:00:00.000Z");
 
 type FakeDb = {
   name: string;
@@ -199,103 +192,6 @@ test("C5 addon capabilities: indexeddbは既存3 areaから独立した既定OFF
   assert.deepEqual(await api(capabilities, "readStorageAreas")(storage), ["local"]);
   assert.ok(writes.every((write) => Object.keys(write).length === 1 && typeof Object.values(write)[0] === "boolean"));
   assert.deepEqual(Object.keys(data).sort(compareText), ["rinkaStorageArea.indexeddb", "rinkaStorageArea.local"]);
-});
-
-test("C5 host read_storage: indexeddb同意をbackend・監査より先に強制し、database/storeとmacro実stepも検査する", async () => {
-  const capabilities = await import("../native-host/src/capabilities.ts");
-  const backend = createAddonBackend(() => { throw new Error("unexpected native request"); });
-  assert.throws(() => api(capabilities, "requireStorageArea")(backend, "indexeddb"), /indexeddb|IndexedDB/);
-  const seen: { tabId: number; key: string; area: string; database: string; store: string }[] = [];
-  record(backend).readStorage = async (tabId: number, key: string, area: string, database: string, store: string) => {
-    seen.push({ tabId, key, area, database, store });
-    return { tab: { ...tab, tabId }, value: "idb-secret", exists: true, truncated: false };
-  };
-  record(backend).openTab = async (url: string) => ({ tab: { ...tab, tabId: 7, url } });
-  record(backend).listTabs = async () => ({ tabs: [{ ...tab }] });
-  backend.onMessage({ t: "mode", v: "write" });
-  const d = deps(backend, "c5-host");
-  const auditPath = join(tmp, "c5-host.jsonl");
-  await assert.rejects(callTool("read_storage", idbArgs, d), /indexeddb|IndexedDB/);
-  assert.equal(seen.length, 0, "consent must be enforced before backend");
-  assert.equal(readFileSync(auditPath, "utf8"), "", "consent must be enforced before audit");
-
-  grantAreas(backend, ["indexeddb", "indexeddb", "unknown"]);
-  assert.deepEqual(api(backend, "getStorageAreas")(), ["indexeddb"]);
-  const result = await callTool("read_storage", idbArgs, d);
-  assert.deepEqual(Object.keys(result).sort(compareText), ["exists", "key", "tab", "truncated", "value"]);
-  assert.equal(result.key, "token");
-  assert.match(String(result.value), /idb-secret/);
-  assert.deepEqual(seen, [{ tabId: 7, key: "token", area: "indexeddb", database: "db", store: "store" }]);
-
-  for (const invalid of [
-    { ...idbArgs, key: "" },
-    { ...idbArgs, key: "x".repeat(201) },
-    { ...idbArgs, database: "" },
-    { ...idbArgs, database: "x".repeat(201) },
-    { ...idbArgs, store: "" },
-    { ...idbArgs, store: "x".repeat(201) },
-    { tabId: 7, key: "token", area: "indexeddb", store: "store" },
-    { tabId: 7, key: "token", area: "indexeddb", database: "db" },
-    { ...idbArgs, database: undefined },
-    { ...idbArgs, store: undefined },
-    { tabId: 7, key: "token", area: "local", database: "db", store: "store" },
-    { tabId: 7, key: "token", area: "cookie", database: undefined, store: undefined },
-    { ...idbArgs, extra: true },
-  ]) {
-    await assert.rejects(callTool("read_storage", invalid, d));
-  }
-  assert.equal(seen.length, 1, "invalid args must not reach backend");
-  const audit = readFileSync(auditPath, "utf8");
-  assert.ok(audit.includes('"area":"indexeddb"'));
-  assert.ok(audit.includes('"database":"db"'));
-  assert.ok(audit.includes('"store":"store"'));
-  assert.ok(!audit.includes("idb-secret"), "IndexedDB value must not reach audit");
-
-  const dryBackend = createAddonBackend(() => { throw new Error("unexpected native request"); });
-  const dry = await callTool("run_macro", {
-    steps: storageMacroSteps(tab, "indexeddb", "db", "store"),
-  }, deps(dryBackend, "c5-dry"));
-  assert.equal(dry.dryRun, true, "macro dryRun needs no indexeddb consent");
-
-  const { backend: realBackend, readCount } = createStorageMacroBackend(tab);
-  const realDeps = deps(realBackend, "c5-real");
-  const steps = storageMacroSteps(tab, "indexeddb", "db", "store");
-  const denied = await callTool("run_macro", { dryRun: false, steps }, realDeps);
-  assert.equal(denied.ok, false);
-  assert.equal(denied.failedStep, 1);
-  assert.equal(readCount(), 0, "real macro step must enforce indexeddb consent");
-  grantAreas(realBackend, ["indexeddb"]);
-  const allowed = await callTool("run_macro", { dryRun: false, steps }, realDeps);
-  assert.equal(allowed.ok, true);
-  assert.equal(readCount(), 1);
-  assert.equal(TOOLS.length, 27);
-});
-
-test("C5 backend: database/storeをstorage/getへ転送し、条件付き応答欄を厳格検査する", async (t) => {
-  const { readStorage, validArgs } = await assertStorageBackendContract({
-    tab,
-    area: "indexeddb",
-    value: "idb-secret",
-    wrongArea: "local",
-    database: "db",
-    store: "store",
-    extraInvalid: [
-      { database: "other" },
-      { store: "other" },
-      { database: undefined },
-      { store: undefined },
-    ],
-  });
-
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const malformed = Promise.resolve(readStorage(...validArgs));
-  t.mock.timers.tick(15000);
-  await assert.rejects(malformed, (error: unknown) => {
-    assert.equal(record(error).code, "NATIVE_HOST_UNAVAILABLE");
-    assert.match(String(record(error).rawCause), /fail-closed（IndexedDBを取得できません）/);
-    return true;
-  });
-  t.mock.timers.reset();
 });
 
 test("C5 background: indexeddb専用funcをMAIN worldで呼び、同意取消しと不正arg・応答不一致を実行前に止める", async () => {

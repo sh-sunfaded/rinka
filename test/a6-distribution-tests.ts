@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TOOLS, isWriteTool } from "../native-host/src/tools.ts";
+import { TOOLS, isWriteTool, SERVER_VERSION } from "./helpers/host-catalogue.ts";
 import { createDocReader, requireTerms } from "./helpers/docs.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -17,7 +17,7 @@ test("A6: manifest・flake・MCP SERVER_INFOの版が0.5.0で一致する", () =
   const manifest = JSON.parse(read("extension/manifest.json"));
   assert.equal(manifest.version, "0.5.0");
   requireTerms(read("flake.nix"), ['version = "0.5.0";'], "flake.nix");
-  requireTerms(read("native-host/src/mcp.ts"), ['version: "0.5.0"'], "native-host/src/mcp.ts");
+  assert.equal(SERVER_VERSION, "0.5.0");
 });
 
 test("A6: 27 toolsの内訳とREADMEの支持環境・migration・既知の限界を固定する", () => {
@@ -35,7 +35,7 @@ test("A6: 27 toolsの内訳とREADMEの支持環境・migration・既知の限�
 
 test("A6: READMEと配布文書が0.5.0 candidateと未実施のrelease gateを区別する", () => {
   const readme = read("docs/REFERENCE.ja.md");
-  requireTerms(readme, ["0.5.0", "55テスト", "配布55", "署名済み", "AMO"], "docs/REFERENCE.ja.md");
+  requireTerms(readme, ["0.5.0", "53テスト", "配布53", "署名済み", "AMO"], "docs/REFERENCE.ja.md");
   assert.ok(!readme.includes("A6未実施"), "READMEに古いA6未実施の状態を残さない");
   const migrationJa = read("docs/MIGRATION-0.4-to-0.5.ja.md");
   const migrationEn = read("docs/MIGRATION-0.4-to-0.5.en.md");

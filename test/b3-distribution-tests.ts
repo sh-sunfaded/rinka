@@ -285,7 +285,7 @@ test("B3: source package・README・test runnerがB3資産と生成物除外を�
   requireTerms(read("test/distribution-tests.ts"), ["./b3-distribution-tests.ts"], "test/distribution-tests.ts");
   requireTerms(read("docs/REFERENCE.ja.md"), [
     JA_LISTING, EN_LISTING, REVIEWER, "store/SUPPORT.md", "store/SCREENSHOTS.md",
-    MIGRATION_JA, MIGRATION_EN, "tools/build-screenshots.ts", "55テスト", "配布55",
+    MIGRATION_JA, MIGRATION_EN, "tools/build-screenshots.ts", "53テスト", "配布53",
   ], "docs/REFERENCE.ja.md");
   assert.equal(createHash("sha256").update(read("extension/manifest.json")).digest("hex"), "22559faeb19a5524758aeed73f73dc57f4a26ffdcebd31ca7a901643e7281271", "A6のmanifestを固定すること");
 });

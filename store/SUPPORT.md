@@ -6,7 +6,7 @@ Before opening an issue, collect the following:
 
 - rinka version, Firefox version, OS, and whether the setup uses Generic Linux, Nix, or NixOS
 - OFF/READ/WRITE mode, the tool or macro step involved, and the structured error code if present
-- the output of `rinka-host.sh check` and `rinka-host.sh diagnose`, with URLs and other sensitive values redacted
+- the output of `rinka-host check` and `rinka-host diagnose`, with URLs and other sensitive values redacted
 - minimal reproduction steps and the expected versus actual result
 
 Please do not post Bearer tokens, private keys, cookies, passwords, page data, saved macro contents, audit logs, or screenshots containing personal information. Redact them before attaching text or images. Never attach `~/.config/rinka/token`, `~/.config/rinka/macros.json`, or private key files.

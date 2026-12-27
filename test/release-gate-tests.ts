@@ -66,6 +66,7 @@ test("release gate: 各source fileを40,000バイト以下に保つ", () => {
 const WORKFLOW = join(ROOT, ".github", "workflows", "ci.yml");
 const CHECKOUT_SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1";
 const SETUP_NODE_SHA = "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce";
+const SETUP_GO_SHA = "d8cbb8045d7f43706b9177cceb36c1f91a6644d5";
 const INSTALL_NIX_SHA = "f0447bf06aa65bf41cbcb8dc59be1676534b620c";
 
 const readWorkflow = (): string =>
@@ -76,6 +77,14 @@ const requireTerms = (text: string, terms: readonly string[], what: string): voi
     assert.ok(text.includes(term), `${what}に「${term}」がありません`);
   }
 };
+
+const goModVersion = (): string => {
+  const match = /^go (\d+\.\d+\.\d+)$/m.exec(readFileSync(join(ROOT, "native-host", "go.mod"), "utf8"));
+  return match === null ? "" : match[1];
+};
+
+const setupGo = (): string =>
+  `      - uses: actions/setup-go@${SETUP_GO_SHA}\n        with:\n          go-version: ${goModVersion()}\n          cache: false\n`;
 
 const workflowJob = (text: string, name: string): string => {
   const marker = `  ${name}:\n`;
@@ -111,9 +120,15 @@ test("CI workflow: test job runs existing suites", () => {
     "          fetch-depth: 0\n",
     `      - uses: actions/setup-node@${SETUP_NODE_SHA}\n`,
     "          node-version: 22\n",
+    setupGo(),
+    "        working-directory: native-host\n",
+    "          test -z \"$(gofmt -l .)\"\n",
+    "          go vet ./...\n",
+    "          CGO_ENABLED=0 go build -trimpath -buildvcs=false -o \"$RUNNER_TEMP/rinka-host\" ./cmd/rinka-host\n",
     "      - run: bash tools/test.sh\n",
   ], "test job");
-  assert.ok(!job.includes("cache:"), "test jobに依存cacheを追加しないでください");
+  assert.ok(goModVersion().length > 0, "native-host/go.modにGo versionがありません");
+  assert.ok(!job.replace("          cache: false\n", "").includes("cache:"), "test jobに依存cacheを追加しないでください");
 });
 
 test("CI workflow: test job normalizes Node permissions and uses a fixed safe PATH", () => {
@@ -130,10 +145,11 @@ test("CI workflow: test job normalizes Node permissions and uses a fixed safe PA
     "        run: |\n",
     "          node_path=\"$(command -v node)\"\n",
     "          node_bin=\"$(dirname \"$node_path\")\"\n",
-    "          safe_path=\"$node_bin:/usr/bin\"\n",
-    "          stat -c '%u %g %a %F %n' \"$node_path\" \"$node_bin\"\n",
+    "          go_path=\"$(command -v go)\"\n",
+    "          go_bin=\"$(dirname \"$go_path\")\"\n",
+    "          safe_path=\"$node_bin:$go_bin:/usr/bin\"\n",
     "          stat -c '%u %g %a %F %n' /usr/bin\n",
-    "          chmod go-w \"$node_path\" \"$node_bin\"\n",
+    "          chmod go-w \"$node_path\" \"$node_bin\" \"$go_path\" \"$go_bin\"\n",
     "          printf 'PATH=%s\\n' \"$safe_path\" >> \"$GITHUB_ENV\"\n",
   ], "setup-node権限正規化と固定PATH");
 });
@@ -157,6 +173,7 @@ test("CI workflow: distribution job checks determinism and AMO validation", () =
     "          fetch-depth: 0\n",
     `      - uses: actions/setup-node@${SETUP_NODE_SHA}\n`,
     "          node-version: 22\n",
+    setupGo(),
     "          first=\"$(mktemp -d \"$RUNNER_TEMP/rinka-first.XXXXXX\")\"\n",
     "          mv dist \"$first/dist\"\n",
     "          diff -r \"$first/dist\" dist\n",
@@ -168,14 +185,14 @@ test("CI workflow: distribution job checks determinism and AMO validation", () =
   ], "distribution-and-amo job");
   const build = "node --experimental-strip-types --no-warnings tools/build-distribution.ts";
   assert.equal(job.split(build).length - 1, 2, "distribution buildは2回である必要があります");
-  assert.ok(!job.includes("cache:"), "distribution jobに依存cacheを追加しないでください");
+  assert.ok(!job.replace("          cache: false\n", "").includes("cache:"), "distribution jobに依存cacheを追加しないでください");
   for (const pattern of ["upload-artifact", "SONAR_TOKEN", "web-ext sign"]) {
     assert.ok(!job.includes(pattern), `distribution jobに禁止pattern「${pattern}」があります`);
   }
   assert.doesNotMatch(job, /dist\/rinka-[0-9]/, "XPIの版数をworkflowへ固定しないでください");
 });
 
-test("CI workflow: nix job checks build and launcher smoke", () => {
+test("CI workflow: nix job checks build and binary smoke", () => {
   const job = workflowJob(readWorkflow(), "nix");
   assert.ok(job.length > 0, "nix jobがありません");
   requireTerms(job, [
@@ -188,7 +205,7 @@ test("CI workflow: nix job checks build and launcher smoke", () => {
     "          nix build .#rinka\n",
     "          git diff --exit-code -- flake.nix flake.lock\n",
     "          home=\"$(mktemp -d \"$RUNNER_TEMP/rinka-home.XXXXXX\")\"\n",
-    "          if output=\"$(env -u RINKA_NODE HOME=\"$home\" ./result/bin/rinka-host macro list)\"; then\n",
+    "          if output=\"$(env -i HOME=\"$home\" ./result/bin/rinka-host macro list)\"; then\n",
     "            status=0\n",
     "          else\n",
     "            status=$?\n",

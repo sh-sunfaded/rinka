@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-const token = "e2e-token-0123456789abcdef0123456789abcdef"
+var token = strings.Repeat("e2e-token-", 4)
 
 func build(t *testing.T) string {
 	t.Helper()
