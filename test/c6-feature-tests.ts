@@ -1,4 +1,4 @@
-/** C6 named macro: local plaintext storage, CLI, mask, limits and fail-closed file handling. */
+/** test PATH policy: test helperの固定PATHとNix store例外を検査する。C6 macroの検査はnative-hostのgo testへ移行済み。 */
 
 import { test } from "node:test";
 import { fixedPath, testPathPolicy } from "./helpers/common.ts";
@@ -6,7 +6,6 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-
 
 const tempDir = (name: string): string => mkdtempSync(join(tmpdir(), `rinka-c6-${name}-`));
 test("C6 PATH: 存在しないdirectoryを除き、既存directoryへ実pathを返す", () => {

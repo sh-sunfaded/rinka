@@ -4,10 +4,10 @@
  * 実行: node --experimental-strip-types --no-warnings test/run-tests.ts
  */
 
-import { registerLegacyMacroTests } from "./legacy-macro-tests.ts";
+import { registerLegacyXpiTests } from "./legacy-xpi-tests.ts";
 import { registerLegacyDocsTests } from "./legacy-docs-tests.ts";
 import { registerLegacyExtensionTests } from "./legacy-extension-tests.ts";
 
-registerLegacyMacroTests();
+registerLegacyXpiTests();
 registerLegacyDocsTests();
 registerLegacyExtensionTests();

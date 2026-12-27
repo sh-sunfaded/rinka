@@ -1,4 +1,4 @@
-/** C1 page_key: 固定語彙の合成keyだけを、既存WRITE/対象/origin guardを通して実行する。 */
+/** C1 page_key: addon側のguardとbackgroundの合成key実行を固定する。host側の検査はnative-hostのgo testへ移行済み。 */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";

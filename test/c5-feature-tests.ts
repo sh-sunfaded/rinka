@@ -1,4 +1,4 @@
-/** C5 read_storage: IndexedDBの1件読み取り・独立同意・readonly cursor・closeと監査非漏洩を固定する。 */
+/** C5 read_storage: addon側のIndexedDB独立同意・readonly cursor・closeを固定する。host側の検査はnative-hostのgo testへ移行済み。 */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";

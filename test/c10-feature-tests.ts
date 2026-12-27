@@ -1,4 +1,4 @@
-// C10 select aggregates and honest post-operation navigation expectations.
+// C10 background: post-operation navigation snapshots. Host-side select aggregates and expect checks moved to the Go tests in native-host.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";

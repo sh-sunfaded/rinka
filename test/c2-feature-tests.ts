@@ -1,4 +1,4 @@
-/** C2 fetch_page: page principal・same-origin・GET/HEAD・authenticationInfoを固定する。 */
+/** C2 fetch_page: addon側のguardとbackgroundのpage principal・same-origin・GET/HEAD・同意を固定する。host側の検査はnative-hostのgo testへ移行済み。 */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";

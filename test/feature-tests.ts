@@ -1,6 +1,7 @@
 /**
  * rinka test/feature-tests.ts: v0.5.0 実装計画の機能別 suite。
- * A1: 構造化 error code。既存 test/run-tests.ts の110件とは独立に実行する。
+ * A1: 構造化 error code。既存 test/run-tests.ts の29件とは独立に実行する。
+ * host側の検査はnative-hostのgo testへ移行済みで、ここはextension側だけを扱う。
  *
  * 実行: node --experimental-strip-types --no-warnings test/feature-tests.ts
  */
@@ -25,7 +26,6 @@ const loadAddonErrors = (): Record<string, unknown> => {
   evaluateExtensionFile(ROOT, "errors.js", context);
   return expectRecord(context.rinkaErrors, "rinkaErrors");
 };
-
 
 test("A1 addon: 原因別codeと loading→viewer→permission→fetch の優先順位", () => {
   const api = loadAddonErrors();

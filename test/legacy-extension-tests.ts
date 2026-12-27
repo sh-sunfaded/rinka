@@ -11,7 +11,7 @@ import { loadExtensionGlobal, loadHostFunction } from "./helpers/vm-loader.ts";
 import { ROOT, tmp, fail, isRecord, expectString, expectNumber, expectRecord, expectArray } from "./helpers/legacy-context.ts";
 
 export const registerLegacyExtensionTests = (): void => {
-  // ============ 11. guards.js（拡張側ガードの純関数・Node側テスト基盤・仕様会議第3回 P2/P3/会議決定2） ============
+  // ============ guards.js（拡張側ガードの純関数・Node側テスト基盤・仕様会議第3回 P2/P3/会議決定2） ============
 
   const guardsSrc = readFileSync(join(ROOT, "extension", "guards.js"), "utf8");
 
@@ -241,7 +241,7 @@ export const registerLegacyExtensionTests = (): void => {
     assert.ok(bg.includes("openedTabOrigins.set(args.tabId, rinkaGuards.originOf(args.url))"), "tabs/navigateで自開タブのoriginを記録し直す");
   });
 
-  // ============ 12. fillFunc（page-functions.jsのin-page入力関数・contenteditable対応 v0.4.7） ============
+  // ============ fillFunc（page-functions.jsのin-page入力関数・contenteditable対応 v0.4.7） ============
 
   /**
    * page-functions.js から fillFunc 宣言だけを切り出してNode上に載せる。
