@@ -23,7 +23,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, deflateRawSync, gunzipSync } from "node:zlib";
 import {
@@ -277,9 +277,49 @@ const validateOutputFiles = (outDir: string, artifacts: readonly DistributionArt
   }
 };
 
+const safeExecutablePath = (candidate: string): string | null => {
+  try {
+    if (!isAbsolute(candidate)) return null;
+    const canonical = realpathSync(candidate);
+    const uid = process.getuid?.();
+    if (!isAbsolute(canonical) || uid === undefined) return null;
+    let current = canonical;
+    while (true) {
+      const stat = lstatSync(current);
+      if (stat.isSymbolicLink() || (stat.uid !== 0 && stat.uid !== uid)) return null;
+      const inNixStore = current === "/nix/store" || current.startsWith("/nix/store/");
+      if ((stat.mode & (inNixStore ? 0o222 : 0o022)) !== 0) return null;
+      if (current === canonical) {
+        if (!stat.isFile() || (stat.mode & 0o111) === 0) return null;
+      } else if (!stat.isDirectory()) {
+        return null;
+      }
+      const parent = dirname(current);
+      if (parent === current) return canonical;
+      current = parent;
+    }
+  } catch {
+    return null;
+  }
+};
+
+const resolveBash = (): string => {
+  const candidates = ["/bin/bash", "/usr/bin/bash", "/usr/local/bin/bash"];
+  for (const directory of (process.env.PATH ?? "").split(delimiter)) {
+    if (isAbsolute(directory)) candidates.push(join(directory, "bash"));
+  }
+  for (const candidate of candidates) {
+    const safe = safeExecutablePath(candidate);
+    if (safe !== null) return safe;
+  }
+  throw new Error("rinka: safe bash executable was not found");
+};
+
 const buildNativeHost = (rootDir: string): void => {
   if (existsSync(join(rootDir, "native-host", "bin", "rinka-host"))) return;
-  const result = spawnSync("bash", [join(rootDir, "tools", "build-host.sh")], {
+  const bashPath = resolveBash();
+  if (!isAbsolute(bashPath)) throw new Error("rinka: bash path must be absolute");
+  const result = spawnSync(bashPath, [join(rootDir, "tools", "build-host.sh")], {
     cwd: rootDir,
     stdio: "inherit",
   });

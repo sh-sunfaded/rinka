@@ -28,16 +28,18 @@ func createAudit(path string, now func() string) *Audit {
 		fmt.Fprintf(os.Stderr, "rinka: 監査ログの初期化に失敗しました（本体は続行）: %v\n", err)
 		return audit
 	}
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		file, createErr := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-		if createErr == nil {
-			file.Close()
-			if chmodErr := os.Chmod(path, 0o600); chmodErr != nil {
-				fmt.Fprintf(os.Stderr, "rinka: 監査ログの権限設定に失敗しました（本体は続行）: %v\n", chmodErr)
-			}
-		} else {
-			fmt.Fprintf(os.Stderr, "rinka: 監査ログの初期化に失敗しました（本体は続行）: %v\n", createErr)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		if !os.IsExist(err) {
+			fmt.Fprintf(os.Stderr, "rinka: 監査ログの初期化に失敗しました（本体は続行）: %v\n", err)
 		}
+		return audit
+	}
+	if chmodErr := file.Chmod(0o600); chmodErr != nil {
+		fmt.Fprintf(os.Stderr, "rinka: 監査ログの権限設定に失敗しました（本体は続行）: %v\n", chmodErr)
+	}
+	if closeErr := file.Close(); closeErr != nil {
+		fmt.Fprintf(os.Stderr, "rinka: 監査ログの初期化に失敗しました（本体は続行）: %v\n", closeErr)
 	}
 	return audit
 }
