@@ -1,4 +1,4 @@
-// C11 Unicode code-point slicing and explicit response paging.
+// C11 background: Unicode code-point slicing and explicit paging. Host-side paging checks moved to the Go tests in native-host.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";

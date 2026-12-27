@@ -1,13 +1,13 @@
 /**
- * rinka test/legacy-macro-tests.ts: 既存29件(host部分はGoへ移行)の分割登録module。
+ * rinka test/legacy-xpi-tests.ts: 既存29件のうちXPI packagerの分割登録module。
  */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildXpi, readCentralDirectory, verifyStored } from "../tools/build-xpi.ts";
 
-export const registerLegacyMacroTests = (): void => {
-  // ============ 9. xpi ビルド（依存ゼロの配布物 packager） ============
+export const registerLegacyXpiTests = (): void => {
+  // ============ xpi ビルド（依存ゼロの配布物 packager） ============
 
   test("xpi: build→central directory解釈→stored実byte一致（往復）", () => {
     const entries = [

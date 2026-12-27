@@ -4,7 +4,7 @@
 
 export const LEGACY_TEST_FILES: readonly string[] = [
   "run-tests.ts",
-  "legacy-macro-tests.ts",
+  "legacy-xpi-tests.ts",
   "legacy-docs-tests.ts",
   "legacy-extension-tests.ts",
 ];

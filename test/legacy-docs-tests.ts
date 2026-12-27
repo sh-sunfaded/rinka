@@ -11,7 +11,7 @@ import { ROOT, expectString, isRecord } from "./helpers/legacy-context.ts";
 import { LEGACY_TEST_FILES } from "./helpers/legacy-test-files.ts";
 
 export const registerLegacyDocsTests = (): void => {
-  // ============ 10. docs整合（README表記・バージョンずれの機械検査・仕様会議第3回P6） ============
+  // ============ docs整合（README表記・バージョンずれの機械検査・仕様会議第3回P6） ============
 
   test("docs: READMEのツール数表記は実装（TOOLS）と一致する", () => {
     const readme = readFileSync(join(ROOT, "docs/REFERENCE.ja.md"), "utf8");
@@ -54,6 +54,5 @@ export const registerLegacyDocsTests = (): void => {
     const loader = readFileSync(join(ROOT, "test", "helpers", "vm-loader.ts"), "utf8");
     assert.ok(!loader.includes("new Function"), "テストloaderにFunction constructorを残さない");
   });
-
 
 };

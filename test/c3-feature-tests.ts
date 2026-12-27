@@ -1,4 +1,4 @@
-/** C3 read_storage: local/session の独立同意・厳格な引数と応答・監査非漏洩を固定する。 */
+/** C3 read_storage: addon側のlocal/session独立同意とbackgroundの厳格な引数・応答を固定する。host側の検査はnative-hostのgo testへ移行済み。 */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";

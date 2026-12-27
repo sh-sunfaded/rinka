@@ -1,4 +1,4 @@
-/** C4 read_storage: document.cookie の1件読み取り・独立同意・厳格なparserと監査非漏洩を固定する。 */
+/** C4 read_storage: addon側のcookie独立同意とdocument.cookieの厳格なparserを固定する。host側の検査はnative-hostのgo testへ移行済み。 */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
