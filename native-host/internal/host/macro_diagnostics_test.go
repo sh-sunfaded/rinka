@@ -9,10 +9,6 @@ import (
 	"github.com/sh-sunfaded/rinka/native-host/internal/jsonv"
 )
 
-func TestMain(m *testing.M) {
-	os.Exit(0)
-}
-
 func macroDiagnosticDeps(t *testing.T, mode string, admin bool) *ToolDeps {
 	t.Helper()
 	d := testDeps(t)
@@ -38,6 +34,13 @@ func requireMacroCategory(t *testing.T, err error, want string) {
 	}
 	if got := str(structured.Get("code")); got != want {
 		t.Fatalf("category %q, want %q", got, want)
+	}
+	wantMessage := categoryErrorMessages[want]
+	if got := str(structured.Get("message")); got != wantMessage {
+		t.Fatalf("message %q, want fixed message %q", got, wantMessage)
+	}
+	if err.Error() != wantMessage {
+		t.Fatalf("error text %q, want fixed message %q", err.Error(), wantMessage)
 	}
 	if structured.Has("rawCause") {
 		t.Fatal("classified macro error exposed a raw cause")

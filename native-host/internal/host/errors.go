@@ -1,6 +1,7 @@
 package host
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/sh-sunfaded/rinka/native-host/internal/jsonv"
@@ -34,6 +35,29 @@ type StructuredError struct {
 }
 
 func (e *StructuredError) Error() string { return e.Message }
+
+// CategoryError carries a sanitized local error category. Its cause is never serialized.
+type CategoryError struct {
+	code    string
+	message string
+	cause   error
+}
+
+func (e *CategoryError) Error() string { return e.message }
+func (e *CategoryError) Unwrap() error { return e.cause }
+
+var categoryErrorMessages = map[string]string{
+	"MACRO_WRITE_REQUIRED": WriteGuide,
+	"MACRO_ADMIN_DENIED":   MacroAdminGuide,
+	"MACRO_INVALID":        "rinka: macro の名前またはstepが不正です",
+	"MACRO_STORE_LOCK":     "rinka: macro 保存先のロックを取得できません",
+	"MACRO_STORE_READ":     "rinka: macro 保存ファイルを読み込めません",
+	"MACRO_STORE_WRITE":    "rinka: macro 保存ファイルへ書き込めません",
+}
+
+func categorizeMacro(code string, cause error) error {
+	return &CategoryError{code: code, message: categoryErrorMessages[code], cause: cause}
+}
 
 // IsErrorCode reports a known code.
 func IsErrorCode(v any) bool {
@@ -88,6 +112,10 @@ func FromAddonError(message, code, rawCause any) error {
 
 // ToStructuredError returns the MCP payload, or nil for plain errors.
 func ToStructuredError(err error) *jsonv.Object {
+	var ce *CategoryError
+	if errors.As(err, &ce) {
+		return jsonv.O("code", ce.code, "message", ce.message)
+	}
 	se, ok := err.(*StructuredError)
 	if !ok {
 		return nil
