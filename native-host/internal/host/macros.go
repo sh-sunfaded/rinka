@@ -427,31 +427,38 @@ func ShowMacro(path string, name any, reveal bool) (*Object, error) {
 func AddMacro(path string, name, steps any) (*Object, error) {
 	valid, err := ValidateMacroName(name)
 	if err != nil {
-		return nil, err
+		return nil, categorizeMacro("MACRO_INVALID", err)
 	}
 	parsed, err := parseStore(obj("version", 1.0, "macros", []any{obj("name", valid, "steps", steps)}))
 	if err != nil {
-		return nil, err
+		return nil, categorizeMacro("MACRO_INVALID", err)
 	}
 	candidate := parsed[0]
-	return withLock(path, func() (*Object, error) {
+	result, err := withLock(path, func() (*Object, error) {
 		macros, _, err := readStoreUnlocked(path)
 		if err != nil {
-			return nil, err
+			return nil, categorizeMacro("MACRO_STORE_READ", err)
 		}
 		for _, m := range macros {
 			if m.name == valid {
-				return nil, fail("rinka: macro は既にあります: " + valid)
+				return nil, categorizeMacro("MACRO_INVALID", fail("rinka: macro は既にあります"))
 			}
 		}
 		if len(macros) >= MacroMaxCount {
-			return nil, fail("rinka: macro は " + itoa(MacroMaxCount) + " 件までです")
+			return nil, categorizeMacro("MACRO_INVALID", fail("rinka: macro 保存件数が上限です"))
 		}
 		if err := writeStoreUnlocked(path, storeObject(append(macros, candidate))); err != nil {
-			return nil, err
+			return nil, categorizeMacro("MACRO_STORE_WRITE", err)
 		}
 		return summary(valid, len(candidate.steps)), nil
 	})
+	if err != nil {
+		var ce *CategoryError
+		if !errors.As(err, &ce) {
+			return nil, categorizeMacro("MACRO_STORE_LOCK", err)
+		}
+	}
+	return result, err
 }
 
 // DeleteMacro removes a macro by name.

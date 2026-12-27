@@ -104,3 +104,12 @@ jobs:
           fi
           test "$status" -eq 0
           test "$output" = "[]"
+          printf '%s\n' '[{"call":"list_tabs","args":{}}]' > "$home/steps.json"
+          add_output="$(env -i HOME="$home" ./result/bin/rinka-host macro add ci_smoke "$home/steps.json")"
+          show_output="$(env -i HOME="$home" ./result/bin/rinka-host macro show ci_smoke)"
+          delete_output="$(env -i HOME="$home" ./result/bin/rinka-host macro delete ci_smoke)"
+          final_output="$(env -i HOME="$home" ./result/bin/rinka-host macro list)"
+          printf '%s' "$add_output" | grep -F '"stepCount": 1' > /dev/null
+          printf '%s' "$show_output" | grep -F '"call": "list_tabs"' > /dev/null
+          printf '%s' "$delete_output" | grep -F '"deleted": "ci_smoke"' > /dev/null
+          test "$final_output" = "[]"

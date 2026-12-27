@@ -71,10 +71,10 @@ func TestMacroCRUD(t *testing.T) {
 		t.Fatalf("file text %q", b)
 	}
 	_, err = AddMacro(path, "demo", parse(t, simpleSteps))
-	mustErr(t, err, "既に")
+	requireMacroCategory(t, err, "MACRO_INVALID")
 	for _, name := range []string{"", "1demo", "Demo", "-demo", "_demo", strings.Repeat("a", 65), "a b", "a/b", "dé"} {
 		_, err := AddMacro(path, name, parse(t, simpleSteps))
-		mustErr(t, err, "名前")
+		requireMacroCategory(t, err, "MACRO_INVALID")
 	}
 	for _, name := range []string{strings.Repeat("a", 64), "a_b-c9"} {
 		if got, err := ValidateMacroName(name); err != nil || got != name {
@@ -116,11 +116,11 @@ func TestMacroMask(t *testing.T) {
 func TestMacroLimits(t *testing.T) {
 	path := macroPath(t)
 	_, err := AddMacro(path, "empty", parse(t, "[]"))
-	mustErr(t, err, "1〜20")
+	requireMacroCategory(t, err, "MACRO_INVALID")
 	_, err = AddMacro(path, "many", parse(t, "["+strings.Repeat(`{"call":"list_tabs","args":{}},`, 20)+`{"call":"list_tabs","args":{}}]`))
-	mustErr(t, err, "1〜20")
+	requireMacroCategory(t, err, "MACRO_INVALID")
 	_, err = AddMacro(path, "bad", parse(t, `[{"call":"list_tabs"}]`))
-	mustErr(t, err, "steps[0]")
+	requireMacroCategory(t, err, "MACRO_INVALID")
 	for i := 0; i < 100; i++ {
 		if _, err := AddMacro(path, "m"+itoa(i), parse(t, simpleSteps)); err != nil {
 			t.Fatal(err)
@@ -131,10 +131,10 @@ func TestMacroLimits(t *testing.T) {
 		t.Fatal(len(l))
 	}
 	_, err = AddMacro(path, "overflow", parse(t, simpleSteps))
-	mustErr(t, err, "100")
+	requireMacroCategory(t, err, "MACRO_INVALID")
 	big := macroPath(t)
 	_, err = AddMacro(big, "big", parse(t, `[{"call":"list_tabs","args":{"padding":"`+strings.Repeat("x", 1024*1024)+`"}}]`))
-	mustErr(t, err, "1MB")
+	requireMacroCategory(t, err, "MACRO_STORE_WRITE")
 	if _, err := os.Stat(big); err == nil {
 		t.Fatal("oversized store must not be written")
 	}
@@ -150,7 +150,7 @@ func TestMacroRefusesSymlinksAndModes(t *testing.T) {
 	_, err := ListMacros(path)
 	mustErr(t, err, "symlink")
 	_, err = AddMacro(path, "demo", parse(t, simpleSteps))
-	mustErr(t, err, "symlink")
+	requireMacroCategory(t, err, "MACRO_STORE_READ")
 	if b, _ := os.ReadFile(outside); string(b) != "{\"version\":1,\"macros\":[]}\n" {
 		t.Fatal("symlink target changed")
 	}
@@ -162,7 +162,7 @@ func TestMacroRefusesSymlinksAndModes(t *testing.T) {
 	_, err = ListMacros(modePath)
 	mustErr(t, err, "0600")
 	_, err = AddMacro(modePath, "demo", parse(t, simpleSteps))
-	mustErr(t, err, "0600")
+	requireMacroCategory(t, err, "MACRO_STORE_READ")
 
 	parentHome := t.TempDir()
 	real := filepath.Join(parentHome, "real")

@@ -75,7 +75,8 @@ test("A1 addon: 権限案内はHOST_PERMISSION_DENIEDだけ・rawCauseは500字�
 test("A1 native: addonとGo hostのerror code・messageが一致する", () => {
   const addon = loadAddonErrors();
   const source = readFileSync(join(ROOT, "native-host", "internal", "host", "errors.go"), "utf8");
-  const messages = new Map([...source.matchAll(/^\t"([A-Z_]+)":\s+"([^"]*)",$/gm)].map((m) => [m[1], m[2]]));
+  const shared = expectString(source.match(/var ErrorMessages = map\[string\]string\{([\s\S]*?)\n\}/)?.[1], "ErrorMessages block");
+  const messages = new Map([...shared.matchAll(/^\t"([A-Z_]+)":\s+"([^"]*)",$/gm)].map((m) => [m[1], m[2]]));
   assert.ok(Array.isArray(addon.CODES));
   assert.deepEqual([...addon.CODES].sort(compareText), [...messages.keys()].sort(compareText));
   const addonMessages = expectRecord(addon.MESSAGES, "addon messages");
