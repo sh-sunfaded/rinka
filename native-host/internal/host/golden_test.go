@@ -308,6 +308,33 @@ func (s *script) now() float64 { return num(s.next("now").Get("ret")) }
 
 const oldTokenHint = "rinka-host.sh token"
 
+// macroAddGuardCategory derives intentional Go diagnostic categories for recorded guard calls.
+// Other traces retain strict TypeScript parity unless separately reviewed.
+func macroAddGuardCategory(tr *Object) string {
+	input := record(tr.Get("input"))
+	if str(tr.Get("kind")) != "tool" || str(input.Get("name")) != "macro_add" {
+		return ""
+	}
+	events, ok := tr.Get("events").([]any)
+	if !ok {
+		return ""
+	}
+	for _, raw := range events {
+		event := record(raw)
+		if event.Get("m") != "getMode" {
+			continue
+		}
+		if str(event.Get("ret")) != "write" {
+			return "MACRO_WRITE_REQUIRED"
+		}
+		if record(tr.Get("config")).Get("macroAdmin") != true {
+			return "MACRO_ADMIN_DENIED"
+		}
+		return ""
+	}
+	return ""
+}
+
 func replayCall(t *testing.T, tr *Object) {
 	kind := tr.Get("kind")
 	cfg := configFrom(tr.Get("config").(*Object))
@@ -354,15 +381,19 @@ func replayCall(t *testing.T, tr *Object) {
 		if gotErr == nil {
 			t.Fatalf("Go result %s, TS error %s", got, jsonv.MustStringify(e))
 		}
-		if want := sub.apply(str(e.Get("message"))); gotErr.Error() != want {
-			t.Fatalf("error:\n Go %s\n TS %s", gotErr.Error(), want)
-		}
-		gotS := "null"
-		if se := ToStructuredError(gotErr); se != nil {
-			gotS = jsonv.MustStringify(se)
-		}
-		if want := jsonv.MustStringify(tr.Get("structured")); gotS != want {
-			t.Fatalf("structured:\n Go %s\n TS %s", gotS, want)
+		if category := macroAddGuardCategory(tr); category != "" {
+			requireMacroCategory(t, gotErr, category)
+		} else {
+			if want := sub.apply(str(e.Get("message"))); gotErr.Error() != want {
+				t.Fatalf("error:\n Go %s\n TS %s", gotErr.Error(), want)
+			}
+			gotS := "null"
+			if se := ToStructuredError(gotErr); se != nil {
+				gotS = jsonv.MustStringify(se)
+			}
+			if want := jsonv.MustStringify(tr.Get("structured")); gotS != want {
+				t.Fatalf("structured:\n Go %s\n TS %s", gotS, want)
+			}
 		}
 	}
 	wantAudit := []string{}

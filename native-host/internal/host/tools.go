@@ -782,18 +782,21 @@ func CallTool(name string, raw any, d *ToolDeps) (*Object, error) {
 	}
 	if IsWriteTool(name) {
 		if d.Backend.GetMode() != "write" {
-			if contains(macroAdminTools, name) {
+			if name == "macro_add" {
 				return nil, categorizeMacro("MACRO_WRITE_REQUIRED", fail(WriteGuide))
 			}
 			return nil, fail(WriteGuide)
 		}
 		if contains(macroAdminTools, name) && !d.Config.MacroAdmin {
-			return nil, categorizeMacro("MACRO_ADMIN_DENIED", fail(MacroAdminGuide))
+			if name == "macro_add" {
+				return nil, categorizeMacro("MACRO_ADMIN_DENIED", fail(MacroAdminGuide))
+			}
+			return nil, fail(MacroAdminGuide)
 		}
 	}
 	v, err := validateToolArgs(name, args, d.Config)
 	if err != nil {
-		if contains(macroManagementTools, name) {
+		if name == "macro_add" {
 			return nil, categorizeMacro("MACRO_INVALID", err)
 		}
 		return nil, err
