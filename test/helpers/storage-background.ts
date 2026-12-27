@@ -1,4 +1,4 @@
-import type { TabInfo } from "../../native-host/src/types.ts";
+import type { TabInfo } from "./tab-info.ts";
 import { browserInteractionStub } from "./browser.ts";
 import { expectRecord } from "./common.ts";
 import { evaluateExtensionFile } from "./vm-loader.ts";

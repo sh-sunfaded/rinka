@@ -12,7 +12,7 @@ Rinka requires a native host and manual configuration. Target platforms are Gene
 Vibe Work Custom MCP Connector
   | HTTP + Bearer, localhost or an explicitly configured HTTPS path
   v
-native host (Node 22)
+native host (single Go binary, no Node at runtime)
   | Native Messaging over stdio
   v
 Firefox MV3 extension
@@ -33,7 +33,7 @@ Tool arguments and results can reach the native host and Vibe Work. Remote conne
 | `tabs` | Lists tab ID, URL, title, and active state, and supports explicit tab navigation and lifecycle tools. |
 | `scripting` | Runs fixed, self-contained functions in a selected tab. No function body is accepted from an MCP caller. |
 | `history` | Searches Firefox history through `browser.history.search`. Rinka does not read `places.sqlite` directly. |
-| `nativeMessaging` | Connects the extension to the local Node native host over stdio. |
+| `nativeMessaging` | Connects the extension to the local native host (`rinka-host`, a Go binary) over stdio. |
 | `storage` | Persists the four independent storage-area consent booleans. The two data-collection consent choices use the Firefox permissions API. No page storage value is saved in extension storage. |
 
 The manifest does not request the `cookies` permission. HttpOnly cookies are not read. Private browsing is disallowed by `incognito: "not_allowed"`.
@@ -60,7 +60,7 @@ The boundary is not a claim that no page-derived string is stored. URLs, history
 
 The source ZIP contains the extension, native host, tests, store listings, reviewer notes, migration guides, privacy policies, SVG screenshot sources, and build scripts. Generated icon and screenshot PNG files, local tokens, audit logs, macros, settings, private keys, `dist`, and the selected output directory are excluded.
 
-Node 22 standard-library modules are sufficient; no npm install, network access, minifier, remote code, or obfuscation is used.
+The native host uses only the Go standard library (`native-host/go.mod` lists no modules) and is built with `CGO_ENABLED=0 go build -trimpath -buildvcs=false`. The extension tests and archive builders use only Node 22 standard-library modules. No npm install, network access, minifier, remote code, or obfuscation is used.
 
 ```sh
 bash tools/test.sh

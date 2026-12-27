@@ -1,15 +1,13 @@
 /**
- * rinka test/legacy-docs-tests.ts: 既存110件の分割登録module。
+ * rinka test/legacy-docs-tests.ts: 既存29件(host部分はGoへ移行)の分割登録module。
  */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { TOOLS, isWriteTool } from "../native-host/src/tools.ts";
-import { SERVER_INFO } from "../native-host/src/mcp.ts";
-import { isRecord } from "../native-host/src/types.ts";
-import { ROOT, expectString } from "./helpers/legacy-context.ts";
+import { TOOLS, isWriteTool, SERVER_VERSION } from "./helpers/host-catalogue.ts";
+import { ROOT, expectString, isRecord } from "./helpers/legacy-context.ts";
 import { LEGACY_TEST_FILES } from "./helpers/legacy-test-files.ts";
 
 export const registerLegacyDocsTests = (): void => {
@@ -33,7 +31,7 @@ export const registerLegacyDocsTests = (): void => {
     const flakeMatch = flake.match(/version\s*=\s*"([^"]+)"/);
     const flakeVersion = flakeMatch === null ? "" : flakeMatch[1];
     assert.equal(flakeVersion, manifestVersion, "flake.nixがmanifestに揃っていること");
-    assert.equal(SERVER_INFO.version, manifestVersion, "SERVER_INFOがmanifestに揃っていること");
+    assert.equal(SERVER_VERSION, manifestVersion, "Go hostのServerVersionがmanifestに揃っていること");
   });
 
   test("docs: READMEのテスト数表記はlegacy moduleのtest件数と一致する", () => {

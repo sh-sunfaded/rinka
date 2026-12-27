@@ -8,7 +8,7 @@ Firefox を [Vibe Work](https://vibe.mistral.ai) の Custom MCP Connector に繋
 
 ## 特長
 
-- **依存ゼロ**: native-host・テスト・xpiパッケージャーまで、すべてNode 22の標準ライブラリのみで動く(`--experimental-strip-types`)。npm install も web-ext も不要
+- **依存ゼロ**: hostはGo標準libraryだけの `CGO_ENABLED=0` 単一binary `rinka-host`(実行時Node不要)。extension側のテスト・xpiパッケージャーはNode 22標準ライブラリのみ。npm install・web-ext・外部Go moduleは不要
 - **露出は使用時のみ**: OFF＝hostプロセスそのものが存在しない(Firefoxがkillする)。listenする者自体がいない状態をOSが強制
 - **鍵はBearer 1つ**: トークンは `~/.config/rinka/token`(0600)。権限が緩ければ起動拒否
 - **書き込みは3層ガード**(fail-closed。下記「書込みのガード」)
@@ -19,7 +19,7 @@ Firefox を [Vibe Work](https://vibe.mistral.ai) の Custom MCP Connector に繋
 ## 仕組み
 
 ```
-Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
+Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── rinka-host (Go)  
                                                     │  Native Messaging (stdio)
                                                  extension (MV3)
                                                     │  WebExtension API
@@ -85,7 +85,7 @@ Vibe Work ──(HTTP+Bearer)── 127.0.0.1:8765/mcp ── native-host (node)
 
 #### C6/C7/C8 名前付き `macro` のlocal CLI・MCP管理・保存名実行
 
-`rinka-host.sh macro add NAME [JSON_FILE|-]`、`macro list`、`macro show NAME`、`macro delete NAME` と、MCPの `macro_add` / `macro_list` / `macro_show` / `macro_delete` が同じ保存先を使う。保存先は `~/.config/rinka/macros.json`(`RINKA_MACROS_PATH` で絶対pathへ変更可)で、0600のローカルplaintext。名前は `^[a-z][a-z0-9_-]{0,63}$`、100件、各1〜20 steps、全体1MBまで。symlink・0600以外の権限・破損 `file` はfail-closedで拒否し、lockと同 `directory` 内の原子的置き換えで同時更新を扱う。
+`rinka-host macro add NAME [JSON_FILE|-]`、`macro list`、`macro show NAME`、`macro delete NAME` と、MCPの `macro_add` / `macro_list` / `macro_show` / `macro_delete` が同じ保存先を使う。保存先は `~/.config/rinka/macros.json`(`RINKA_MACROS_PATH` で絶対pathへ変更可)で、0600のローカルplaintext。名前は `^[a-z][a-z0-9_-]{0,63}$`、100件、各1〜20 steps、全体1MBまで。symlink・0600以外の権限・破損 `file` はfail-closedで拒否し、lockと同 `directory` 内の原子的置き換えで同時更新を扱う。
 
 fill値やtokenがstepsに入り得るため、CLIの `macro show` はfill値と `header` 値を既定で `***` に `mask` し、原文はlocalの `--reveal` を明示した場合だけ表示する。MCPの `macro_show` は常に `mask` し、`reveal` 引数を拒否する。`macro_list` は名前・step数・modeだけを返す。個別削除はCLIまたはMCPのdelete、全件削除は `file` の削除。
 
@@ -209,7 +209,7 @@ Origin許可リスト(Vibe Workウェブ版対応): http層はOriginが localhos
 
 ## セットアップ(Generic Linux・Nix/NixOS)
 
-前提: Node 22(`--experimental-strip-types`)。依存パッケージなし。
+前提: 実行時は `rinka-host` binaryだけ(Node不要)。sourceからbuildする場合はGo 1.27.4以上(`native-host/go.mod`)。依存パッケージなし。
 
 ### A2: Generic Linux installer
 
@@ -221,16 +221,16 @@ bash tools/install-host.sh --check   # 配置・manifest・tokenを検査
 bash tools/install-host.sh --uninstall
 ```
 
-- install先: `~/.local/lib/rinka/<version>/native-host/`
+- install先: `~/.local/lib/rinka/<version>/bin/rinka-host`(同梱の `native-host/bin/rinka-host`、無ければ `CGO_ENABLED=0 go build`)
 - stable command: `~/.local/bin/rinka-host`
 - Native Messaging manifest: `~/.mozilla/native-messaging-hosts/rinka.json`
 - token: `~/.config/rinka/token`(0600。無ければ生成)
 
 manifestの `path` はstable command、`allowed_extensions` はextension manifestのIDから生成する。既存manifestは`rinka.json.bak`へ1世代退避し、同じ内容の再installではbackupを上書きしない。sudoとTailscale設定の変更はしない。`--uninstall`はhostだけを外し、token・macro・audit・backupを保持する。
 
-`RINKA_LAUNCHER=/absolute/path bash tools/install-host.sh` で、Nix wrapper等へstable commandの向き先を上書きできる。override先は `token` とhost起動に対応し、`--check` / `--uninstall` はinstallerが処理する。
+`RINKA_LAUNCHER=/absolute/path bash tools/install-host.sh` で、Nix packageの `rinka-host` 等へstable commandの向き先を上書きできる。override先は `token` とhost起動に対応し、`--check` / `--uninstall` はinstallerが処理する。
 
-**repo直実行**の `./native-host/install/rinka-host.sh` と、**install済み**の `~/.local/bin/rinka-host` は分けて使う。manifestは後者を指し、launcherはsymlinkを解決してinstall済みtreeのsrcを読む。repoをPATHから外してもinstalled commandは動く。
+**repo直実行**の `cd native-host && go run ./cmd/rinka-host <command>` と、**install済み**の `~/.local/bin/rinka-host` は分けて使う。manifestは後者を指す。install済みbinaryは単体で動き、repo・Node・GoがPATHに無くてもよい。CLIは `token`・`macro add/list/show/delete`・`check [URL]`・`diagnose [URL]` で、それ以外の引数(Firefoxが渡すmanifest pathとextension ID)ではhostとして起動する。
 
 ### A3: Nix package
 
@@ -240,9 +240,9 @@ nix build .#rinka
 nix develop
 ```
 
-出力は `result/bin/rinka-host`、`result/share/rinka/extension`、`result/share/rinka/native-host`、manifest `result/lib/mozilla/native-messaging-hosts/rinka.json`。wrapperとmanifestは絶対pathを持ち、wrapperはPATHの `node` が無くても動く。devShellはNode 22・curl・jq・opensslを入れる。
+出力は `result/bin/rinka-host`(Go製の `CGO_ENABLED=0` binary)、`result/share/rinka/extension`、manifest `result/lib/mozilla/native-messaging-hosts/rinka.json`。manifestは絶対pathを持ち、binaryはPATHが空でも動く。buildは `GOTOOLCHAIN=local` で `go test ./...` と既存検査を通してから行う。devShellはGo・Node 22・curl・jqを入れる。
 
-repo直実行では `RINKA_NODE=/absolute/path/node ./native-host/install/rinka-host.sh` と指定できる。絶対pathの実行fileだけを受け付け、PATHのnodeより優先する。launcherだけで消費してhostへは渡さないので、未知の `RINKA_*` 拒否は変わらない。実build検査はNix開発環境で `RINKA_NIX_BUILD=1 node --experimental-strip-types --no-warnings test/distribution-tests.ts`。
+旧launcherの `RINKA_NODE` は廃止し、未知の `RINKA_*` として起動拒否する。実build検査はNix開発環境で `RINKA_NIX_BUILD=1 node --experimental-strip-types --no-warnings test/distribution-tests.ts`。
 
 ### A5: 再現可能な配布物 (未署名)
 
@@ -251,7 +251,7 @@ node --experimental-strip-types --no-warnings tools/build-distribution.ts
 # 出力先を変える場合: node --experimental-strip-types --no-warnings tools/build-distribution.ts /absolute/path/output
 ```
 
-既定の `dist/` にXPI・native `tar.gz`・source ZIP・`SHA256SUMS` の4 `file` だけを作る。Node 22の標準 `library` で `entry` 順とarchive metadataを固定し、同じsourceからbyte一致する `artifact` を作れる。native `tar` はhost・manifest・installer・README・LICENSEを、source ZIPはreview可能なsourceと `test` を収める。`.git`、`dist`、出力 `directory`、local token/audit/macro/settings、生成PNGを除外し、symlink・非regular `file`・危険なarchive path・秘密鍵 `file` 名を拒否する。secret scanはrule名とpathだけを報告して停止する。
+既定の `dist/` にXPI・native `tar.gz`・source ZIP・`SHA256SUMS` の4 `file` だけを作る。Node 22の標準 `library` で `entry` 順とarchive metadataを固定し、同じsourceからbyte一致する `artifact` を作れる。native `tar` はhostのGo source・linux/amd64向け `CGO_ENABLED=0` binary(`native-host/bin/rinka-host`。`-trimpath -buildvcs=false -ldflags=-buildid=` で再現可能)・manifest・installer・README・LICENSEを、source ZIPはreview可能なsourceと `test` を収める。`.git`、`dist`、出力 `directory`、local token/audit/macro/settings、生成PNGを除外し、symlink・非regular `file`・危険なarchive path・秘密鍵 `file` 名を拒否する。secret scanはrule名とpathだけを報告して停止する。
 
 **A5は未署名 `build` まで。** release時はlocal Minisign秘密鍵で手動署名した `SHA256SUMS.minisig` を別 `gate` で用意し、公開鍵だけを公開する。鍵生成・署名・releaseは行わず、秘密鍵をrepo・Knowledge・memory・log・chatへ入れない。
 
@@ -270,7 +270,7 @@ node --experimental-strip-types --no-warnings tools/build-screenshots.ts
 1. `about:debugging` → 「このFirefox」→「一時的な拡張機能を読み込む」で `extension/` を選ぶ。
 2. `about:addons` → rinka →「権限」で「すべてのウェブサイトのデータへのアクセス」を1回許可する。
 3. ツールバーアイコンでREAD(`ON`)/WRITE(`W`)を切り替える。`page_fill`・`Authorization`・`fetch_page` はOptions pageで個別にONにする(既定OFF)。
-4. Custom MCP Connectorには `http://127.0.0.1:8765/mcp` と `Authorization: Bearer <トークン>` を登録する。remoteではFunnelの `https://<tailnet>.ts.net/mcp` を使い、用が済んだら閉じる。繋がらない時は `rinka-host.sh check` を使う。
+4. Custom MCP Connectorには `http://127.0.0.1:8765/mcp` と `Authorization: Bearer <トークン>` を登録する。remoteではFunnelの `https://<tailnet>.ts.net/mcp` を使い、用が済んだら閉じる。繋がらない時は `rinka-host check` を使う。
 
 ### 日常運用(署名済みxpi)
 
@@ -300,14 +300,14 @@ remote運用だけ `sudo tailscale set --operator=$USER` を1回行い、`tailsc
 
 ## 接続が切れた時の点検(A4: 汎用HTTPS診断)
 
-書式は `check [URL]` と `diagnose [URL]`。URLを省略すると `http://$RINKA_HOST:$RINKA_PORT/mcp`(既定 `127.0.0.1:8765`)を点検する(要 curl):
+書式は `check [URL]` と `diagnose [URL]`。URLを省略すると `http://$RINKA_HOST:$RINKA_PORT/mcp`(既定 `127.0.0.1:8765`)を点検する。curl・openssl・Nodeは不要:
 
 ```sh
-./native-host/install/rinka-host.sh check
-./native-host/install/rinka-host.sh check https://proxy.example/mcp
-./native-host/install/rinka-host.sh diagnose
-./native-host/install/rinka-host.sh diagnose https://proxy.example/mcp
-./native-host/install/rinka-host.sh diagnose --tailscale https://<tailnet>.ts.net/mcp
+rinka-host check
+rinka-host check https://proxy.example/mcp
+rinka-host diagnose
+rinka-host diagnose https://proxy.example/mcp
+rinka-host diagnose --tailscale https://<tailnet>.ts.net/mcp
 ```
 
 `check` は正トークン＋許可Origin(`https://chat.mistral.ai`)で `ping` を送り、応答を分類する:
@@ -324,18 +324,20 @@ remote運用だけ `sudo tailscale set --operator=$USER` を1回行い、`tailsc
 
 Tailscale Funnelは正式推奨経路。`diagnose --tailscale` の明示時だけ `tailscale funnel status` と `*.ts.net` 証明書の残日数を検査し、汎用 `diagnose [URL]` は呼ばない。
 
-診断URLはlocal HTTPか遠隔HTTPSのみ。userinfo・query・fragment・空白・制御文字を拒否し、`.curlrc` を読まず `redirect` も追わない。応答本文とBearer値は表示しない。トークンはenv `RINKA_TOKEN` > `RINKA_TOKEN_PATH` の順で読む。
+診断URLはlocal HTTPか遠隔HTTPSのみ。userinfo・query・fragment・空白・制御文字を拒否し、proxy環境変数や `.curlrc` を使わず `redirect` も追わない。接続失敗は従来の `curl終了コード` 番号(28 timeout・7 接続不能など)で示す。応答本文とBearer値は表示しない。トークンはenv `RINKA_TOKEN` > `RINKA_TOKEN_PATH` の順で読む。
 
 ## 開発
 
 ```sh
-node --experimental-strip-types --no-warnings test/run-tests.ts      # 既存110テスト(node:test / node:assert)
+(cd native-host && go test ./...)                                    # Go host: Native Messaging・config・HTTP/MCP・27 tools・backend・macro・audit・CLI・binary E2E
 
-node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別85テスト(A1・B2・C1〜C11)
+node --experimental-strip-types --no-warnings test/run-tests.ts      # 既存29テスト(extension・docs・XPI。host部分はGoへ移行)
 
-node --experimental-strip-types --no-warnings test/distribution-tests.ts  # A4まで31テスト＋A5/B3/A6の11/7/3テスト＋release gate 3テスト＝55テスト (実Nix buildはopt-inで1件skip)
+node --experimental-strip-types --no-warnings test/feature-tests.ts  # v0.5.0の機能別26テスト(A1・B2・C1〜C6・C10・C11のextension側)
 
-bash tools/test.sh                                                   # 既存110＋機能85＋配布55を一括実行し、styleも検査
+node --experimental-strip-types --no-warnings test/distribution-tests.ts  # 配布23テスト＋A5/B3/A6の11/7/3テスト＋release gate 9テスト＝53テスト (実Nix buildはopt-inで1件skip)
+
+bash tools/test.sh                                                   # Go host＋既存29＋機能26＋配布53を一括実行し、styleも検査
 
 bash tools/test-installer.sh                                         # A2のtemporary HOME往復(実HOMEを使わない)
 
@@ -346,7 +348,7 @@ node --experimental-strip-types --no-warnings tools/build-screenshots.ts   # 128
 bash tools/ts-style-check.sh                                         # 構文規約のgrep機械検査。exit 0 = 規約どおり
 ```
 
-テストは `node:test` と `node:assert` だけを使う。FakeBackend、Native Messaging、HTTP統合、host spawnのE2E、`guards.js` の純関数とXPI収録を検査する。
+Go hostのテストは `testing` だけを使い、旧TS hostで記録した424件のtrace(`native-host/testdata/golden.jsonl.gz`)を再生して応答・監査・frameの一致を検査する。extension側のテストは `node:test` と `node:assert` だけを使い、`guards.js` の純関数とXPI収録を検査する。
 
 ## ロードマップ
 

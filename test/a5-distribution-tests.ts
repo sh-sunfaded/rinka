@@ -369,13 +369,18 @@ test("A5: native tarはpayload・sort・mode・uid/gid・mtimeを固定する", 
     assert.equal(entry.type, "0", "symlink等の非regular fileを入れてはいけません");
     assert.equal(entry.data.length, entry.size);
   }
-  const launcher = entries.find((entry) => entry.name === `${prefix}native-host/install/rinka-host.sh`);
+  const binary = entries.find((entry) => entry.name === `${prefix}native-host/bin/rinka-host`);
   const installer = entries.find((entry) => entry.name === `${prefix}tools/install-host.sh`);
   const manifest = entries.find((entry) => entry.name === `${prefix}extension/manifest.json`);
   const readme = entries.find((entry) => entry.name === `${prefix}README.md`);
   const readmeJa = entries.find((entry) => entry.name === `${prefix}README.ja.md`);
-  assert.ok(launcher && installer && manifest && readme && readmeJa, "native installerのpayloadが不足しています");
-  assert.equal(launcher.mode, 0o755);
+  assert.ok(binary && installer && manifest && readme && readmeJa, "native installerのpayloadが不足しています");
+  assert.equal(binary.mode, 0o755);
+  assert.equal(binary.data.subarray(0, 4).toString("latin1"), "\x7fELF", "rinka-hostはELF binaryであること");
+  assert.equal(binary.data[4], 2, "64-bit ELFであること");
+  assert.equal(binary.data.readUInt16LE(18), 62, "x86-64向けであること");
+  assert.ok(!binary.data.includes(Buffer.from("/lib64/ld-linux")), "CGO_ENABLED=0の静的binaryであること");
+  assert.ok(!names.some((name) => name.includes("native-host/src/") || name.endsWith("rinka-host.sh")), "旧TS hostを同梱しないこと");
   assert.equal(installer.mode, 0o755);
   assert.equal(manifest.mode, 0o644);
   assert.equal(manifest.data.toString("utf8"), readFileSync(join(ROOT, "extension", "manifest.json"), "utf8"));
@@ -391,7 +396,8 @@ test("A5: reviewable source・test runner・手動Minisign gateを文書とarchi
   const prefix = `rinka-${VERSION}-source/`;
   for (const required of [
     "extension/manifest.json",
-    "native-host/src/index.ts",
+    "native-host/cmd/rinka-host/main.go",
+    "native-host/go.mod",
     "tools/build-distribution.ts",
     "tools/build-xpi.ts",
     "test/a5-distribution-tests.ts",
@@ -406,6 +412,7 @@ test("A5: reviewable source・test runner・手動Minisign gateを文書とarchi
   assert.ok(names.every((name) => name.startsWith(prefix) && !name.includes("/dist/") && !name.endsWith(".png")));
   assert.ok(zipEntry(source, `${prefix}extension/manifest.json`).equals(readFileSync(join(ROOT, "extension", "manifest.json"))));
   requireTerms(read("tools/test.sh"), [
+    "(cd native-host && go test ./...)",
     "test/run-tests.ts",
     "test/feature-tests.ts",
     "test/distribution-tests.ts",
@@ -417,7 +424,7 @@ test("A5: reviewable source・test runner・手動Minisign gateを文書とarchi
     "SHA256SUMS",
     "SHA256SUMS.minisig",
     "Minisign",
-    "55テスト",
+    "53テスト",
     "鍵生成",
   ], "docs/REFERENCE.ja.md");
 });

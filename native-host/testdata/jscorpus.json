@@ -1,0 +1,322 @@
+{
+ "numbers": [
+  {
+   "bits": "0000000000000000",
+   "json": "0",
+   "str": "0"
+  },
+  {
+   "bits": "0000000000000080",
+   "json": "0",
+   "str": "0"
+  },
+  {
+   "bits": "000000000000f03f",
+   "json": "1",
+   "str": "1"
+  },
+  {
+   "bits": "000000000000f0bf",
+   "json": "-1",
+   "str": "-1"
+  },
+  {
+   "bits": "000000000000f83f",
+   "json": "1.5",
+   "str": "1.5"
+  },
+  {
+   "bits": "9a9999999999b93f",
+   "json": "0.1",
+   "str": "0.1"
+  },
+  {
+   "bits": "333333333333d33f",
+   "json": "0.3",
+   "str": "0.3"
+  },
+  {
+   "bits": "50efe2d6e41a4b44",
+   "json": "1e+21",
+   "str": "1e+21"
+  },
+  {
+   "bits": "408cb5781daf1544",
+   "json": "100000000000000000000",
+   "str": "100000000000000000000"
+  },
+  {
+   "bits": "dabc047e3ac51a44",
+   "json": "123456789012345680000",
+   "str": "123456789012345680000"
+  },
+  {
+   "bits": "8dedb5a0f7c6b03e",
+   "json": "0.000001",
+   "str": "0.000001"
+  },
+  {
+   "bits": "48afbc9af2d77a3e",
+   "json": "1e-7",
+   "str": "1e-7"
+  },
+  {
+   "bits": "76830df4f521843e",
+   "json": "1.5e-7",
+   "str": "1.5e-7"
+  },
+  {
+   "bits": "95d626e80b2ef1bd",
+   "json": "-2.5e-10",
+   "str": "-2.5e-10"
+  },
+  {
+   "bits": "ffffffffffff3f43",
+   "json": "9007199254740991",
+   "str": "9007199254740991"
+  },
+  {
+   "bits": "0000000000004043",
+   "json": "9007199254740992",
+   "str": "9007199254740992"
+  },
+  {
+   "bits": "6666666666661140",
+   "json": "4.35",
+   "str": "4.35"
+  },
+  {
+   "bits": "0000000000005940",
+   "json": "100",
+   "str": "100"
+  },
+  {
+   "bits": "7dc39425ad49b254",
+   "json": "1e+100",
+   "str": "1e+100"
+  },
+  {
+   "bits": "0100000000000000",
+   "json": "5e-324",
+   "str": "5e-324"
+  },
+  {
+   "bits": "ffffffffffffef7f",
+   "json": "1.7976931348623157e+308",
+   "str": "1.7976931348623157e+308"
+  },
+  {
+   "bits": "96cd4259fdb3b43e",
+   "json": "0.000001234",
+   "str": "0.000001234"
+  },
+  {
+   "bits": "77be9f1a2fdd5e40",
+   "json": "123.456",
+   "str": "123.456"
+  },
+  {
+   "bits": "000000000000e0bf",
+   "json": "-0.5",
+   "str": "-0.5"
+  },
+  {
+   "bits": "0000000000004043",
+   "json": "9007199254740992",
+   "str": "9007199254740992"
+  },
+  {
+   "bits": "02003426f56b0c43",
+   "json": "1000000000000000.2",
+   "str": "1000000000000000.2"
+  }
+ ],
+ "strings": [
+  {
+   "in": "a\"b\\c",
+   "json": "\"a\\\"b\\\\c\""
+  },
+  {
+   "in": "\n\r\t\b\f",
+   "json": "\"\\n\\r\\t\\b\\f\""
+  },
+  {
+   "in": "\u0000\u001f",
+   "json": "\"\\u0000\\u001f\""
+  },
+  {
+   "in": "  ",
+   "json": "\"  \""
+  },
+  {
+   "in": "<>&",
+   "json": "\"<>&\""
+  },
+  {
+   "in": "日本😀",
+   "json": "\"日本😀\""
+  },
+  {
+   "in": "\ud800x",
+   "json": "\"\\ud800x\""
+  }
+ ],
+ "parse": [
+  {
+   "in": "",
+   "err": "Unexpected end of JSON input"
+  },
+  {
+   "in": "   ",
+   "err": "Unexpected end of JSON input"
+  },
+  {
+   "in": "{",
+   "err": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+  },
+  {
+   "in": "[",
+   "err": "Unexpected end of JSON input"
+  },
+  {
+   "in": "{\"a\"",
+   "err": "Expected ':' after property name in JSON at position 4 (line 1 column 5)"
+  },
+  {
+   "in": "{\"a\":",
+   "err": "Unexpected end of JSON input"
+  },
+  {
+   "in": "{\"a\":1",
+   "err": "Expected ',' or '}' after property value in JSON at position 6 (line 1 column 7)"
+  },
+  {
+   "in": "{\"a\":1,",
+   "err": "Expected double-quoted property name in JSON at position 7 (line 1 column 8)"
+  },
+  {
+   "in": "[1,",
+   "err": "Unexpected end of JSON input"
+  },
+  {
+   "in": "[1",
+   "err": "Expected ',' or ']' after array element in JSON at position 2 (line 1 column 3)"
+  },
+  {
+   "in": "x",
+   "err": "Unexpected token 'x', \"x\" is not valid JSON"
+  },
+  {
+   "in": "tru",
+   "err": "Unexpected end of JSON input"
+  },
+  {
+   "in": "nul",
+   "err": "Unexpected end of JSON input"
+  },
+  {
+   "in": "1 2",
+   "err": "Unexpected non-whitespace character after JSON at position 2 (line 1 column 3)"
+  },
+  {
+   "in": "{\"a\":1}}",
+   "err": "Unexpected non-whitespace character after JSON at position 7 (line 1 column 8)"
+  },
+  {
+   "in": "\"abc",
+   "err": "Unterminated string in JSON at position 4 (line 1 column 5)"
+  },
+  {
+   "in": "\"a\nb\"",
+   "err": "Bad control character in string literal in JSON at position 2 (line 1 column 3)"
+  },
+  {
+   "in": "\"\\q\"",
+   "err": "Bad escaped character in JSON at position 2 (line 1 column 3)"
+  },
+  {
+   "in": "\"\\u12\"",
+   "err": "Bad Unicode escape in JSON at position 5 (line 1 column 6)"
+  },
+  {
+   "in": "-",
+   "err": "No number after minus sign in JSON at position 1 (line 1 column 2)"
+  },
+  {
+   "in": "1.",
+   "err": "Unterminated fractional number in JSON at position 2 (line 1 column 3)"
+  },
+  {
+   "in": "1e",
+   "err": "Exponent part is missing a number in JSON at position 2 (line 1 column 3)"
+  },
+  {
+   "in": "01",
+   "err": "Unexpected number in JSON at position 1 (line 1 column 2)"
+  },
+  {
+   "in": "{a:1}",
+   "err": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+  },
+  {
+   "in": "[1,]",
+   "err": "Unexpected token ']', \"[1,]\" is not valid JSON"
+  },
+  {
+   "in": "{\"a\":1,}",
+   "err": "Expected double-quoted property name in JSON at position 7 (line 1 column 8)"
+  },
+  {
+   "in": "﻿{}",
+   "err": "Unexpected token '﻿', \"﻿{}\" is not valid JSON"
+  },
+  {
+   "in": "[1,2]x",
+   "err": "Unexpected non-whitespace character after JSON at position 5 (line 1 column 6)"
+  },
+  {
+   "in": "{\"a\" 1}",
+   "err": "Expected ':' after property name in JSON at position 5 (line 1 column 6)"
+  },
+  {
+   "in": "\"\\ud800\"",
+   "ok": "\"\\ud800\""
+  },
+  {
+   "in": ".5",
+   "err": "Unexpected token '.', \".5\" is not valid JSON"
+  },
+  {
+   "in": "+1",
+   "err": "Unexpected token '+', \"+1\" is not valid JSON"
+  },
+  {
+   "in": "NaN",
+   "err": "\"NaN\" is not valid JSON"
+  },
+  {
+   "in": "[\"a\",\"b\"   ,",
+   "err": "Unexpected end of JSON input"
+  },
+  {
+   "in": "0x10",
+   "err": "Unexpected non-whitespace character after JSON at position 1 (line 1 column 2)"
+  },
+  {
+   "in": "{\"a\":[1,2,{\"b\":tru}]}",
+   "err": "Unexpected token '}', ...\"2,{\"b\":tru}]}\" is not valid JSON"
+  },
+  {
+   "in": "   x   ",
+   "err": "Unexpected token 'x', \"   x   \" is not valid JSON"
+  },
+  {
+   "in": "{\"key\": \"value\", \"other\": undefined}",
+   "err": "Unexpected token 'u', ...\" \"other\": undefined}\" is not valid JSON"
+  },
+  {
+   "in": " {}",
+   "err": "Unexpected token ' ', \" {}\" is not valid JSON"
+  }
+ ]
+}

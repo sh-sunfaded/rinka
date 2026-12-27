@@ -38,24 +38,15 @@ unset RINKA_TOKEN RINKA_TOKEN_PATH RINKA_LAUNCHER RINKA_MACROS_PATH RINKA_MACRO_
 HOME_DIR="$TMP/home"
 SOURCE="$TMP/source tree with spaces"
 mkdir -p "$HOME_DIR" "$SOURCE/tools" "$SOURCE/extension"
-cp -R "$ROOT/native-host" "$SOURCE/native-host"
+# Go sourceだけを写す。最初のinstallはgoでbuildし、以降は同梱binary経路を使う。
+mkdir -p "$SOURCE/native-host"
+cp -R "$ROOT/native-host/go.mod" "$ROOT/native-host/cmd" "$ROOT/native-host/internal" "$ROOT/native-host/install" "$SOURCE/native-host/"
+rm -rf "$SOURCE/native-host/bin"
 cp "$ROOT/extension/manifest.json" "$SOURCE/extension/manifest.json"
 cp "$ROOT/tools/install-host.sh" "$SOURCE/tools/install-host.sh"
-chmod +x "$SOURCE/native-host/install/rinka-host.sh"
-# Nix build sandboxには絶対pathの/usr/bin/envが無い。本番launcherは変えず、
-# 使い捨てcopyだけを絶対bash pathへ直す。通常環境では元のshebangをそのまま検査する。
-if [[ ! -x /usr/bin/env ]]; then
-  BASH_BIN="$(command -v bash)"
-  [[ "$BASH_BIN" == /* && -x "$BASH_BIN" && "$BASH_BIN" != *$'\n'* && "$BASH_BIN" != *$'\r'* ]] || fail "bashの絶対pathを解決できません"
-  IFS= read -r LAUNCHER_SHEBANG < "$SOURCE/native-host/install/rinka-host.sh"
-  [[ "$LAUNCHER_SHEBANG" == "#!/usr/bin/env bash" ]] || fail "launcherのshebangが想定外です: $LAUNCHER_SHEBANG"
-  {
-    printf '#!%s\n' "$BASH_BIN"
-    tail -n +2 "$SOURCE/native-host/install/rinka-host.sh"
-  } > "$TMP/launcher-with-absolute-bash.sh"
-  cat "$TMP/launcher-with-absolute-bash.sh" > "$SOURCE/native-host/install/rinka-host.sh"
-fi
-VERSION="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); process.stdout.write(m.version)' "$SOURCE/extension/manifest.json")"
+VERSION="$(grep -oE '"version"[[:space:]]*:[[:space:]]*"[^"]*"' "$SOURCE/extension/manifest.json" | sed -E 's/.*"([^"]*)"$/\1/')"
+[[ -n "$VERSION" ]] || fail "extension manifestのversionを読めません"
+GECKO_ID="$(grep -oE '"id"[[:space:]]*:[[:space:]]*"[^"]*"' "$SOURCE/extension/manifest.json" | sed -E 's/.*"([^"]*)"$/\1/')"
 PREFIX="$HOME_DIR/.local/lib/rinka/$VERSION"
 COMMAND="$HOME_DIR/.local/bin/rinka-host"
 MANIFEST_DIR="$HOME_DIR/.mozilla/native-messaging-hosts"
@@ -69,9 +60,12 @@ printf '{"old":true}\n' > "$MANIFEST"
 chmod 600 "$MANIFEST"
 cp "$MANIFEST" "$TMP/old-manifest.json"
 run_or_fail "$TMP/install-1.log" env HOME="$HOME_DIR" bash "$SOURCE/tools/install-host.sh"
-assert_file "$PREFIX/native-host/install/rinka-host.sh"
-assert_file "$PREFIX/native-host/src/index.ts"
-[[ -x "$PREFIX/native-host/install/rinka-host.sh" ]] || fail "install済みlauncherに実行bitがありません"
+assert_file "$PREFIX/bin/rinka-host"
+[[ -x "$PREFIX/bin/rinka-host" ]] || fail "install済みbinaryに実行bitがありません"
+[[ ! -e "$PREFIX/native-host" ]] || fail "旧TS hostのtreeをinstallしました"
+# 以降のinstallは配布tarと同じ同梱binary経路で検査する。
+mkdir -p "$SOURCE/native-host/bin"
+cp "$PREFIX/bin/rinka-host" "$SOURCE/native-host/bin/rinka-host"
 [[ -L "$COMMAND" ]] || fail "commandがstable symlinkではありません: $COMMAND"
 [[ -x "$COMMAND" ]] || fail "commandが実行できません: $COMMAND"
 assert_file "$MANIFEST"
@@ -81,17 +75,11 @@ cmp -s "$TMP/old-manifest.json" "$BACKUP" || fail "既存manifestのbackupが一
 assert_file "$TOKEN"
 assert_mode "$TOKEN" 600
 [[ -s "$TOKEN" ]] || fail "tokenが空です"
-node - "$MANIFEST" "$COMMAND" "$SOURCE/extension/manifest.json" <<'NODE'
-const fs = require("fs");
-const [manifestPath, commandPath, extensionPath] = process.argv.slice(2);
-const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-const extension = JSON.parse(fs.readFileSync(extensionPath, "utf8"));
-if (manifest.name !== "rinka" || manifest.type !== "stdio") throw new Error("manifestの固定欄が不一致");
-if (manifest.path !== commandPath) throw new Error("manifest.pathがstable commandを指していません");
-if (JSON.stringify(manifest.allowed_extensions) !== JSON.stringify([extension.browser_specific_settings.gecko.id])) {
-  throw new Error("allowed_extensionsがextension manifestと不一致");
-}
-NODE
+grep -qF '"name": "rinka",' "$MANIFEST" || fail "manifestのnameが不一致"
+grep -qF '"type": "stdio",' "$MANIFEST" || fail "manifestのtypeが不一致"
+grep -qF "\"path\": \"$COMMAND\"," "$MANIFEST" || fail "manifest.pathがstable commandを指していません"
+grep -qF "    \"$GECKO_ID\"" "$MANIFEST" || fail "allowed_extensionsがextension manifestと不一致"
+[[ "$(grep -c '"' "$MANIFEST")" == "6" ]] || fail "manifestに想定外の欄があります"
 
 MANIFEST_BEFORE="$(sha256sum "$MANIFEST" | cut -d' ' -f1)"
 BACKUP_BEFORE="$(sha256sum "$BACKUP" | cut -d' ' -f1)"
@@ -103,7 +91,7 @@ run_or_fail "$TMP/check.log" env HOME="$HOME_DIR" bash "$SOURCE/tools/install-ho
 # 既存commandがある再installでも、manifest/backupのsymlinkを追従せず拒否する。
 MANIFEST_LINK_HOME="$TMP/manifest-link-home"
 mkdir -p "$MANIFEST_LINK_HOME/.local/bin" "$MANIFEST_LINK_HOME/.mozilla/native-messaging-hosts"
-ln -s "$SOURCE/native-host/install/rinka-host.sh" "$MANIFEST_LINK_HOME/.local/bin/rinka-host"
+ln -s "$SOURCE/native-host/bin/rinka-host" "$MANIFEST_LINK_HOME/.local/bin/rinka-host"
 printf 'manifest-link-target\n' > "$TMP/manifest-link-target"
 cp "$TMP/manifest-link-target" "$TMP/manifest-link-expected"
 ln -s "$TMP/manifest-link-target" "$MANIFEST_LINK_HOME/.mozilla/native-messaging-hosts/rinka.json"
@@ -202,38 +190,11 @@ fi
 # 再install後、source treeを削除してもrepo外のPATHだけでinstalled commandが動く。
 run_or_fail "$TMP/reinstall.log" env HOME="$HOME_DIR" bash "$SOURCE/tools/install-host.sh"
 rm -rf "$SOURCE"
-CLEAN_PATH="$(dirname "$(command -v node)"):/usr/bin:/bin"
-if [[ ! -x /usr/bin/env ]]; then
-  # Nix sandboxではcoreutilsも/usr/bin外にある。launcherが使うcommandの実pathだけを足す。
-  for TOOL in dirname readlink; do
-    TOOL_PATH="$(command -v "$TOOL")" || fail "検査に必要なcommandがありません: $TOOL"
-    [[ "$TOOL_PATH" == /* ]] || fail "commandの絶対pathを解決できません: $TOOL"
-    TOOL_DIR="$(dirname "$TOOL_PATH")"
-    case ":$CLEAN_PATH:" in
-      *":$TOOL_DIR:"*) ;;
-      *) CLEAN_PATH="$CLEAN_PATH:$TOOL_DIR" ;;
-    esac
-  done
-fi
-case ":$CLEAN_PATH:" in
-  *":$ROOT:"*|*":$TMP/"*) fail "検査用PATHにrepoが残っています: $CLEAN_PATH" ;;
-esac
+# Node・go・repoを含まないPATHだけでinstall済みcommandが動く。
+CLEAN_PATH="$TMP/empty-path"
+mkdir -p "$CLEAN_PATH"
 run_or_fail "$TMP/installed-macro-list.log" env -i HOME="$HOME_DIR" PATH="$CLEAN_PATH" "$COMMAND" macro list
 grep -q '\[\]' "$TMP/installed-macro-list.log" || fail "install済みcommandのmacro list応答が異常です"
-
-# launcher内の解決ループを取り出し、symlink循環がhangせず上限で止まることを検査する。
-CYCLE_DIR="$TMP/symlink-cycle"
-mkdir -p "$CYCLE_DIR"
-awk '/^SOURCE="\$\{BASH_SOURCE\[0\]\}"$/{print "SOURCE=\"$1\""; copy=1; next} copy{print} copy && /^done$/{exit}' \
-  "$ROOT/native-host/install/rinka-host.sh" > "$CYCLE_DIR/loop.sh"
-ln -s "$CYCLE_DIR/cycle-b" "$CYCLE_DIR/cycle-a"
-ln -s "$CYCLE_DIR/cycle-a" "$CYCLE_DIR/cycle-b"
-set +e
-timeout 5 bash "$CYCLE_DIR/loop.sh" "$CYCLE_DIR/cycle-a" >"$TMP/cycle.log" 2>&1
-CYCLE_STATUS=$?
-set -e
-[[ "$CYCLE_STATUS" -ne 124 ]] || fail "symlink循環の解決がtimeoutしました"
-grep -q 'symlinkの解決が40回を超えました' "$TMP/cycle.log" || fail "symlink循環を上限付きで拒否しませんでした"
 
 # 未知optionとinstall前checkはfail-closed。
 FRESH_HOME="$TMP/fresh-home"
@@ -245,4 +206,4 @@ if env HOME="$FRESH_HOME" bash "$ROOT/tools/install-host.sh" --unknown >"$TMP/un
   fail "未知optionを受理しました"
 fi
 
-echo "OK: A2 installer install/reinstall/check/uninstall/RINKA_LAUNCHER/PATH独立を確認"
+echo "OK: A2 installer install/reinstall/check/uninstall/RINKA_LAUNCHER/PATH独立（Node不要）を確認"

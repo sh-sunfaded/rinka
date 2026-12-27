@@ -6,20 +6,23 @@
 #   bash tools/install-host.sh --uninstall hostを外す（token/macro/audit/backupは保持）
 #
 # 既定の配置:
-#   ~/.local/lib/rinka/<version>/native-host/
-#   ~/.local/bin/rinka-host -> install済みlauncher
+#   ~/.local/lib/rinka/<version>/bin/rinka-host（Go製の単一binary。Node不要）
+#   ~/.local/bin/rinka-host -> install済みbinary
 #   ~/.mozilla/native-messaging-hosts/rinka.json -> stable command
 #   ~/.config/rinka/token（0600）
 #
+# binaryは native-host/bin/rinka-host（配布tarの同梱品）があればそれを使い、
+# 無ければ go で native-host/cmd/rinka-host を CGO_ENABLED=0 でbuildする。
 # RINKA_LAUNCHER=/absolute/path を指定すると、stable commandの向き先を
-# Nix wrapper等のlauncherへ上書きできる。override先はtokenとhost起動に対応すること。
+# Nix package等のbinaryへ上書きできる。override先はtokenとhost起動に対応すること。
 # --checkと--uninstallはこのinstallerが処理する。manifestのpathはstable commandのまま。
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
-LAUNCHER="$ROOT/native-host/install/rinka-host.sh"
-MANIFEST_SRC="$ROOT/native-host/install/rinka.json"
+HOST_SRC="$ROOT/native-host"
+PREBUILT="$HOST_SRC/bin/rinka-host"
+MANIFEST_SRC="$HOST_SRC/install/rinka.json"
 EXT_MANIFEST="$ROOT/extension/manifest.json"
 LIB_DIR="$HOME/.local/lib/rinka"
 BIN_DIR="$HOME/.local/bin"
@@ -44,48 +47,46 @@ usage() {
 MODE="${1:-install}"
 [[ "$MODE" == "install" || "$MODE" == "--check" || "$MODE" == "--uninstall" ]] || usage
 
-[[ -f "$LAUNCHER" ]] || fail "launcherが見当たらない: $LAUNCHER"
 [[ -f "$MANIFEST_SRC" ]] || fail "manifest templateが見当たらない: $MANIFEST_SRC"
 [[ -f "$EXT_MANIFEST" ]] || fail "extension/manifest.jsonが見当たらない: $EXT_MANIFEST"
-command -v node >/dev/null 2>&1 || fail "node 22がPATHに必要"
+
+# JSONの文字列欄を1つだけ読む。escapeを含む値は扱わず拒否する。
+json_field() {
+  local key="$1" file="$2" found
+  found="$(grep -oE "\"$key\"[[:space:]]*:[[:space:]]*\"[^\"\\]*\"" "$file" || true)"
+  [[ -n "$found" && "$found" != *$'\n'* ]] || fail "$file の $key を1つに特定できません"
+  found="${found#*:}"
+  found="${found#"${found%%[![:space:]]*}"}"
+  printf '%s' "${found:1:${#found}-2}"
+}
 
 # versionはpath部品なので、manifestから読んだ後も安全な1成分へ限定する。
-mapfile -t META < <(node - "$EXT_MANIFEST" <<'NODE'
-const fs = require("fs");
-const m = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
-const version = m.version;
-const id = m.browser_specific_settings?.gecko?.id;
-if (typeof version !== "string" || !/^[0-9A-Za-z][0-9A-Za-z._-]*$/.test(version) || version === "." || version === "..") {
-  throw new Error("manifest.versionが安全なversionではありません");
-}
-if (typeof id !== "string" || id.length === 0 || /[\r\n]/.test(id)) throw new Error("manifestにgecko.idがありません");
-console.log(version);
-console.log(id);
-NODE
-)
-[[ "${#META[@]}" -eq 2 ]] || fail "manifestのversion/gecko.idを読めません"
-VERSION="${META[0]}"
-GECKO_ID="${META[1]}"
+VERSION="$(json_field version "$EXT_MANIFEST")"
+GECKO_ID="$(json_field id "$EXT_MANIFEST")"
+DESCRIPTION="$(json_field description "$MANIFEST_SRC")"
+[[ "$VERSION" =~ ^[0-9A-Za-z][0-9A-Za-z._-]*$ && "$VERSION" != "." && "$VERSION" != ".." ]] \
+  || fail "manifest.versionが安全なversionではありません"
+[[ -n "$GECKO_ID" ]] || fail "manifestにgecko.idがありません"
 PREFIX="$LIB_DIR/$VERSION"
-INSTALLED_LAUNCHER="$PREFIX/native-host/install/rinka-host.sh"
+INSTALLED_BIN="$PREFIX/bin/rinka-host"
+
+# Firefoxが読むmanifest。JSON.stringify(…, null, 2)と同じ整形で書く。
+render_manifest() {
+  [[ "$COMMAND" != *[\"\\]* && "$COMMAND" != *[[:cntrl:]]* ]] || fail "commandのpathにJSONで扱えない文字があります: $COMMAND"
+  printf '{\n  "name": "rinka",\n  "description": "%s",\n  "path": "%s",\n  "type": "stdio",\n  "allowed_extensions": [\n    "%s"\n  ]\n}\n' \
+    "$DESCRIPTION" "$COMMAND" "$GECKO_ID"
+}
 
 check_manifest() {
-  node - "$DEST" "$COMMAND" "$GECKO_ID" <<'NODE'
-const fs = require("fs");
-const [path, command, id] = process.argv.slice(2);
-const j = JSON.parse(fs.readFileSync(path, "utf8"));
-if (j.name !== "rinka" || j.type !== "stdio") throw new Error("name/typeが不一致");
-if (j.path !== command) throw new Error("pathがstable commandを指していません");
-if (JSON.stringify(j.allowed_extensions) !== JSON.stringify([id])) throw new Error("allowed_extensionsが不一致");
-NODE
+  cmp -s "$DEST" <(render_manifest) || fail "native messaging manifestの内容が不一致です: $DEST"
 }
 
 if [[ "$MODE" == "--check" ]]; then
   [[ -L "$COMMAND" ]] || fail "stable commandがありません: $COMMAND"
   [[ -x "$COMMAND" ]] || fail "stable commandの向き先が実行できません: $COMMAND"
   [[ ! -L "$PREFIX" ]] || fail "install directoryのsymlinkは拒否します: $PREFIX"
-  [[ -f "$INSTALLED_LAUNCHER" && ! -L "$INSTALLED_LAUNCHER" ]] || fail "install済みlauncherがありません: $INSTALLED_LAUNCHER"
-  [[ -f "$PREFIX/native-host/src/index.ts" && ! -L "$PREFIX/native-host/src/index.ts" ]] || fail "install済みnative hostがありません: $PREFIX"
+  [[ ! -L "$PREFIX/bin" ]] || fail "install directoryのsymlinkは拒否します: $PREFIX/bin"
+  [[ -f "$INSTALLED_BIN" && ! -L "$INSTALLED_BIN" && -x "$INSTALLED_BIN" ]] || fail "install済みbinaryがありません: $INSTALLED_BIN"
   [[ -f "$DEST" && ! -L "$DEST" ]] || fail "native messaging manifestがありません: $DEST"
   [[ "$(stat -c '%a' "$DEST")" == "600" ]] || fail "manifestは0600であること: $DEST"
   check_manifest
@@ -111,7 +112,6 @@ if [[ "$MODE" == "--uninstall" ]]; then
 fi
 
 # ---- install ----
-[[ -x "$LAUNCHER" ]] || fail "launcherに実行bitがありません: $LAUNCHER"
 [[ -L "$LIB_DIR" || -L "$BIN_DIR" || -L "$DEST_DIR" ]] && fail "配置directoryのsymlinkは拒否します"
 [[ -L "$PREFIX" ]] && fail "install directoryのsymlinkは拒否します: $PREFIX"
 [[ -L "$DEST" ]] && fail "symlinkのmanifestは上書きしません: $DEST"
@@ -120,7 +120,7 @@ fi
 [[ -e "$COMMAND" && ! -L "$COMMAND" ]] && fail "symlinkではないcommandを上書きしません: $COMMAND"
 [[ -L "$TOKEN_PATH" ]] && fail "tokenのsymlinkは拒否します: $TOKEN_PATH"
 
-TARGET="$INSTALLED_LAUNCHER"
+TARGET="$INSTALLED_BIN"
 if [[ -n "${RINKA_LAUNCHER:-}" ]]; then
   [[ "$RINKA_LAUNCHER" == /* ]] || fail "RINKA_LAUNCHERは絶対pathであること"
   [[ -f "$RINKA_LAUNCHER" && -x "$RINKA_LAUNCHER" ]] || fail "RINKA_LAUNCHERが実行できません: $RINKA_LAUNCHER"
@@ -136,11 +136,18 @@ cleanup() {
 }
 trap cleanup EXIT
 TMP_MANIFEST="$(mktemp "$DEST_DIR/.rinka.json.XXXXXX")"
-cp -R "$ROOT/native-host" "$TMP_PREFIX/native-host"
-chmod +x "$TMP_PREFIX/native-host/install/rinka-host.sh"
+mkdir -p "$TMP_PREFIX/bin"
+if [[ -f "$PREBUILT" && ! -L "$PREBUILT" ]]; then
+  cp -- "$PREBUILT" "$TMP_PREFIX/bin/rinka-host"
+else
+  command -v go >/dev/null 2>&1 || fail "native-host/bin/rinka-hostが無く、buildに使うgoもPATHにありません"
+  (cd "$HOST_SRC" && CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$TMP_PREFIX/bin/rinka-host" ./cmd/rinka-host) \
+    || fail "rinka-hostのbuildに失敗しました"
+fi
+chmod 755 "$TMP_PREFIX/bin/rinka-host"
 if [[ -d "$PREFIX" ]]; then rm -rf -- "$PREFIX"; fi
 mv -- "$TMP_PREFIX" "$PREFIX"
-[[ -x "$INSTALLED_LAUNCHER" ]] || fail "install済みlauncherが実行できません"
+[[ -x "$INSTALLED_BIN" ]] || fail "install済みbinaryが実行できません"
 
 if [[ -L "$COMMAND" ]]; then
   [[ "$(readlink "$COMMAND")" == "$TARGET" ]] || ln -sfn -- "$TARGET" "$COMMAND"
@@ -148,14 +155,7 @@ else
   ln -s -- "$TARGET" "$COMMAND"
 fi
 
-node - "$MANIFEST_SRC" "$COMMAND" "$GECKO_ID" "$TMP_MANIFEST" <<'NODE'
-const fs = require("fs");
-const [templatePath, command, id, outPath] = process.argv.slice(2);
-const out = JSON.parse(fs.readFileSync(templatePath, "utf8"));
-out.path = command;
-out.allowed_extensions = [id];
-fs.writeFileSync(outPath, JSON.stringify(out, null, 2) + "\n", { mode: 0o600 });
-NODE
+render_manifest > "$TMP_MANIFEST"
 chmod 600 "$TMP_MANIFEST"
 if [[ -f "$DEST" ]] && ! cmp -s "$TMP_MANIFEST" "$DEST"; then
   cp -- "$DEST" "$BACKUP"

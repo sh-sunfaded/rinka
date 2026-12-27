@@ -3,3 +3,5 @@ dist/
 /extension/icons/icon-*.png
 /store/icons/
 /store/screenshots/png/
+/native-host/bin/
+/native-host/rinka-host

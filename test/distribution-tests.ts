@@ -8,17 +8,15 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, inflateSync } from "node:zlib";
 import { createHash } from "node:crypto";
-import { findExecutable, fixedBash, fixedPath, fixedTestEnvironment, safeTestPath } from "./helpers/common.ts";
+import { findExecutable, fixedBash, fixedTestEnvironment } from "./helpers/common.ts";
 import { buildExtensionXpi, readCentralDirectory } from "../tools/build-xpi.ts";
-import { createNativeReader } from "../native-host/src/native.ts";
-import "./a4-diagnostics-tests.ts";
 import "./a5-distribution-tests.ts";
 import "./b3-distribution-tests.ts";
 import "./a6-distribution-tests.ts";
@@ -119,7 +117,7 @@ test("C7: MCP macro管理・local administration guard・mask・データの流�
     "27本", "読み取り13", "書き込み13", "macro_add", "macro_list", "macro_show", "macro_delete",
     "RINKA_MACRO_ADMIN", "対象ガード", "適用外", "常に", "mask",
   ], "docs/REFERENCE.ja.md");
-  requireTerms(read("native-host/install/rinka-host.sh"), ["27本", "-ne 27"], "rinka-host.sh");
+  requireTerms(read("native-host/internal/cli/diag.go"), ["27本", "n != 27"], "native-host/internal/cli/diag.go");
   requireTerms(read("tools/field-test.sh"), ["tools/list(27)", "27ツール"], "field-test.sh");
   assert.ok(!read(JA).includes("MCPのmacro管理工具と名前reference実行は未実装"), "C7管理工具を未実装のまま説明しない");
   assert.ok(!read(EN).includes("MCP management and named execution for saved macros (C7/C8)"), "C7/C8をまとめて未実装と説明しない");
@@ -178,7 +176,7 @@ test("C11: Unicode code-point paging・byte defense・監査とMCP envelopeの�
   ], EN);
   requireTerms(read("docs/REFERENCE.ja.md"), [
     "C11", "RINKA_SLICE_CHARS", "100000", "1000000", "offset", "limit",
-    "Unicode", "truncated", "nextOffset", "RINKA_READ_MAX_BYTES", "副作用", "85テスト", "31テスト",
+    "Unicode", "truncated", "nextOffset", "RINKA_READ_MAX_BYTES", "副作用", "機能別26テスト", "配布23テスト",
   ], "docs/REFERENCE.ja.md");
   assert.ok(!read(JA).includes("`offset`と`limit`は未実装"), "C11を未実装のまま説明しない");
   assert.ok(!read(EN).includes("`offset` and `limit` are not implemented"), "C11を未実装のまま説明しない");
@@ -337,7 +335,7 @@ test("B2/C3/C4/C5: options_uiがuser gestureの同意toggleとarea別storage同�
   requireTerms(read("docs/REFERENCE.ja.md"), ["fetch_page", "27本", "C2", "C3", "C4", "C5", "sessionStorage", "document.cookie", "IndexedDB"], "docs/REFERENCE.ja.md");
   requireTerms(read("extension/options.html"), ["fetch_page", "同一origin"], "options.html");
   requireTerms(addonCapabilities, ["fetch_page"], "capabilities.js");
-  requireTerms(read("native-host/src/capabilities.ts"), ["fetch_page", "localStorage", "sessionStorage", "document.cookie", "IndexedDB"], "native-host/src/capabilities.ts");
+  requireTerms(read("native-host/internal/host/capabilities.go"), ["fetch_page", "localStorage", "sessionStorage", "document.cookie", "IndexedDB"], "native-host/internal/host/capabilities.go");
 });
 
 test("B1: PNGはsourceにcommitせず、XPI生成時のCRC・decode・非空pixelを検査する", async () => {
@@ -469,11 +467,12 @@ test("C10: select集約・操作後navigation・fail-closedなexpectをJA/ENとR
   ], EN);
   requireTerms(read("docs/REFERENCE.ja.md"), [
     "C10", "selectedValues", "selectedTexts", "optionCount", "selectionTruncated",
-    "tabAfter", "navigation", "pending", "committed", "unknown", "wait_tab", "85テスト", "31テスト",
+    "tabAfter", "navigation", "pending", "committed", "unknown", "wait_tab", "機能別26テスト", "配布23テスト",
   ], "docs/REFERENCE.ja.md");
-  requireTerms(read("test/c10-feature-tests.ts"), [
-    "C10", "selectedValues", "selectedTexts", "selectionTruncated", "pending", "committed", "unknown",
-  ], "test/c10-feature-tests.ts");
+  requireTerms(read("test/c10-feature-tests.ts"), ["C10"], "test/c10-feature-tests.ts");
+  requireTerms(read("native-host/internal/host/tools.go") + read("native-host/internal/host/types.go"), [
+    "selectedValues", "selectedTexts", "selectionTruncated", "pending", "committed", "unknown",
+  ], "native-host/internal/host (C10 host実装)");
   const manifest = read("extension/manifest.json");
   assert.equal(createHash("sha256").update(manifest).digest("hex"), "22559faeb19a5524758aeed73f73dc57f4a26ffdcebd31ca7a901643e7281271", "C10 must not add a manifest permission");
   const forbidden = "実" + "機";
@@ -489,40 +488,37 @@ test("A2: Generic Linux installerの往復・PATH独立・RINKA_LAUNCHERと文�
   requireTerms(result.stdout, ["OK: A2 installer"], "tools/test-installer.sh");
   requireTerms(read("tools/install-host.sh"), [
     "RINKA_LAUNCHER", "--check", "--uninstall", ".local/lib/rinka", ".local/bin/rinka-host",
-    ".mozilla/native-messaging-hosts", "0600",
+    ".mozilla/native-messaging-hosts", "0600", "native-host/bin/rinka-host", "CGO_ENABLED=0 go build",
   ], "tools/install-host.sh");
+  const installer = read("tools/install-host.sh");
+  assert.ok(!/(^|[^A-Za-z_])node([^A-Za-z_]|$)/m.test(installer.replace(/native-host/g, "")), "installerがNodeに依存しないこと");
   requireTerms(read("docs/REFERENCE.ja.md"), [
     "A2", "~/.local/lib/rinka/", "~/.local/bin/rinka-host",
     "~/.mozilla/native-messaging-hosts/rinka.json", "RINKA_LAUNCHER", "--check", "--uninstall",
-    "0600", "sudo", "repo直実行", "install済み", "tools/test-installer.sh", "31テスト",
+    "0600", "sudo", "repo直実行", "install済み", "tools/test-installer.sh", "配布23テスト",
   ], "docs/REFERENCE.ja.md");
 });
 
-const pathWithOnly = (names: readonly string[]): string => {
-  const directory = mkdtempSync(join(tmpdir(), "rinka-a3-path-"));
-  for (const name of names) {
-    symlinkSync(findExecutable(name), join(directory, name));
-  }
-  return safeTestPath(directory);
-};
-
-const launcherPath = join(ROOT, "native-host/install/rinka-host.sh");
-
 test("A3: flakeとlockが入力・package出力・devShellを固定する", () => {
-  requireTerms(read("native-host/install/rinka-host-nix.sh.in"), [
-    "@bash@", "@node@", "@out@", "RINKA_NODE", "\"$@\"",
-  ], "Nix wrapper template");
   const flake = read("flake.nix");
   requireTerms(flake, [
     "inputs = {", "nixpkgs.url", "flake-utils.url", "packages.rinka",
-    "nativeBuildInputs = [ nodejs pkgs.curl ];",
-    "$out/bin/rinka-host", "$out/share/rinka/extension", "$out/share/rinka/native-host",
-    "$out/lib/mozilla/native-messaging-hosts/rinka.json", "RINKA_NODE",
-    "${nodejs}/bin/node", "pkgs.curl", "pkgs.jq", "pkgs.openssl",
-    "export HOME=\"$TMPDIR\"", "unset RINKA_NODE", "unset RINKA_NIX_BUILD",
+    "nativeBuildInputs = [ go nodejs ];", "go = pkgs.go;",
+    "GOTOOLCHAIN=local", "CGO_ENABLED=0", "go test ./...", "go build -trimpath -buildvcs=false",
+    "$out/bin/rinka-host", "$out/share/rinka/extension",
+    "$out/lib/mozilla/native-messaging-hosts/rinka.json",
+    "export HOME=\"$TMPDIR\"", "unset RINKA_NIX_BUILD",
     "test/run-tests.ts", "test/feature-tests.ts", "test/distribution-tests.ts",
   ], "flake.nix");
   assert.ok(!flake.includes("export RINKA_NIX_BUILD=0"), "test-only環境変数をnative hostへ漏らさないこと");
+  assert.ok(!flake.includes("RINKA_NODE") && !flake.includes("rinka-host.sh"), "旧TS host経路をflakeへ残さないこと");
+  assert.ok(!existsSync(join(ROOT, "native-host/install/rinka-host.sh")), "旧TS launcherを残さないこと");
+  assert.ok(!existsSync(join(ROOT, "native-host/install/rinka-host-nix.sh.in")), "旧Nix wrapperを残さないこと");
+  assert.ok(!existsSync(join(ROOT, "native-host/src")), "旧TS hostを残さないこと");
+  const goMod = read("native-host/go.mod");
+  assert.match(goMod, /^module github\.com\/sh-sunfaded\/rinka\/native-host$/m);
+  assert.match(goMod, /^go 1\.\d+\.\d+$/m);
+  assert.ok(!goMod.includes("require"), "native hostは外部moduleへ依存しないこと");
   const lockText = read("flake.lock");
   assert.ok(lockText.length > 0, "flake.lockがありません");
   const lock = expectRecord(JSON.parse(lockText), "flake.lock");
@@ -543,107 +539,18 @@ test("A3: flakeとlockが入力・package出力・devShellを固定する", () =
     assert.equal(locked.narHash, narHash, `${name}のnarHashが固定されていません`);
   }
   requireTerms(read("docs/REFERENCE.ja.md"), [
-    "A3", "nix build .#rinka", "nix develop", "RINKA_NODE",
-    "result/lib/mozilla/native-messaging-hosts/rinka.json", "RINKA_NIX_BUILD=1", "31テスト",
+    "A3", "nix build .#rinka", "nix develop",
+    "result/lib/mozilla/native-messaging-hosts/rinka.json", "RINKA_NIX_BUILD=1",
   ], "docs/REFERENCE.ja.md");
-});
-
-test("A3: RINKA_NODEは絶対pathを優先し、PATHのnode無しと不正値を検査する", () => {
-  const home = mkdtempSync(join(tmpdir(), "rinka-a3-home-"));
-  const cleanPath = pathWithOnly(["dirname", "readlink"]);
-  const bash = findExecutable("bash");
-  const run = (path: string, node: string) => spawnSync(bash, [launcherPath, "macro", "list"], {
-    cwd: ROOT,
-    env: { HOME: home, PATH: path, RINKA_NODE: node },
-    encoding: "utf8",
-    timeout: 15000,
-  });
-  const withoutNode = run(cleanPath, process.execPath);
-  assert.equal(withoutNode.status, 0, `PATHにnodeが無い起動が失敗: ${withoutNode.stdout}\n${withoutNode.stderr}`);
-  assert.equal(withoutNode.stdout.trim(), "[]");
-
-  const fakePath = pathWithOnly(["dirname", "readlink"]);
-  const fakeNode = join(fakePath, "node");
-  writeFileSync(fakeNode, "#!/bin/sh\nexit 99\n");
-  chmodSync(fakeNode, 0o755);
-  const preferred = run(fakePath, process.execPath);
-  assert.equal(preferred.status, 0, `RINKA_NODEがPATHのnodeより優先されない: ${preferred.stdout}\n${preferred.stderr}`);
-  assert.equal(preferred.stdout.trim(), "[]");
-
-  const realPath = fixedPath(dirname(process.execPath) + delimiter + cleanPath);
-  const relative = run(realPath, "node");
-  assert.notEqual(relative.status, 0, "相対pathのRINKA_NODEを拒否していません");
-  requireTerms(relative.stderr, ["RINKA_NODE", "絶対path"], "相対pathのerror");
-
-  const notExecutable = join(home, "node-not-executable");
-  writeFileSync(notExecutable, "not a node binary\n");
-  chmodSync(notExecutable, 0o644);
-  const rejected = run(realPath, notExecutable);
-  assert.notEqual(rejected.status, 0, "非実行fileのRINKA_NODEを拒否していません");
-  requireTerms(rejected.stderr, ["RINKA_NODE", "実行"], "非実行fileのerror");
-});
-
-test("A3: PATHにnodeが無くてもhostがreadyを返し、RINKA_NODEをhostへ漏らさない", { timeout: 15000 }, async () => {
-  const home = mkdtempSync(join(tmpdir(), "rinka-a3-host-"));
-  const tokenPath = join(home, "token");
-  writeFileSync(tokenPath, "0123456789abcdef0123456789abcdef\n");
-  chmodSync(tokenPath, 0o600);
-  const cleanPath = pathWithOnly(["dirname", "readlink"]);
-  const child = spawn(findExecutable("bash"), [launcherPath], {
-    cwd: ROOT,
-    env: {
-      HOME: home,
-      PATH: cleanPath,
-      RINKA_NODE: process.execPath,
-      RINKA_TOKEN_PATH: tokenPath,
-      RINKA_AUDIT_PATH: join(home, "audit.jsonl"),
-      RINKA_PORT: "0",
-    },
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-  let stderr = "";
-  let ready = false;
-  let cfg = false;
-  const reader = createNativeReader();
-  child.stderr.on("data", (data: Buffer) => { stderr += data.toString(); });
-  child.stdout.on("data", (data: Buffer) => {
-    for (const frame of reader.push(data)) {
-      const message = expectRecord(JSON.parse(frame), "A3 host frame");
-      if (message.t === "ready") ready = true;
-      if (message.t === "cfg") cfg = true;
-    }
-  });
-  try {
-    for (let i = 0; i < 200 && (!ready || !cfg) && child.exitCode === null; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-    assert.ok(ready && cfg, `hostのready/cfgが来ない: ${stderr}`);
-    const exitCode = await new Promise<number>((resolve) => {
-      const timer = setTimeout(() => {
-        child.kill("SIGKILL");
-        resolve(-1);
-      }, 5000);
-      child.once("exit", (code) => {
-        clearTimeout(timer);
-        resolve(code ?? -1);
-      });
-      child.stdin.end();
-    });
-    assert.equal(exitCode, 0, `hostの終了が異常: ${stderr}`);
-    assert.ok(!read("native-host/src/config.ts").includes('"RINKA_NODE"'), "host側の未知env allowlistを緩めないこと");
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
-  }
 });
 
 const nixBuildEnabled = process.env.RINKA_NIX_BUILD === "1";
 
-test("A3: 実nix buildの出力・manifest・wrapper起動を検査する", {
+test("A3: 実nix buildの出力・manifest・binary起動を検査する", {
   skip: nixBuildEnabled ? false : "RINKA_NIX_BUILD=1を指定したNix開発環境で実行する",
   timeout: 240000,
 }, () => {
   const buildEnv = { ...process.env, RINKA_NIX_BUILD: "0" };
-  delete buildEnv.RINKA_NODE;
   const built = spawnSync(findExecutable("nix"), [
     "--extra-experimental-features", "nix-command flakes",
     "build", ".#rinka", "--no-link", "--print-out-paths",
@@ -656,20 +563,17 @@ test("A3: 実nix buildの出力・manifest・wrapper起動を検査する", {
   const manifestPath = join(out, "lib/mozilla/native-messaging-hosts/rinka.json");
   assert.ok(existsSync(wrapper), "bin/rinka-hostがありません");
   assert.ok(existsSync(join(out, "share/rinka/extension/manifest.json")), "extension出力がありません");
-  assert.ok(existsSync(join(out, "share/rinka/native-host/src/index.ts")), "native host出力がありません");
-  assert.ok(existsSync(join(out, "share/rinka/native-host/install/rinka.json")), "manifest templateがありません");
   const manifest = expectRecord(JSON.parse(readFileSync(manifestPath, "utf8")), "Nix manifest");
   assert.equal(manifest.path, wrapper);
   assert.equal(manifest.type, "stdio");
 
   const home = mkdtempSync(join(tmpdir(), "rinka-a3-nix-home-"));
-  const cleanPath = pathWithOnly(["dirname", "readlink"]);
   const running = spawnSync(wrapper, ["macro", "list"], {
     cwd: ROOT,
-    env: { HOME: home, PATH: cleanPath },
+    env: { HOME: home, PATH: mkdtempSync(join(tmpdir(), "rinka-a3-empty-path-")) },
     encoding: "utf8",
     timeout: 15000,
   });
-  assert.equal(running.status, 0, `Nix wrapperがPATHのnodeに依存: ${running.stdout}\n${running.stderr}`);
+  assert.equal(running.status, 0, `Nix binaryがPATHに依存: ${running.stdout}\n${running.stderr}`);
   assert.equal(running.stdout.trim(), "[]");
 });
