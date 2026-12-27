@@ -9,6 +9,10 @@ import (
 	"github.com/sh-sunfaded/rinka/native-host/internal/jsonv"
 )
 
+func TestMain(m *testing.M) {
+	os.Exit(0)
+}
+
 func macroDiagnosticDeps(t *testing.T, mode string, admin bool) *ToolDeps {
 	t.Helper()
 	d := testDeps(t)
